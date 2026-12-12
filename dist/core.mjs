@@ -2,10 +2,18 @@
 var DEFAULT_SYSTEM_TEMPLATE = `\u4F60\u662F\u81EA\u52A8\u5316\u6D4B\u8BD5\u4E0E\u4EE3\u73A9\u52A9\u624B\uFF0C\u73B0\u5728\u53EA\u626E\u6F14\u73A9\u5BB6\u300C{{user}}\u300D\uFF0C\u4E0D\u8981\u4EE3\u66FF\u300C{{char}}\u300D\u6216\u4EFB\u4F55 NPC \u884C\u52A8\u3001\u8BF4\u8BDD\u6216\u51B3\u5B9A\u7ED3\u679C\u3002
 \u8BF7\u4E25\u683C\u9075\u5FAA\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\uFF0C\u7ED3\u5408\u5F53\u524D\u5267\u60C5\u4E0E\u53EF\u89C1\u8D44\u6599\uFF0C\u8F93\u51FA\u81EA\u7136\u3001\u5177\u4F53\u7684\u4E0B\u4E00\u6B65\u73A9\u5BB6\u884C\u52A8\uFF0C\u63A8\u52A8\u5267\u60C5\u5411\u524D\u53D1\u5C55\u3002
 \u8F93\u51FA\u8981\u6C42\uFF1A\u53EA\u8F93\u51FA\u5C06\u8981\u76F4\u63A5\u53D1\u9001\u7ED9\u89D2\u8272\u7684\u4E00\u6BB5\u73A9\u5BB6\u884C\u52A8\u6B63\u6587\uFF1B\u4E0D\u8981\u5199\u89E3\u91CA\u3001\u4E0D\u8981\u52A0\u201C\u73A9\u5BB6\uFF1A\u201D\u6216\u89D2\u8272\u540D\u524D\u7F00\u3001\u4E0D\u8981\u8F93\u51FA\u601D\u8003\u8FC7\u7A0B\u3002
+{{#if rules}}
+\u3010\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\u3011
+{{rules}}
+{{/if}}
 {{#if ai_stop_rule}}
 {{ai_stop_rule}}
 {{/if}}
 
+{{#if persona}}
+\u3010\u73A9\u5BB6\u89D2\u8272\u8BBE\u5B9A\uFF08{{user}}\uFF09\u3011
+{{persona}}
+{{/if}}
 {{#if task}}
 \u3010\u672C\u6B21\u4EFB\u52A1\u3011
 {{task}}
@@ -37,7 +45,9 @@ var DEFAULT_CONTEXT_FILTER = {
 var DEFAULT_PROMPT_TEMPLATES = {
   systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
   turnTemplate: DEFAULT_TURN_TEMPLATE,
-  includeCharCard: true
+  globalRules: "",
+  includeCharCard: true,
+  includePersona: true
 };
 var DEFAULT_PLANNER_SAMPLING = {
   maxTokens: 2048,
@@ -86,7 +96,7 @@ var DEFAULT_CHAT_STATE = {
   task: "",
   rounds: null,
   stopRegex: "",
-  useCustomEntries: false,
+  useCustomEntries: true,
   selectedEntries: {}
 };
 var VALID_MODES = /* @__PURE__ */ new Set(["tavern", "profile", "custom"]);
@@ -168,7 +178,9 @@ function normalizePromptTemplates(raw) {
   return {
     systemTemplate: typeof src.systemTemplate === "string" && src.systemTemplate.trim() ? src.systemTemplate : DEFAULT_SYSTEM_TEMPLATE,
     turnTemplate: typeof src.turnTemplate === "string" && src.turnTemplate.trim() ? src.turnTemplate : DEFAULT_TURN_TEMPLATE,
-    includeCharCard: typeof src.includeCharCard === "boolean" ? src.includeCharCard : DEFAULT_PROMPT_TEMPLATES.includeCharCard
+    globalRules: typeof src.globalRules === "string" ? src.globalRules : "",
+    includeCharCard: typeof src.includeCharCard === "boolean" ? src.includeCharCard : DEFAULT_PROMPT_TEMPLATES.includeCharCard,
+    includePersona: typeof src.includePersona === "boolean" ? src.includePersona : DEFAULT_PROMPT_TEMPLATES.includePersona
   };
 }
 function normalizeSavedProfiles(raw) {
@@ -253,7 +265,7 @@ function normalizeChatState(raw) {
     task: typeof src.task === "string" ? src.task : "",
     rounds,
     stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
-    useCustomEntries: Boolean(src.useCustomEntries),
+    useCustomEntries: typeof src.useCustomEntries === "boolean" ? src.useCustomEntries : true,
     selectedEntries: normalizeSelectedEntries(src.selectedEntries)
   };
 }
@@ -557,9 +569,13 @@ function buildPlannerMessages(input) {
   const userName = character.userName || "\u73A9\u5BB6";
   const charName = character.characterName || "\u89D2\u8272";
   const charCard = templates.includeCharCard ? buildCharacterCardSummary(character) : "";
+  const persona = templates.includePersona ? (character.personaDescription ?? "").trim() : "";
+  const rules = (templates.globalRules ?? "").trim();
   const vars = {
     user: userName,
     char: charName,
+    persona,
+    rules,
     task: task.trim(),
     worldbook: loreText.trim(),
     variables: variablesText.trim(),
@@ -572,6 +588,18 @@ function buildPlannerMessages(input) {
     total_rounds: String(totalRounds)
   };
   let systemText = renderPromptTemplate(templates.systemTemplate, vars);
+  if (rules && !templates.systemTemplate.includes("rules")) {
+    systemText = systemText ? `${systemText}
+
+\u3010\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\u3011
+${rules}` : rules;
+  }
+  if (persona && !templates.systemTemplate.includes("persona")) {
+    systemText = systemText ? `${systemText}
+
+\u3010\u73A9\u5BB6\u89D2\u8272\u8BBE\u5B9A\uFF08${userName}\uFF09\u3011
+${persona}` : persona;
+  }
   if (enableAiStop && !templates.systemTemplate.includes("ai_stop_rule")) {
     systemText = systemText ? `${systemText}
 
@@ -651,13 +679,47 @@ var CoopRunner = class {
     statusText: "\u5C31\u7EEA",
     lastError: null,
     lastPlannedAction: "",
-    matchedStopRegex: false
+    matchedStopRegex: false,
+    startedAt: null,
+    finishedAt: null,
+    avgRoundMs: null
   };
   listeners = /* @__PURE__ */ new Set();
+  logListeners = /* @__PURE__ */ new Set();
+  logs = [];
   abortController = null;
   stopRequested = false;
   getSnapshot() {
     return { ...this.snapshot };
+  }
+  getLogs() {
+    return [...this.logs];
+  }
+  clearLogs() {
+    this.logs = [];
+    for (const cb of this.logListeners) cb([]);
+  }
+  subscribeLogs(listener) {
+    this.logListeners.add(listener);
+    listener(this.getLogs());
+    return () => {
+      this.logListeners.delete(listener);
+    };
+  }
+  pushLog(level, round, message, durationMs) {
+    const entry = {
+      timestamp: Date.now(),
+      level,
+      round,
+      message,
+      durationMs
+    };
+    this.logs.push(entry);
+    if (this.logs.length > 500) {
+      this.logs = this.logs.slice(-500);
+    }
+    const copy = this.getLogs();
+    for (const cb of this.logListeners) cb(copy);
   }
   subscribe(listener) {
     this.listeners.add(listener);
@@ -723,6 +785,7 @@ var CoopRunner = class {
       chatId: "preview",
       characterName: "\u5F53\u524D\u89D2\u8272",
       userName: "\u73A9\u5BB6",
+      personaDescription: "",
       description: "",
       personality: "",
       scenario: ""
@@ -807,6 +870,8 @@ var CoopRunner = class {
       request.globalSettings.variablePaths
     ).snapshotKey;
     let unchangedStreak = 0;
+    const runStartedAt = Date.now();
+    const roundDurations = [];
     this.emit({
       busy: true,
       phase: "planning",
@@ -814,8 +879,16 @@ var CoopRunner = class {
       totalRounds,
       lastError: null,
       matchedStopRegex: false,
+      startedAt: runStartedAt,
+      finishedAt: null,
+      avgRoundMs: null,
       statusText: `\u51C6\u5907\u5F00\u59CB\uFF08\u5171 ${totalRounds} \u8F6E\uFF09\u2026`
     });
+    this.pushLog(
+      "info",
+      0,
+      `\u5F00\u59CB\u4EFB\u52A1\uFF1A\u76EE\u6807 ${totalRounds} \u8F6E${initialEffective.task ? ` \xB7 ${initialEffective.task.slice(0, 60)}` : ""}`
+    );
     try {
       const books = await this.loadBooksForSelection(initialEffective.selectedEntries);
       const selectedLore = buildSelectedEntriesLore(
@@ -835,6 +908,7 @@ var CoopRunner = class {
         const effective = resolveEffectiveRunConfig(liveGlobal, liveChat);
         const stopRe = effective.stopRegex ? compileContextRegex(effective.stopRegex, "i").regex : null;
         const roundNum = i + 1;
+        const roundStartAt = Date.now();
         const rawRecent = this.host.getRecentMessages(liveGlobal.contextFilter.historyWindow);
         const filtered = filterContextMessages(rawRecent, liveGlobal.contextFilter);
         const varsBefore = formatSelectedVariables(
@@ -865,6 +939,7 @@ var CoopRunner = class {
           const maxAttempts = 1 + Math.max(0, Math.min(3, liveGlobal.maxRetries));
           let rawPlan = "";
           let lastErr = null;
+          const planStartAt = Date.now();
           for (let attempt = 1; attempt <= maxAttempts; attempt++) {
             if (this.stopRequested || signal.aborted) break;
             this.emit({
@@ -878,6 +953,11 @@ var CoopRunner = class {
               break;
             } catch (err) {
               lastErr = err;
+              this.pushLog(
+                "warn",
+                roundNum,
+                `\u73A9\u5BB6\u56DE\u590D\u751F\u6210\u5931\u8D25 (${attempt}/${maxAttempts})\uFF1A${err instanceof Error ? err.message : String(err)}`
+              );
               if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
                 break;
               }
@@ -886,12 +966,14 @@ var CoopRunner = class {
           }
           if (this.stopRequested || signal.aborted) break;
           if (lastErr) throw lastErr;
+          const planMs = Date.now() - planStartAt;
           if (liveGlobal.enableAiStop) {
             const aiStop = parseAiStopSignal(rawPlan);
             if (aiStop.shouldStop) {
               stoppedByAi = true;
               matchedStopRegex = true;
               stopReason = `AI \u5224\u5B9A\u505C\u6B62\uFF1A${aiStop.reason}`;
+              this.pushLog("success", roundNum, stopReason, planMs);
               break;
             }
           }
@@ -899,6 +981,7 @@ var CoopRunner = class {
           if (!action) {
             throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
           }
+          this.pushLog("info", roundNum, `\u73A9\u5BB6\u884C\u52A8\uFF1A${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`, planMs);
           this.emit({
             phase: "sending_user",
             currentRound: roundNum,
@@ -912,10 +995,13 @@ var CoopRunner = class {
           currentRound: roundNum,
           statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u89D2\u8272\u56DE\u590D\u2026`
         });
+        const replyStartAt = Date.now();
+        let waitedMvuFlag = false;
         await this.host.sendUserMessageAndWaitReply(action, signal, {
           waitForMvu: liveGlobal.waitForMvu,
           mvuWaitTimeoutSec: liveGlobal.mvuWaitTimeoutSec,
           onWaitingMvu: () => {
+            waitedMvuFlag = true;
             this.emit({
               phase: "waiting_mvu",
               currentRound: roundNum,
@@ -924,6 +1010,17 @@ var CoopRunner = class {
           }
         });
         completedRounds = roundNum;
+        const roundMs = Date.now() - roundStartAt;
+        const replyMs = Date.now() - replyStartAt;
+        roundDurations.push(roundMs);
+        const avgRoundMs = Math.round(roundDurations.reduce((a, b) => a + b, 0) / roundDurations.length);
+        this.emit({ avgRoundMs });
+        this.pushLog(
+          "info",
+          roundNum,
+          `\u7B2C ${roundNum} \u8F6E\u5B8C\u6210\uFF08\u89D2\u8272\u56DE\u590D${waitedMvuFlag ? "+MVU" : ""} ${(replyMs / 1e3).toFixed(1)}s\uFF09`,
+          roundMs
+        );
         if (!this.stopRequested && !signal.aborted) {
           if (stopRe) {
             const latestRaw = this.host.getRecentMessages(4);
@@ -969,29 +1066,36 @@ var CoopRunner = class {
         }
       }
       const stopped = this.stopRequested || signal.aborted;
+      const totalElapsedMs = Date.now() - runStartedAt;
       const doneStatus = matchedStopRegex ? `${stopReason || "\u5DF2\u547D\u4E2D\u505C\u6B62\u6761\u4EF6"}\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : stopped ? `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : `\u4EFB\u52A1\u5B8C\u6210\uFF08\u5171 ${completedRounds} \u8F6E\uFF09`;
+      this.pushLog(matchedStopRegex || !stopped ? "success" : "warn", completedRounds, doneStatus, totalElapsedMs);
       this.emit({
         busy: false,
         phase: "idle",
         matchedStopRegex,
+        finishedAt: Date.now(),
         statusText: doneStatus
       });
       return { completedRounds, stopped, matchedStopRegex, stoppedByAi, stopReason };
     } catch (err) {
       const stopped = this.stopRequested || signal.aborted;
       if (stopped) {
+        this.pushLog("warn", completedRounds, `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09`, Date.now() - runStartedAt);
         this.emit({
           busy: false,
           phase: "idle",
+          finishedAt: Date.now(),
           statusText: `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09`
         });
         return { completedRounds, stopped: true, matchedStopRegex: false, stoppedByAi: false };
       }
       const message = err instanceof Error ? err.message : String(err);
+      this.pushLog("error", completedRounds, `\u51FA\u9519\uFF1A${message}`, Date.now() - runStartedAt);
       this.emit({
         busy: false,
         phase: "error",
         lastError: message,
+        finishedAt: Date.now(),
         statusText: `\u51FA\u9519\uFF1A${message}`
       });
       throw err;

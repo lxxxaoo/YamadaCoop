@@ -131,6 +131,7 @@ test('renderPromptTemplate & buildPlannerMessages render custom prompts with pla
       chatId: 'c1',
       characterName: '命定之诗',
       userName: 'aoo',
+      personaDescription: '来自北境的流浪骑士，寡言少语',
       description: '奇幻沙盒',
       personality: '',
       scenario: '灰雾谷',
@@ -140,11 +141,13 @@ test('renderPromptTemplate & buildPlannerMessages render custom prompts with pla
     loreText: '【命定之诗 / 雾人的新女王】立王条件…',
     round: 3,
     totalRounds: 100,
-    templates: DEFAULT_PROMPT_TEMPLATES,
+    templates: { ...DEFAULT_PROMPT_TEMPLATES, globalRules: '每次输出不超过 80 字' },
   });
   assert.equal(msgs[0].role, 'system');
   assert.match(msgs[0].content, /保持善良选项/);
   assert.match(msgs[0].content, /立王条件/);
+  assert.match(msgs[0].content, /来自北境的流浪骑士/);
+  assert.match(msgs[0].content, /每次输出不超过 80 字/);
   assert.match(msgs.at(-1).content, /3\/100/);
 
   assert.equal(sanitizePlannedAction('<think>x</think>aoo：我举起火把。', 'aoo'), '我举起火把。');
@@ -215,7 +218,9 @@ test('CoopRunner runs multi-round task, feeds regex-extracted context & checked 
     task: '走立王结局',
     rounds: 100,
     stopRegex: '往事归档',
+    useCustomEntries: false,
   });
+  assert.equal(normalizeChatState({}).useCustomEntries, true);
 
   const eff = resolveEffectiveRunConfig(globalSettings, chatState);
   assert.equal(eff.rounds, 100);

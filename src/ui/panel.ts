@@ -17,6 +17,7 @@ import type {
   PlannerPresetMode,
   RegexExtractMode,
   RegexNoMatchBehavior,
+  RunnerLogEntry,
   RunnerSnapshot,
   SavedTestProfile,
   WorldbookBindTag,
@@ -26,7 +27,7 @@ import { summarizeWorldbookEntries } from '../core/worldbook';
 import { notifyToast, SillyTavernHostAdapter } from '../host/sillytavern';
 
 export type ConfigTab = 'api' | 'prompt';
-export type RunnerTab = 'task' | 'context';
+export type RunnerTab = 'task' | 'context' | 'logs';
 
 const ROOT_ID = 'yc-root';
 const ST_SETTINGS_ID = 'yc-st-extension-settings';
@@ -64,6 +65,8 @@ export class YamadaCoopUI {
   private activeRunnerTab: RunnerTab = 'task';
   private regexPreviewRaw = false;
   private regexDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private timerInterval: ReturnType<typeof setInterval> | null = null;
+  private cachedLogs: RunnerLogEntry[] = [];
 
   private worldbookNames: string[] = [];
   private boundWorldbooks: BoundWorldbookInfo[] = [];
@@ -78,10 +81,15 @@ export class YamadaCoopUI {
   // Floating Runner header & tabs
   private subtitleEl!: HTMLElement;
   private badgeEl!: HTMLElement;
+  private timerEl!: HTMLElement;
   private runnerTabTaskBtn!: HTMLButtonElement;
   private runnerTabContextBtn!: HTMLButtonElement;
+  private runnerTabLogsBtn!: HTMLButtonElement;
   private runnerPaneTask!: HTMLElement;
   private runnerPaneContext!: HTMLElement;
+  private runnerPaneLogs!: HTMLElement;
+  private logListEl!: HTMLElement;
+  private logSummaryEl!: HTMLElement;
 
   // Task tab refs
   private savedProfileSelect!: HTMLSelectElement;
@@ -101,6 +109,8 @@ export class YamadaCoopUI {
   private lastDryRunText = '';
 
   // Context tab refs (inside floating panel — high-frequency controls!)
+  private globalRulesInput!: HTMLTextAreaElement;
+  private includePersonaCheck!: HTMLInputElement;
   private historyWindowInput!: HTMLInputElement;
   private roleFilterSelect!: HTMLSelectElement;
   private maxCharsInput!: HTMLInputElement;
@@ -216,6 +226,10 @@ export class YamadaCoopUI {
     this.mountSTExtensionsConfig();
 
     this.unsubscribers.push(this.runner.subscribe(snap => this.applyRunnerSnapshot(snap)));
+    this.unsubscribers.push(this.runner.subscribeLogs(logs => {
+      this.cachedLogs = logs;
+      this.renderLogs();
+    }));
 
     this.unsubscribers.push(
       this.host.onHostEvent('CHAT_CHANGED', () => {
@@ -254,6 +268,10 @@ export class YamadaCoopUI {
   }
 
   unmount(): void {
+    if (this.timerInterval) {
+      clearInterval(this.timerInterval);
+      this.timerInterval = null;
+    }
     for (const off of this.unsubscribers) {
       try {
         off();
@@ -302,12 +320,16 @@ export class YamadaCoopUI {
     this.activeRunnerTab = tab;
     this.runnerTabTaskBtn?.classList.toggle('yc-active', tab === 'task');
     this.runnerTabContextBtn?.classList.toggle('yc-active', tab === 'context');
+    this.runnerTabLogsBtn?.classList.toggle('yc-active', tab === 'logs');
     this.runnerPaneTask?.classList.toggle('yc-hidden', tab !== 'task');
     this.runnerPaneContext?.classList.toggle('yc-hidden', tab !== 'context');
+    this.runnerPaneLogs?.classList.toggle('yc-hidden', tab !== 'logs');
 
     if (tab === 'context') {
       this.updateRegexPreview();
       void this.refreshWorldbookCatalogAndSelection();
+    } else if (tab === 'logs') {
+      this.renderLogs();
     } else {
       this.refreshChatView();
     }
@@ -359,7 +381,7 @@ export class YamadaCoopUI {
     const wrapper = el('div', { id: ST_SETTINGS_ID, class: 'inline-drawer' });
     const header = el('div', { class: 'inline-drawer-toggle inline-drawer-header' });
     header.append(
-      el('b', undefined, 'YamadaCoop v0.6.5 · AI 自动化测试 / 陪玩'),
+      el('b', undefined, 'YamadaCoop v0.7.0 · AI 自动化测试 / 陪玩'),
       el('div', { class: 'inline-drawer-icon fa-solid fa-circle-chevron-down down' }),
     );
 
@@ -613,7 +635,7 @@ export class YamadaCoopUI {
       el(
         'p',
         { class: 'yc-hint' },
-        '可用变量：{{user}} {{char}} {{task}} {{worldbook}} {{variables}} {{ai_stop_rule}} {{char_card}} {{char_description}} {{char_personality}} {{scenario}} {{round}} {{total_rounds}}，支持 {{#if 变量}}...{{/if}}。',
+        '可用变量：{{user}} {{char}} {{persona}} {{rules}} {{task}} {{worldbook}} {{variables}} {{ai_stop_rule}} {{char_card}} {{char_description}} {{char_personality}} {{scenario}} {{round}} {{total_rounds}}，支持 {{#if 变量}}...{{/if}}。',
       ),
     );
 
@@ -640,7 +662,8 @@ export class YamadaCoopUI {
     const titleRow = el('div', { class: 'yc-title-row' });
     const title = el('span', { class: 'yc-title' }, 'YamadaCoop');
     this.badgeEl = el('span', { class: 'yc-badge', 'data-state': 'idle' }, '就绪');
-    titleRow.append(title, this.badgeEl);
+    this.timerEl = el('span', { class: 'yc-timer yc-hidden', title: '本次运行计时' }, '00:00');
+    titleRow.append(title, this.badgeEl, this.timerEl);
 
     this.subtitleEl = el('div', { class: 'yc-subtitle' }, '未选择角色');
     brand.append(titleRow, this.subtitleEl);
@@ -663,11 +686,13 @@ export class YamadaCoopUI {
   private buildRunnerTabs(): HTMLElement {
     const nav = el('nav', { class: 'yc-tabs', style: 'padding: 0 14px;' });
     this.runnerTabTaskBtn = el('button', { class: 'yc-tab yc-active', type: 'button' }, '任务');
-    this.runnerTabContextBtn = el('button', { class: 'yc-tab', type: 'button' }, '上下文 / 正则 / 世界书');
+    this.runnerTabContextBtn = el('button', { class: 'yc-tab', type: 'button' }, '上下文 / 世界书');
+    this.runnerTabLogsBtn = el('button', { class: 'yc-tab', type: 'button' }, '日志');
 
     this.runnerTabTaskBtn.addEventListener('click', () => this.switchRunnerTab('task'));
     this.runnerTabContextBtn.addEventListener('click', () => this.switchRunnerTab('context'));
-    nav.append(this.runnerTabTaskBtn, this.runnerTabContextBtn);
+    this.runnerTabLogsBtn.addEventListener('click', () => this.switchRunnerTab('logs'));
+    nav.append(this.runnerTabTaskBtn, this.runnerTabContextBtn, this.runnerTabLogsBtn);
     return nav;
   }
 
@@ -675,8 +700,39 @@ export class YamadaCoopUI {
     const body = el('div', { class: 'yc-body' });
     this.runnerPaneTask = this.buildRunnerTaskPane();
     this.runnerPaneContext = this.buildRunnerContextPane();
-    body.append(this.runnerPaneTask, this.runnerPaneContext);
+    this.runnerPaneLogs = this.buildRunnerLogsPane();
+    body.append(this.runnerPaneTask, this.runnerPaneContext, this.runnerPaneLogs);
     return body;
+  }
+
+  private buildRunnerLogsPane(): HTMLElement {
+    const pane = el('div', { class: 'yc-runner-pane yc-runner-pane-task yc-hidden' });
+    const head = el('div', { class: 'yc-row-between', style: 'flex-shrink:0;' });
+    this.logSummaryEl = el('span', { class: 'yc-hint' }, '暂无运行日志');
+    const btns = el('div', { class: 'yc-row-gap' });
+    const copyBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '复制日志');
+    copyBtn.addEventListener('click', () => {
+      const text = this.cachedLogs
+        .map(item => {
+          const ts = new Date(item.timestamp).toTimeString().slice(0, 8);
+          const dur = item.durationMs !== undefined ? ` (${(item.durationMs / 1000).toFixed(1)}s)` : '';
+          return `[${ts}][R${item.round}][${item.level.toUpperCase()}] ${item.message}${dur}`;
+        })
+        .join('\n');
+      if (!text) return;
+      void navigator.clipboard?.writeText(text).then(
+        () => notifyToast('已复制运行日志', 'success'),
+        () => notifyToast('复制失败', 'error'),
+      );
+    });
+    const clearBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '清空');
+    clearBtn.addEventListener('click', () => this.runner.clearLogs());
+    btns.append(copyBtn, clearBtn);
+    head.append(this.logSummaryEl, btns);
+
+    this.logListEl = el('div', { class: 'yc-log-list' });
+    pane.append(head, this.logListEl);
+    return pane;
   }
 
   private buildRunnerTaskPane(): HTMLElement {
@@ -795,8 +851,34 @@ export class YamadaCoopUI {
   private buildRunnerContextPane(): HTMLElement {
     const pane = el('div', { class: 'yc-runner-pane yc-hidden' });
 
+    // 0. General Output Rules & Persona Source (independent of task goal)
+    const secRules = el('section', { class: 'yc-section', style: 'padding-top: 2px;' });
+    const rulesHead = el('div', { class: 'yc-section-head' });
+    rulesHead.append(el('h3', { class: 'yc-section-title' }, '玩家扮演指南与资料来源'));
+    const editPromptBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button', title: '打开完整 System / 每轮 Prompt 模板' }, '完整 Prompt 模板');
+    editPromptBtn.addEventListener('click', () => this.openConfig('prompt'));
+    rulesHead.append(editPromptBtn);
+    secRules.append(rulesHead);
+
+    const rulesField = el('label', { class: 'yc-field' });
+    rulesField.append(el('span', { class: 'yc-label' }, '玩家扮演指南与输出约束（性格、视角、字数上限等，不属于任务目标）'));
+    this.globalRulesInput = el('textarea', {
+      class: 'yc-textarea',
+      style: 'min-height: 52px;',
+      placeholder: '例如：性格冷静谨慎、善用观察和提问；每次输出控制在 100 字以内，只写具体行动与对话，不要写冗长心理独白',
+    });
+    this.globalRulesInput.addEventListener('change', () => this.saveGlobalFromForm());
+    rulesField.append(this.globalRulesInput);
+
+    const personaToggle = el('label', { class: 'yc-check' });
+    this.includePersonaCheck = el('input', { type: 'checkbox' });
+    this.includePersonaCheck.addEventListener('change', () => this.saveGlobalFromForm());
+    personaToggle.append(this.includePersonaCheck, '注入玩家自己的角色设定（顶部笑脸 Persona）');
+
+    secRules.append(rulesField, personaToggle);
+
     // 1. Scope
-    const secScope = el('section', { class: 'yc-section', style: 'padding-top: 2px;' });
+    const secScope = el('section', { class: 'yc-section' });
     secScope.append(el('h3', { class: 'yc-section-title' }, '上下文可见范围'));
 
     const gridScope = el('div', { class: 'yc-grid-2' });
@@ -1019,7 +1101,7 @@ export class YamadaCoopUI {
 
     secVars.append(varPathField, varGuardGrid);
 
-    pane.append(secScope, secRegex, secEntries, secVars);
+    pane.append(secRules, secScope, secRegex, secEntries, secVars);
     return pane;
   }
 
@@ -1148,6 +1230,8 @@ export class YamadaCoopUI {
     this.renderSavedProfilesSelect();
 
     // Runner Context fields
+    this.globalRulesInput.value = g.promptTemplates.globalRules;
+    this.includePersonaCheck.checked = g.promptTemplates.includePersona;
     this.historyWindowInput.value = String(g.contextFilter.historyWindow);
     this.roleFilterSelect.value = g.contextFilter.roleFilter;
     this.maxCharsInput.value = String(g.contextFilter.maxCharsPerMessage);
@@ -1229,6 +1313,11 @@ export class YamadaCoopUI {
         regexMode: this.regexModeSelect.value as RegexExtractMode,
         regexNoMatch: this.regexNoMatchSelect.value as RegexNoMatchBehavior,
       },
+      promptTemplates: {
+        ...this.globalSettings.promptTemplates,
+        globalRules: this.globalRulesInput.value,
+        includePersona: this.includePersonaCheck.checked,
+      },
     };
 
     if (this.apiModeSelect) {
@@ -1258,6 +1347,7 @@ export class YamadaCoopUI {
       next.maxRetries = Number(this.maxRetriesInput.value);
       next.showFloatingBall = this.showBallCheck.checked;
       next.promptTemplates = {
+        ...next.promptTemplates,
         includeCharCard: this.includeCharCardCheck.checked,
         systemTemplate: this.systemPromptInput.value,
         turnTemplate: this.turnPromptInput.value,
@@ -1546,9 +1636,69 @@ export class YamadaCoopUI {
     this.statusBar.textContent = snap.statusText || '就绪';
     this.statusBar.title = snap.statusText || '';
 
+    this.updateTimerDisplay(snap);
+    if (snap.busy && !this.timerInterval) {
+      this.timerInterval = setInterval(() => this.updateTimerDisplay(this.runner.getSnapshot()), 1000);
+    } else if (!snap.busy && this.timerInterval) {
+      clearInterval(this.timerInterval);
+      this.timerInterval = null;
+    }
+
     if (snap.phase === 'waiting_reply' || snap.phase === 'idle') {
       this.refreshChatView();
     }
+  }
+
+  private formatElapsed(ms: number): string {
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  }
+
+  private updateTimerDisplay(snap: RunnerSnapshot): void {
+    if (!this.timerEl) return;
+    if (!snap.startedAt) {
+      this.timerEl.classList.add('yc-hidden');
+      return;
+    }
+    const end = snap.busy ? Date.now() : (snap.finishedAt ?? Date.now());
+    const elapsedStr = this.formatElapsed(end - snap.startedAt);
+    const avgStr = snap.avgRoundMs ? ` · 均${(snap.avgRoundMs / 1000).toFixed(1)}s` : '';
+    this.timerEl.textContent = `${elapsedStr}${avgStr}`;
+    this.timerEl.classList.remove('yc-hidden');
+  }
+
+  private renderLogs(): void {
+    if (!this.logListEl) return;
+    const logs = this.cachedLogs;
+    if (this.runnerTabLogsBtn) {
+      this.runnerTabLogsBtn.textContent = logs.length > 0 ? `日志 (${logs.length})` : '日志';
+    }
+    const snap = this.runner.getSnapshot();
+    const avgHint = snap.avgRoundMs ? ` · 均 ${(snap.avgRoundMs / 1000).toFixed(1)}s/轮` : '';
+    this.logSummaryEl.textContent = `共 ${logs.length} 条记录${avgHint}`;
+
+    this.logListEl.innerHTML = '';
+    if (logs.length === 0) {
+      this.logListEl.append(el('div', { class: 'yc-empty' }, '暂无运行日志，开始任务后将自动记录每轮耗时与事件'));
+      return;
+    }
+    for (const item of logs) {
+      const row = el('div', { class: 'yc-log-item', 'data-level': item.level });
+      const ts = new Date(item.timestamp).toTimeString().slice(0, 8);
+      const dur = item.durationMs !== undefined ? `${(item.durationMs / 1000).toFixed(1)}s` : '';
+      const meta = el('div', { class: 'yc-log-meta' });
+      meta.append(
+        el('span', undefined, `${ts}${item.round > 0 ? ` · 第 ${item.round} 轮` : ''}`),
+        el('span', undefined, dur),
+      );
+      row.append(meta, el('div', undefined, item.message));
+      this.logListEl.append(row);
+    }
+    this.logListEl.scrollTop = this.logListEl.scrollHeight;
   }
 
   async handleDryRun(): Promise<void> {
@@ -1715,7 +1865,8 @@ export class YamadaCoopUI {
       task: profile.task,
       rounds: profile.rounds,
       stopRegex: profile.stopRegex,
-      useCustomEntries: false,
+      useCustomEntries: true,
+      selectedEntries: JSON.parse(JSON.stringify(profile.selectedEntries)),
     });
 
     this.syncSettingsToForm();

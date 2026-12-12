@@ -17,10 +17,18 @@ import type {
 export const DEFAULT_SYSTEM_TEMPLATE = `你是自动化测试与代玩助手，现在只扮演玩家「{{user}}」，不要代替「{{char}}」或任何 NPC 行动、说话或决定结果。
 请严格遵循本次任务目标，结合当前剧情与可见资料，输出自然、具体的下一步玩家行动，推动剧情向前发展。
 输出要求：只输出将要直接发送给角色的一段玩家行动正文；不要写解释、不要加“玩家：”或角色名前缀、不要输出思考过程。
+{{#if rules}}
+【玩家扮演指南与输出约束】
+{{rules}}
+{{/if}}
 {{#if ai_stop_rule}}
 {{ai_stop_rule}}
 {{/if}}
 
+{{#if persona}}
+【玩家角色设定（{{user}}）】
+{{persona}}
+{{/if}}
 {{#if task}}
 【本次任务】
 {{task}}
@@ -55,7 +63,9 @@ export const DEFAULT_CONTEXT_FILTER: ContextFilterSettings = {
 export const DEFAULT_PROMPT_TEMPLATES: PromptTemplateSettings = {
   systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
   turnTemplate: DEFAULT_TURN_TEMPLATE,
+  globalRules: '',
   includeCharCard: true,
+  includePersona: true,
 };
 
 export const DEFAULT_PLANNER_SAMPLING: PlannerSamplingSettings = {
@@ -107,7 +117,7 @@ export const DEFAULT_CHAT_STATE: ChatCoopState = {
   task: '',
   rounds: null,
   stopRegex: '',
-  useCustomEntries: false,
+  useCustomEntries: true,
   selectedEntries: {},
 };
 
@@ -220,10 +230,15 @@ export function normalizePromptTemplates(raw: Partial<PromptTemplateSettings> | 
       typeof src.turnTemplate === 'string' && src.turnTemplate.trim()
         ? src.turnTemplate
         : DEFAULT_TURN_TEMPLATE,
+    globalRules: typeof src.globalRules === 'string' ? src.globalRules : '',
     includeCharCard:
       typeof src.includeCharCard === 'boolean'
         ? src.includeCharCard
         : DEFAULT_PROMPT_TEMPLATES.includeCharCard,
+    includePersona:
+      typeof src.includePersona === 'boolean'
+        ? src.includePersona
+        : DEFAULT_PROMPT_TEMPLATES.includePersona,
   };
 }
 
@@ -338,7 +353,7 @@ export function normalizeChatState(raw: Partial<ChatCoopState> | null | undefine
     task: typeof src.task === 'string' ? src.task : '',
     rounds,
     stopRegex: typeof src.stopRegex === 'string' ? src.stopRegex : '',
-    useCustomEntries: Boolean(src.useCustomEntries),
+    useCustomEntries: typeof src.useCustomEntries === 'boolean' ? src.useCustomEntries : true,
     selectedEntries: normalizeSelectedEntries(src.selectedEntries),
   };
 }

@@ -47,8 +47,12 @@ export interface PromptTemplateSettings {
   systemTemplate: string;
   /** Custom turn instruction template appended as the final user turn */
   turnTemplate: string;
+  /** General output/style rules independent of the specific test task (e.g. word count limit, tone) */
+  globalRules: string;
   /** Include character card description/personality/scenario in context */
   includeCharCard: boolean;
+  /** Include active SillyTavern Persona description (smiley icon) in context */
+  includePersona: boolean;
 }
 
 /** Map of worldbookName -> selected entry keys (uid string or entry name) */
@@ -190,6 +194,7 @@ export interface CharacterContext {
   chatId: string;
   characterName: string;
   userName: string;
+  personaDescription: string;
   description: string;
   personality: string;
   scenario: string;
@@ -205,6 +210,16 @@ export type RunnerPhase =
   | 'stopping'
   | 'error';
 
+export type LogLevel = 'info' | 'success' | 'warn' | 'error';
+
+export interface RunnerLogEntry {
+  timestamp: number;
+  level: LogLevel;
+  round: number;
+  message: string;
+  durationMs?: number;
+}
+
 export interface RunnerSnapshot {
   busy: boolean;
   phase: RunnerPhase;
@@ -214,6 +229,9 @@ export interface RunnerSnapshot {
   lastError: string | null;
   lastPlannedAction: string;
   matchedStopRegex: boolean;
+  startedAt: number | null;
+  finishedAt: number | null;
+  avgRoundMs: number | null;
 }
 
 export interface PlannerMessage {

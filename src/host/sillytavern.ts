@@ -66,6 +66,8 @@ interface STContext {
   } | null;
   getRequestHeaders?: () => Record<string, string>;
   chatCompletionSettings?: Record<string, any>;
+  powerUserSettings?: { persona_description?: string };
+  substituteParams?: (content: string) => string;
   getChatCompletionModel?: (settings?: any) => string;
   ConnectionManagerRequestService?: {
     getSupportedProfiles?: () => any[];
@@ -227,10 +229,17 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
       (typeof c.getCurrentChatId === 'function' ? c.getCurrentChatId() : c.chatId) ||
       `${c.groupId ?? chid ?? 'unknown'}`;
 
+    const rawPersona = String(c.powerUserSettings?.persona_description ?? '').trim();
+    const personaDescription =
+      rawPersona && typeof c.substituteParams === 'function'
+        ? c.substituteParams(rawPersona)
+        : rawPersona;
+
     return {
       chatId: String(chatId),
       characterName: String(c.name2 || charObj?.name || (hasGroup ? '群聊' : '当前角色')),
       userName: String(c.name1 || '玩家'),
+      personaDescription,
       description: String(charObj?.description ?? charObj?.data?.description ?? ''),
       personality: String(charObj?.personality ?? charObj?.data?.personality ?? ''),
       scenario: String(charObj?.scenario ?? charObj?.data?.scenario ?? ''),

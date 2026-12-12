@@ -643,6 +643,76 @@
   scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
 
+/* Timer & Logs tab */
+#yc-root .yc-timer {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--yc-muted);
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--yc-border);
+}
+
+#yc-root .yc-log-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid var(--yc-border);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.24);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+#yc-root .yc-log-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+#yc-root .yc-log-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+#yc-root .yc-log-item {
+  flex-shrink: 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.035);
+  border-left: 2px solid rgba(255, 255, 255, 0.25);
+  font-size: 11.5px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+#yc-root .yc-log-item[data-level="success"] {
+  border-left-color: #5bbd7b;
+}
+
+#yc-root .yc-log-item[data-level="warn"] {
+  border-left-color: #e5a93b;
+}
+
+#yc-root .yc-log-item[data-level="error"] {
+  border-left-color: #d95d5d;
+  color: #f6b0b0;
+}
+
+#yc-root .yc-log-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--yc-muted);
+  margin-bottom: 2px;
+}
+
 #yc-root .yc-context-box {
   flex: 1 1 auto;
   min-height: 110px;

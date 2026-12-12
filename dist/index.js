@@ -125,9 +125,13 @@ function buildPlannerMessages(input) {
   const userName = character.userName || "\u73A9\u5BB6";
   const charName = character.characterName || "\u89D2\u8272";
   const charCard = templates.includeCharCard ? buildCharacterCardSummary(character) : "";
+  const persona = templates.includePersona ? (character.personaDescription ?? "").trim() : "";
+  const rules = (templates.globalRules ?? "").trim();
   const vars = {
     user: userName,
     char: charName,
+    persona,
+    rules,
     task: task.trim(),
     worldbook: loreText.trim(),
     variables: variablesText.trim(),
@@ -140,6 +144,18 @@ function buildPlannerMessages(input) {
     total_rounds: String(totalRounds)
   };
   let systemText = renderPromptTemplate(templates.systemTemplate, vars);
+  if (rules && !templates.systemTemplate.includes("rules")) {
+    systemText = systemText ? `${systemText}
+
+\u3010\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\u3011
+${rules}` : rules;
+  }
+  if (persona && !templates.systemTemplate.includes("persona")) {
+    systemText = systemText ? `${systemText}
+
+\u3010\u73A9\u5BB6\u89D2\u8272\u8BBE\u5B9A\uFF08${userName}\uFF09\u3011
+${persona}` : persona;
+  }
   if (enableAiStop && !templates.systemTemplate.includes("ai_stop_rule")) {
     systemText = systemText ? `${systemText}
 
@@ -187,10 +203,18 @@ function sanitizePlannedAction(raw, userName = "") {
 var DEFAULT_SYSTEM_TEMPLATE = `\u4F60\u662F\u81EA\u52A8\u5316\u6D4B\u8BD5\u4E0E\u4EE3\u73A9\u52A9\u624B\uFF0C\u73B0\u5728\u53EA\u626E\u6F14\u73A9\u5BB6\u300C{{user}}\u300D\uFF0C\u4E0D\u8981\u4EE3\u66FF\u300C{{char}}\u300D\u6216\u4EFB\u4F55 NPC \u884C\u52A8\u3001\u8BF4\u8BDD\u6216\u51B3\u5B9A\u7ED3\u679C\u3002
 \u8BF7\u4E25\u683C\u9075\u5FAA\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\uFF0C\u7ED3\u5408\u5F53\u524D\u5267\u60C5\u4E0E\u53EF\u89C1\u8D44\u6599\uFF0C\u8F93\u51FA\u81EA\u7136\u3001\u5177\u4F53\u7684\u4E0B\u4E00\u6B65\u73A9\u5BB6\u884C\u52A8\uFF0C\u63A8\u52A8\u5267\u60C5\u5411\u524D\u53D1\u5C55\u3002
 \u8F93\u51FA\u8981\u6C42\uFF1A\u53EA\u8F93\u51FA\u5C06\u8981\u76F4\u63A5\u53D1\u9001\u7ED9\u89D2\u8272\u7684\u4E00\u6BB5\u73A9\u5BB6\u884C\u52A8\u6B63\u6587\uFF1B\u4E0D\u8981\u5199\u89E3\u91CA\u3001\u4E0D\u8981\u52A0\u201C\u73A9\u5BB6\uFF1A\u201D\u6216\u89D2\u8272\u540D\u524D\u7F00\u3001\u4E0D\u8981\u8F93\u51FA\u601D\u8003\u8FC7\u7A0B\u3002
+{{#if rules}}
+\u3010\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\u3011
+{{rules}}
+{{/if}}
 {{#if ai_stop_rule}}
 {{ai_stop_rule}}
 {{/if}}
 
+{{#if persona}}
+\u3010\u73A9\u5BB6\u89D2\u8272\u8BBE\u5B9A\uFF08{{user}}\uFF09\u3011
+{{persona}}
+{{/if}}
 {{#if task}}
 \u3010\u672C\u6B21\u4EFB\u52A1\u3011
 {{task}}
@@ -222,7 +246,9 @@ var DEFAULT_CONTEXT_FILTER = {
 var DEFAULT_PROMPT_TEMPLATES = {
   systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
   turnTemplate: DEFAULT_TURN_TEMPLATE,
-  includeCharCard: true
+  globalRules: "",
+  includeCharCard: true,
+  includePersona: true
 };
 var DEFAULT_PLANNER_SAMPLING = {
   maxTokens: 2048,
@@ -271,7 +297,7 @@ var DEFAULT_CHAT_STATE = {
   task: "",
   rounds: null,
   stopRegex: "",
-  useCustomEntries: false,
+  useCustomEntries: true,
   selectedEntries: {}
 };
 var VALID_MODES = /* @__PURE__ */ new Set(["tavern", "profile", "custom"]);
@@ -353,7 +379,9 @@ function normalizePromptTemplates(raw) {
   return {
     systemTemplate: typeof src.systemTemplate === "string" && src.systemTemplate.trim() ? src.systemTemplate : DEFAULT_SYSTEM_TEMPLATE,
     turnTemplate: typeof src.turnTemplate === "string" && src.turnTemplate.trim() ? src.turnTemplate : DEFAULT_TURN_TEMPLATE,
-    includeCharCard: typeof src.includeCharCard === "boolean" ? src.includeCharCard : DEFAULT_PROMPT_TEMPLATES.includeCharCard
+    globalRules: typeof src.globalRules === "string" ? src.globalRules : "",
+    includeCharCard: typeof src.includeCharCard === "boolean" ? src.includeCharCard : DEFAULT_PROMPT_TEMPLATES.includeCharCard,
+    includePersona: typeof src.includePersona === "boolean" ? src.includePersona : DEFAULT_PROMPT_TEMPLATES.includePersona
   };
 }
 function normalizeSavedProfiles(raw) {
@@ -438,7 +466,7 @@ function normalizeChatState(raw) {
     task: typeof src.task === "string" ? src.task : "",
     rounds,
     stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
-    useCustomEntries: Boolean(src.useCustomEntries),
+    useCustomEntries: typeof src.useCustomEntries === "boolean" ? src.useCustomEntries : true,
     selectedEntries: normalizeSelectedEntries(src.selectedEntries)
   };
 }
@@ -651,13 +679,47 @@ var CoopRunner = class {
     statusText: "\u5C31\u7EEA",
     lastError: null,
     lastPlannedAction: "",
-    matchedStopRegex: false
+    matchedStopRegex: false,
+    startedAt: null,
+    finishedAt: null,
+    avgRoundMs: null
   };
   listeners = /* @__PURE__ */ new Set();
+  logListeners = /* @__PURE__ */ new Set();
+  logs = [];
   abortController = null;
   stopRequested = false;
   getSnapshot() {
     return { ...this.snapshot };
+  }
+  getLogs() {
+    return [...this.logs];
+  }
+  clearLogs() {
+    this.logs = [];
+    for (const cb of this.logListeners) cb([]);
+  }
+  subscribeLogs(listener) {
+    this.logListeners.add(listener);
+    listener(this.getLogs());
+    return () => {
+      this.logListeners.delete(listener);
+    };
+  }
+  pushLog(level, round, message, durationMs) {
+    const entry = {
+      timestamp: Date.now(),
+      level,
+      round,
+      message,
+      durationMs
+    };
+    this.logs.push(entry);
+    if (this.logs.length > 500) {
+      this.logs = this.logs.slice(-500);
+    }
+    const copy = this.getLogs();
+    for (const cb of this.logListeners) cb(copy);
   }
   subscribe(listener) {
     this.listeners.add(listener);
@@ -723,6 +785,7 @@ var CoopRunner = class {
       chatId: "preview",
       characterName: "\u5F53\u524D\u89D2\u8272",
       userName: "\u73A9\u5BB6",
+      personaDescription: "",
       description: "",
       personality: "",
       scenario: ""
@@ -807,6 +870,8 @@ var CoopRunner = class {
       request.globalSettings.variablePaths
     ).snapshotKey;
     let unchangedStreak = 0;
+    const runStartedAt = Date.now();
+    const roundDurations = [];
     this.emit({
       busy: true,
       phase: "planning",
@@ -814,8 +879,16 @@ var CoopRunner = class {
       totalRounds,
       lastError: null,
       matchedStopRegex: false,
+      startedAt: runStartedAt,
+      finishedAt: null,
+      avgRoundMs: null,
       statusText: `\u51C6\u5907\u5F00\u59CB\uFF08\u5171 ${totalRounds} \u8F6E\uFF09\u2026`
     });
+    this.pushLog(
+      "info",
+      0,
+      `\u5F00\u59CB\u4EFB\u52A1\uFF1A\u76EE\u6807 ${totalRounds} \u8F6E${initialEffective.task ? ` \xB7 ${initialEffective.task.slice(0, 60)}` : ""}`
+    );
     try {
       const books = await this.loadBooksForSelection(initialEffective.selectedEntries);
       const selectedLore = buildSelectedEntriesLore(
@@ -835,6 +908,7 @@ var CoopRunner = class {
         const effective = resolveEffectiveRunConfig(liveGlobal, liveChat);
         const stopRe = effective.stopRegex ? compileContextRegex(effective.stopRegex, "i").regex : null;
         const roundNum = i + 1;
+        const roundStartAt = Date.now();
         const rawRecent = this.host.getRecentMessages(liveGlobal.contextFilter.historyWindow);
         const filtered = filterContextMessages(rawRecent, liveGlobal.contextFilter);
         const varsBefore = formatSelectedVariables(
@@ -865,6 +939,7 @@ var CoopRunner = class {
           const maxAttempts = 1 + Math.max(0, Math.min(3, liveGlobal.maxRetries));
           let rawPlan = "";
           let lastErr = null;
+          const planStartAt = Date.now();
           for (let attempt = 1; attempt <= maxAttempts; attempt++) {
             if (this.stopRequested || signal.aborted) break;
             this.emit({
@@ -878,6 +953,11 @@ var CoopRunner = class {
               break;
             } catch (err) {
               lastErr = err;
+              this.pushLog(
+                "warn",
+                roundNum,
+                `\u73A9\u5BB6\u56DE\u590D\u751F\u6210\u5931\u8D25 (${attempt}/${maxAttempts})\uFF1A${err instanceof Error ? err.message : String(err)}`
+              );
               if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
                 break;
               }
@@ -886,12 +966,14 @@ var CoopRunner = class {
           }
           if (this.stopRequested || signal.aborted) break;
           if (lastErr) throw lastErr;
+          const planMs = Date.now() - planStartAt;
           if (liveGlobal.enableAiStop) {
             const aiStop = parseAiStopSignal(rawPlan);
             if (aiStop.shouldStop) {
               stoppedByAi = true;
               matchedStopRegex = true;
               stopReason = `AI \u5224\u5B9A\u505C\u6B62\uFF1A${aiStop.reason}`;
+              this.pushLog("success", roundNum, stopReason, planMs);
               break;
             }
           }
@@ -899,6 +981,7 @@ var CoopRunner = class {
           if (!action) {
             throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
           }
+          this.pushLog("info", roundNum, `\u73A9\u5BB6\u884C\u52A8\uFF1A${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`, planMs);
           this.emit({
             phase: "sending_user",
             currentRound: roundNum,
@@ -912,10 +995,13 @@ var CoopRunner = class {
           currentRound: roundNum,
           statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u89D2\u8272\u56DE\u590D\u2026`
         });
+        const replyStartAt = Date.now();
+        let waitedMvuFlag = false;
         await this.host.sendUserMessageAndWaitReply(action, signal, {
           waitForMvu: liveGlobal.waitForMvu,
           mvuWaitTimeoutSec: liveGlobal.mvuWaitTimeoutSec,
           onWaitingMvu: () => {
+            waitedMvuFlag = true;
             this.emit({
               phase: "waiting_mvu",
               currentRound: roundNum,
@@ -924,6 +1010,17 @@ var CoopRunner = class {
           }
         });
         completedRounds = roundNum;
+        const roundMs = Date.now() - roundStartAt;
+        const replyMs = Date.now() - replyStartAt;
+        roundDurations.push(roundMs);
+        const avgRoundMs = Math.round(roundDurations.reduce((a, b) => a + b, 0) / roundDurations.length);
+        this.emit({ avgRoundMs });
+        this.pushLog(
+          "info",
+          roundNum,
+          `\u7B2C ${roundNum} \u8F6E\u5B8C\u6210\uFF08\u89D2\u8272\u56DE\u590D${waitedMvuFlag ? "+MVU" : ""} ${(replyMs / 1e3).toFixed(1)}s\uFF09`,
+          roundMs
+        );
         if (!this.stopRequested && !signal.aborted) {
           if (stopRe) {
             const latestRaw = this.host.getRecentMessages(4);
@@ -969,29 +1066,36 @@ var CoopRunner = class {
         }
       }
       const stopped = this.stopRequested || signal.aborted;
+      const totalElapsedMs = Date.now() - runStartedAt;
       const doneStatus = matchedStopRegex ? `${stopReason || "\u5DF2\u547D\u4E2D\u505C\u6B62\u6761\u4EF6"}\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : stopped ? `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : `\u4EFB\u52A1\u5B8C\u6210\uFF08\u5171 ${completedRounds} \u8F6E\uFF09`;
+      this.pushLog(matchedStopRegex || !stopped ? "success" : "warn", completedRounds, doneStatus, totalElapsedMs);
       this.emit({
         busy: false,
         phase: "idle",
         matchedStopRegex,
+        finishedAt: Date.now(),
         statusText: doneStatus
       });
       return { completedRounds, stopped, matchedStopRegex, stoppedByAi, stopReason };
     } catch (err) {
       const stopped = this.stopRequested || signal.aborted;
       if (stopped) {
+        this.pushLog("warn", completedRounds, `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09`, Date.now() - runStartedAt);
         this.emit({
           busy: false,
           phase: "idle",
+          finishedAt: Date.now(),
           statusText: `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09`
         });
         return { completedRounds, stopped: true, matchedStopRegex: false, stoppedByAi: false };
       }
       const message = err instanceof Error ? err.message : String(err);
+      this.pushLog("error", completedRounds, `\u51FA\u9519\uFF1A${message}`, Date.now() - runStartedAt);
       this.emit({
         busy: false,
         phase: "error",
         lastError: message,
+        finishedAt: Date.now(),
         statusText: `\u51FA\u9519\uFF1A${message}`
       });
       throw err;
@@ -1127,10 +1231,13 @@ var SillyTavernHostAdapter = class {
     if (!hasChar && !hasGroup) return null;
     const charObj = hasChar && Array.isArray(c.characters) ? c.characters[Number(chid)] : null;
     const chatId = (typeof c.getCurrentChatId === "function" ? c.getCurrentChatId() : c.chatId) || `${c.groupId ?? chid ?? "unknown"}`;
+    const rawPersona = String(c.powerUserSettings?.persona_description ?? "").trim();
+    const personaDescription = rawPersona && typeof c.substituteParams === "function" ? c.substituteParams(rawPersona) : rawPersona;
     return {
       chatId: String(chatId),
       characterName: String(c.name2 || charObj?.name || (hasGroup ? "\u7FA4\u804A" : "\u5F53\u524D\u89D2\u8272")),
       userName: String(c.name1 || "\u73A9\u5BB6"),
+      personaDescription,
       description: String(charObj?.description ?? charObj?.data?.description ?? ""),
       personality: String(charObj?.personality ?? charObj?.data?.personality ?? ""),
       scenario: String(charObj?.scenario ?? charObj?.data?.scenario ?? "")
@@ -1664,6 +1771,8 @@ var YamadaCoopUI = class {
   activeRunnerTab = "task";
   regexPreviewRaw = false;
   regexDebounceTimer = null;
+  timerInterval = null;
+  cachedLogs = [];
   worldbookNames = [];
   boundWorldbooks = [];
   activeBookName = "";
@@ -1676,10 +1785,15 @@ var YamadaCoopUI = class {
   // Floating Runner header & tabs
   subtitleEl;
   badgeEl;
+  timerEl;
   runnerTabTaskBtn;
   runnerTabContextBtn;
+  runnerTabLogsBtn;
   runnerPaneTask;
   runnerPaneContext;
+  runnerPaneLogs;
+  logListEl;
+  logSummaryEl;
   // Task tab refs
   savedProfileSelect;
   historyEl;
@@ -1697,6 +1811,8 @@ var YamadaCoopUI = class {
   dryRunListEl;
   lastDryRunText = "";
   // Context tab refs (inside floating panel — high-frequency controls!)
+  globalRulesInput;
+  includePersonaCheck;
   historyWindowInput;
   roleFilterSelect;
   maxCharsInput;
@@ -1789,6 +1905,10 @@ var YamadaCoopUI = class {
     this.unsubscribers.push(() => window.removeEventListener("keydown", onKeyDown));
     this.mountSTExtensionsConfig();
     this.unsubscribers.push(this.runner.subscribe((snap) => this.applyRunnerSnapshot(snap)));
+    this.unsubscribers.push(this.runner.subscribeLogs((logs) => {
+      this.cachedLogs = logs;
+      this.renderLogs();
+    }));
     this.unsubscribers.push(
       this.host.onHostEvent("CHAT_CHANGED", () => {
         if (this.runner.getSnapshot().busy) {
@@ -1824,6 +1944,10 @@ var YamadaCoopUI = class {
     void this.refreshWorldbookCatalogAndSelection();
   }
   unmount() {
+    if (this.timerInterval) {
+      clearInterval(this.timerInterval);
+      this.timerInterval = null;
+    }
     for (const off of this.unsubscribers) {
       try {
         off();
@@ -1867,11 +1991,15 @@ var YamadaCoopUI = class {
     this.activeRunnerTab = tab;
     this.runnerTabTaskBtn?.classList.toggle("yc-active", tab === "task");
     this.runnerTabContextBtn?.classList.toggle("yc-active", tab === "context");
+    this.runnerTabLogsBtn?.classList.toggle("yc-active", tab === "logs");
     this.runnerPaneTask?.classList.toggle("yc-hidden", tab !== "task");
     this.runnerPaneContext?.classList.toggle("yc-hidden", tab !== "context");
+    this.runnerPaneLogs?.classList.toggle("yc-hidden", tab !== "logs");
     if (tab === "context") {
       this.updateRegexPreview();
       void this.refreshWorldbookCatalogAndSelection();
+    } else if (tab === "logs") {
+      this.renderLogs();
     } else {
       this.refreshChatView();
     }
@@ -1915,7 +2043,7 @@ var YamadaCoopUI = class {
     const wrapper = el("div", { id: ST_SETTINGS_ID, class: "inline-drawer" });
     const header = el("div", { class: "inline-drawer-toggle inline-drawer-header" });
     header.append(
-      el("b", void 0, "YamadaCoop v0.6.5 \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
+      el("b", void 0, "YamadaCoop v0.7.0 \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
       el("div", { class: "inline-drawer-icon fa-solid fa-circle-chevron-down down" })
     );
     const drawerContent = el("div", { class: "inline-drawer-content" });
@@ -2129,7 +2257,7 @@ var YamadaCoopUI = class {
       el(
         "p",
         { class: "yc-hint" },
-        "\u53EF\u7528\u53D8\u91CF\uFF1A{{user}} {{char}} {{task}} {{worldbook}} {{variables}} {{ai_stop_rule}} {{char_card}} {{char_description}} {{char_personality}} {{scenario}} {{round}} {{total_rounds}}\uFF0C\u652F\u6301 {{#if \u53D8\u91CF}}...{{/if}}\u3002"
+        "\u53EF\u7528\u53D8\u91CF\uFF1A{{user}} {{char}} {{persona}} {{rules}} {{task}} {{worldbook}} {{variables}} {{ai_stop_rule}} {{char_card}} {{char_description}} {{char_personality}} {{scenario}} {{round}} {{total_rounds}}\uFF0C\u652F\u6301 {{#if \u53D8\u91CF}}...{{/if}}\u3002"
       )
     );
     const secDef = el("section", { class: "yc-section" });
@@ -2153,7 +2281,8 @@ var YamadaCoopUI = class {
     const titleRow = el("div", { class: "yc-title-row" });
     const title = el("span", { class: "yc-title" }, "YamadaCoop");
     this.badgeEl = el("span", { class: "yc-badge", "data-state": "idle" }, "\u5C31\u7EEA");
-    titleRow.append(title, this.badgeEl);
+    this.timerEl = el("span", { class: "yc-timer yc-hidden", title: "\u672C\u6B21\u8FD0\u884C\u8BA1\u65F6" }, "00:00");
+    titleRow.append(title, this.badgeEl, this.timerEl);
     this.subtitleEl = el("div", { class: "yc-subtitle" }, "\u672A\u9009\u62E9\u89D2\u8272");
     brand.append(titleRow, this.subtitleEl);
     const headerActions = el("div", { class: "yc-row-gap" });
@@ -2172,18 +2301,47 @@ var YamadaCoopUI = class {
   buildRunnerTabs() {
     const nav = el("nav", { class: "yc-tabs", style: "padding: 0 14px;" });
     this.runnerTabTaskBtn = el("button", { class: "yc-tab yc-active", type: "button" }, "\u4EFB\u52A1");
-    this.runnerTabContextBtn = el("button", { class: "yc-tab", type: "button" }, "\u4E0A\u4E0B\u6587 / \u6B63\u5219 / \u4E16\u754C\u4E66");
+    this.runnerTabContextBtn = el("button", { class: "yc-tab", type: "button" }, "\u4E0A\u4E0B\u6587 / \u4E16\u754C\u4E66");
+    this.runnerTabLogsBtn = el("button", { class: "yc-tab", type: "button" }, "\u65E5\u5FD7");
     this.runnerTabTaskBtn.addEventListener("click", () => this.switchRunnerTab("task"));
     this.runnerTabContextBtn.addEventListener("click", () => this.switchRunnerTab("context"));
-    nav.append(this.runnerTabTaskBtn, this.runnerTabContextBtn);
+    this.runnerTabLogsBtn.addEventListener("click", () => this.switchRunnerTab("logs"));
+    nav.append(this.runnerTabTaskBtn, this.runnerTabContextBtn, this.runnerTabLogsBtn);
     return nav;
   }
   buildRunnerBody() {
     const body = el("div", { class: "yc-body" });
     this.runnerPaneTask = this.buildRunnerTaskPane();
     this.runnerPaneContext = this.buildRunnerContextPane();
-    body.append(this.runnerPaneTask, this.runnerPaneContext);
+    this.runnerPaneLogs = this.buildRunnerLogsPane();
+    body.append(this.runnerPaneTask, this.runnerPaneContext, this.runnerPaneLogs);
     return body;
+  }
+  buildRunnerLogsPane() {
+    const pane = el("div", { class: "yc-runner-pane yc-runner-pane-task yc-hidden" });
+    const head = el("div", { class: "yc-row-between", style: "flex-shrink:0;" });
+    this.logSummaryEl = el("span", { class: "yc-hint" }, "\u6682\u65E0\u8FD0\u884C\u65E5\u5FD7");
+    const btns = el("div", { class: "yc-row-gap" });
+    const copyBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u590D\u5236\u65E5\u5FD7");
+    copyBtn.addEventListener("click", () => {
+      const text = this.cachedLogs.map((item) => {
+        const ts = new Date(item.timestamp).toTimeString().slice(0, 8);
+        const dur = item.durationMs !== void 0 ? ` (${(item.durationMs / 1e3).toFixed(1)}s)` : "";
+        return `[${ts}][R${item.round}][${item.level.toUpperCase()}] ${item.message}${dur}`;
+      }).join("\n");
+      if (!text) return;
+      void navigator.clipboard?.writeText(text).then(
+        () => notifyToast("\u5DF2\u590D\u5236\u8FD0\u884C\u65E5\u5FD7", "success"),
+        () => notifyToast("\u590D\u5236\u5931\u8D25", "error")
+      );
+    });
+    const clearBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6E05\u7A7A");
+    clearBtn.addEventListener("click", () => this.runner.clearLogs());
+    btns.append(copyBtn, clearBtn);
+    head.append(this.logSummaryEl, btns);
+    this.logListEl = el("div", { class: "yc-log-list" });
+    pane.append(head, this.logListEl);
+    return pane;
   }
   buildRunnerTaskPane() {
     const pane = el("div", { class: "yc-runner-pane yc-runner-pane-task" });
@@ -2282,7 +2440,28 @@ var YamadaCoopUI = class {
   }
   buildRunnerContextPane() {
     const pane = el("div", { class: "yc-runner-pane yc-hidden" });
-    const secScope = el("section", { class: "yc-section", style: "padding-top: 2px;" });
+    const secRules = el("section", { class: "yc-section", style: "padding-top: 2px;" });
+    const rulesHead = el("div", { class: "yc-section-head" });
+    rulesHead.append(el("h3", { class: "yc-section-title" }, "\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8D44\u6599\u6765\u6E90"));
+    const editPromptBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button", title: "\u6253\u5F00\u5B8C\u6574 System / \u6BCF\u8F6E Prompt \u6A21\u677F" }, "\u5B8C\u6574 Prompt \u6A21\u677F");
+    editPromptBtn.addEventListener("click", () => this.openConfig("prompt"));
+    rulesHead.append(editPromptBtn);
+    secRules.append(rulesHead);
+    const rulesField = el("label", { class: "yc-field" });
+    rulesField.append(el("span", { class: "yc-label" }, "\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\uFF08\u6027\u683C\u3001\u89C6\u89D2\u3001\u5B57\u6570\u4E0A\u9650\u7B49\uFF0C\u4E0D\u5C5E\u4E8E\u4EFB\u52A1\u76EE\u6807\uFF09"));
+    this.globalRulesInput = el("textarea", {
+      class: "yc-textarea",
+      style: "min-height: 52px;",
+      placeholder: "\u4F8B\u5982\uFF1A\u6027\u683C\u51B7\u9759\u8C28\u614E\u3001\u5584\u7528\u89C2\u5BDF\u548C\u63D0\u95EE\uFF1B\u6BCF\u6B21\u8F93\u51FA\u63A7\u5236\u5728 100 \u5B57\u4EE5\u5185\uFF0C\u53EA\u5199\u5177\u4F53\u884C\u52A8\u4E0E\u5BF9\u8BDD\uFF0C\u4E0D\u8981\u5199\u5197\u957F\u5FC3\u7406\u72EC\u767D"
+    });
+    this.globalRulesInput.addEventListener("change", () => this.saveGlobalFromForm());
+    rulesField.append(this.globalRulesInput);
+    const personaToggle = el("label", { class: "yc-check" });
+    this.includePersonaCheck = el("input", { type: "checkbox" });
+    this.includePersonaCheck.addEventListener("change", () => this.saveGlobalFromForm());
+    personaToggle.append(this.includePersonaCheck, "\u6CE8\u5165\u73A9\u5BB6\u81EA\u5DF1\u7684\u89D2\u8272\u8BBE\u5B9A\uFF08\u9876\u90E8\u7B11\u8138 Persona\uFF09");
+    secRules.append(rulesField, personaToggle);
+    const secScope = el("section", { class: "yc-section" });
     secScope.append(el("h3", { class: "yc-section-title" }, "\u4E0A\u4E0B\u6587\u53EF\u89C1\u8303\u56F4"));
     const gridScope = el("div", { class: "yc-grid-2" });
     const winField = el("label", { class: "yc-field" });
@@ -2477,7 +2656,7 @@ var YamadaCoopUI = class {
     stallField.append(this.stallLimitInput);
     varGuardGrid.append(varStopField, stallField);
     secVars.append(varPathField, varGuardGrid);
-    pane.append(secScope, secRegex, secEntries, secVars);
+    pane.append(secRules, secScope, secRegex, secEntries, secVars);
     return pane;
   }
   buildDryRunOverlay() {
@@ -2585,6 +2764,8 @@ var YamadaCoopUI = class {
     this.enableAiStopCheck.checked = g.enableAiStop;
     this.stopRegexInput.value = c.stopRegex;
     this.renderSavedProfilesSelect();
+    this.globalRulesInput.value = g.promptTemplates.globalRules;
+    this.includePersonaCheck.checked = g.promptTemplates.includePersona;
     this.historyWindowInput.value = String(g.contextFilter.historyWindow);
     this.roleFilterSelect.value = g.contextFilter.roleFilter;
     this.maxCharsInput.value = String(g.contextFilter.maxCharsPerMessage);
@@ -2655,6 +2836,11 @@ var YamadaCoopUI = class {
         regexFlags: this.regexFlagsInput.value || "gs",
         regexMode: this.regexModeSelect.value,
         regexNoMatch: this.regexNoMatchSelect.value
+      },
+      promptTemplates: {
+        ...this.globalSettings.promptTemplates,
+        globalRules: this.globalRulesInput.value,
+        includePersona: this.includePersonaCheck.checked
       }
     };
     if (this.apiModeSelect) {
@@ -2684,6 +2870,7 @@ var YamadaCoopUI = class {
       next.maxRetries = Number(this.maxRetriesInput.value);
       next.showFloatingBall = this.showBallCheck.checked;
       next.promptTemplates = {
+        ...next.promptTemplates,
         includeCharCard: this.includeCharCardCheck.checked,
         systemTemplate: this.systemPromptInput.value,
         turnTemplate: this.turnPromptInput.value
@@ -2925,9 +3112,64 @@ var YamadaCoopUI = class {
     this.statusBar.setAttribute("data-error", String(snap.phase === "error"));
     this.statusBar.textContent = snap.statusText || "\u5C31\u7EEA";
     this.statusBar.title = snap.statusText || "";
+    this.updateTimerDisplay(snap);
+    if (snap.busy && !this.timerInterval) {
+      this.timerInterval = setInterval(() => this.updateTimerDisplay(this.runner.getSnapshot()), 1e3);
+    } else if (!snap.busy && this.timerInterval) {
+      clearInterval(this.timerInterval);
+      this.timerInterval = null;
+    }
     if (snap.phase === "waiting_reply" || snap.phase === "idle") {
       this.refreshChatView();
     }
+  }
+  formatElapsed(ms) {
+    const totalSec = Math.max(0, Math.floor(ms / 1e3));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor(totalSec % 3600 / 60);
+    const s = totalSec % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  }
+  updateTimerDisplay(snap) {
+    if (!this.timerEl) return;
+    if (!snap.startedAt) {
+      this.timerEl.classList.add("yc-hidden");
+      return;
+    }
+    const end = snap.busy ? Date.now() : snap.finishedAt ?? Date.now();
+    const elapsedStr = this.formatElapsed(end - snap.startedAt);
+    const avgStr = snap.avgRoundMs ? ` \xB7 \u5747${(snap.avgRoundMs / 1e3).toFixed(1)}s` : "";
+    this.timerEl.textContent = `${elapsedStr}${avgStr}`;
+    this.timerEl.classList.remove("yc-hidden");
+  }
+  renderLogs() {
+    if (!this.logListEl) return;
+    const logs = this.cachedLogs;
+    if (this.runnerTabLogsBtn) {
+      this.runnerTabLogsBtn.textContent = logs.length > 0 ? `\u65E5\u5FD7 (${logs.length})` : "\u65E5\u5FD7";
+    }
+    const snap = this.runner.getSnapshot();
+    const avgHint = snap.avgRoundMs ? ` \xB7 \u5747 ${(snap.avgRoundMs / 1e3).toFixed(1)}s/\u8F6E` : "";
+    this.logSummaryEl.textContent = `\u5171 ${logs.length} \u6761\u8BB0\u5F55${avgHint}`;
+    this.logListEl.innerHTML = "";
+    if (logs.length === 0) {
+      this.logListEl.append(el("div", { class: "yc-empty" }, "\u6682\u65E0\u8FD0\u884C\u65E5\u5FD7\uFF0C\u5F00\u59CB\u4EFB\u52A1\u540E\u5C06\u81EA\u52A8\u8BB0\u5F55\u6BCF\u8F6E\u8017\u65F6\u4E0E\u4E8B\u4EF6"));
+      return;
+    }
+    for (const item of logs) {
+      const row = el("div", { class: "yc-log-item", "data-level": item.level });
+      const ts = new Date(item.timestamp).toTimeString().slice(0, 8);
+      const dur = item.durationMs !== void 0 ? `${(item.durationMs / 1e3).toFixed(1)}s` : "";
+      const meta = el("div", { class: "yc-log-meta" });
+      meta.append(
+        el("span", void 0, `${ts}${item.round > 0 ? ` \xB7 \u7B2C ${item.round} \u8F6E` : ""}`),
+        el("span", void 0, dur)
+      );
+      row.append(meta, el("div", void 0, item.message));
+      this.logListEl.append(row);
+    }
+    this.logListEl.scrollTop = this.logListEl.scrollHeight;
   }
   async handleDryRun() {
     this.saveChatFromForm();
@@ -3075,7 +3317,8 @@ ${m.content}`);
       task: profile.task,
       rounds: profile.rounds,
       stopRegex: profile.stopRegex,
-      useCustomEntries: false
+      useCustomEntries: true,
+      selectedEntries: JSON.parse(JSON.stringify(profile.selectedEntries))
     });
     this.syncSettingsToForm();
     this.refreshChatView();

@@ -6,6 +6,8 @@ import type {
   CoopHostAdapter,
   DryRunResult,
   GlobalSettings,
+  LogLevel,
+  RunnerLogEntry,
   RunnerSnapshot,
   SelectedEntriesMap,
   WorldbookData,
@@ -59,9 +61,14 @@ export class CoopRunner {
     lastError: null,
     lastPlannedAction: '',
     matchedStopRegex: false,
+    startedAt: null,
+    finishedAt: null,
+    avgRoundMs: null,
   };
 
   private listeners = new Set<RunnerListener>();
+  private logListeners = new Set<(logs: RunnerLogEntry[]) => void>();
+  private logs: RunnerLogEntry[] = [];
   private abortController: AbortController | null = null;
   private stopRequested = false;
 
@@ -69,6 +76,39 @@ export class CoopRunner {
 
   getSnapshot(): RunnerSnapshot {
     return { ...this.snapshot };
+  }
+
+  getLogs(): RunnerLogEntry[] {
+    return [...this.logs];
+  }
+
+  clearLogs(): void {
+    this.logs = [];
+    for (const cb of this.logListeners) cb([]);
+  }
+
+  subscribeLogs(listener: (logs: RunnerLogEntry[]) => void): () => void {
+    this.logListeners.add(listener);
+    listener(this.getLogs());
+    return () => {
+      this.logListeners.delete(listener);
+    };
+  }
+
+  private pushLog(level: LogLevel, round: number, message: string, durationMs?: number): void {
+    const entry: RunnerLogEntry = {
+      timestamp: Date.now(),
+      level,
+      round,
+      message,
+      durationMs,
+    };
+    this.logs.push(entry);
+    if (this.logs.length > 500) {
+      this.logs = this.logs.slice(-500);
+    }
+    const copy = this.getLogs();
+    for (const cb of this.logListeners) cb(copy);
   }
 
   subscribe(listener: RunnerListener): () => void {
@@ -141,6 +181,7 @@ export class CoopRunner {
       chatId: 'preview',
       characterName: '当前角色',
       userName: '玩家',
+      personaDescription: '',
       description: '',
       personality: '',
       scenario: '',
@@ -248,6 +289,9 @@ export class CoopRunner {
     ).snapshotKey;
     let unchangedStreak = 0;
 
+    const runStartedAt = Date.now();
+    const roundDurations: number[] = [];
+
     this.emit({
       busy: true,
       phase: 'planning',
@@ -255,8 +299,16 @@ export class CoopRunner {
       totalRounds,
       lastError: null,
       matchedStopRegex: false,
+      startedAt: runStartedAt,
+      finishedAt: null,
+      avgRoundMs: null,
       statusText: `准备开始（共 ${totalRounds} 轮）…`,
     });
+    this.pushLog(
+      'info',
+      0,
+      `开始任务：目标 ${totalRounds} 轮${initialEffective.task ? ` · ${initialEffective.task.slice(0, 60)}` : ''}`,
+    );
 
     try {
       const books = await this.loadBooksForSelection(initialEffective.selectedEntries);
@@ -282,6 +334,7 @@ export class CoopRunner {
         const stopRe = effective.stopRegex ? compileContextRegex(effective.stopRegex, 'i').regex : null;
 
         const roundNum = i + 1;
+        const roundStartAt = Date.now();
         const rawRecent = this.host.getRecentMessages(liveGlobal.contextFilter.historyWindow);
         const filtered = filterContextMessages(rawRecent, liveGlobal.contextFilter);
         const varsBefore = formatSelectedVariables(
@@ -314,6 +367,7 @@ export class CoopRunner {
           const maxAttempts = 1 + Math.max(0, Math.min(3, liveGlobal.maxRetries));
           let rawPlan = '';
           let lastErr: unknown = null;
+          const planStartAt = Date.now();
 
           for (let attempt = 1; attempt <= maxAttempts; attempt++) {
             if (this.stopRequested || signal.aborted) break;
@@ -331,6 +385,11 @@ export class CoopRunner {
               break;
             } catch (err) {
               lastErr = err;
+              this.pushLog(
+                'warn',
+                roundNum,
+                `玩家回复生成失败 (${attempt}/${maxAttempts})：${err instanceof Error ? err.message : String(err)}`,
+              );
               if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
                 break;
               }
@@ -340,6 +399,7 @@ export class CoopRunner {
 
           if (this.stopRequested || signal.aborted) break;
           if (lastErr) throw lastErr;
+          const planMs = Date.now() - planStartAt;
 
           // Check AI self-stop signal BEFORE sending any user message!
           if (liveGlobal.enableAiStop) {
@@ -348,6 +408,7 @@ export class CoopRunner {
               stoppedByAi = true;
               matchedStopRegex = true;
               stopReason = `AI 判定停止：${aiStop.reason}`;
+              this.pushLog('success', roundNum, stopReason, planMs);
               break;
             }
           }
@@ -356,6 +417,7 @@ export class CoopRunner {
           if (!action) {
             throw new Error('AI 未生成有效的玩家行动，请检查 API 或 Prompt 配置。');
           }
+          this.pushLog('info', roundNum, `玩家行动：${action.slice(0, 80)}${action.length > 80 ? '…' : ''}`, planMs);
 
           this.emit({
             phase: 'sending_user',
@@ -373,10 +435,13 @@ export class CoopRunner {
           statusText: `第 ${roundNum}/${totalRounds} 轮：等待角色回复…`,
         });
 
+        const replyStartAt = Date.now();
+        let waitedMvuFlag = false;
         await this.host.sendUserMessageAndWaitReply(action, signal, {
           waitForMvu: liveGlobal.waitForMvu,
           mvuWaitTimeoutSec: liveGlobal.mvuWaitTimeoutSec,
           onWaitingMvu: () => {
+            waitedMvuFlag = true;
             this.emit({
               phase: 'waiting_mvu',
               currentRound: roundNum,
@@ -386,6 +451,17 @@ export class CoopRunner {
         });
 
         completedRounds = roundNum;
+        const roundMs = Date.now() - roundStartAt;
+        const replyMs = Date.now() - replyStartAt;
+        roundDurations.push(roundMs);
+        const avgRoundMs = Math.round(roundDurations.reduce((a, b) => a + b, 0) / roundDurations.length);
+        this.emit({ avgRoundMs });
+        this.pushLog(
+          'info',
+          roundNum,
+          `第 ${roundNum} 轮完成（角色回复${waitedMvuFlag ? '+MVU' : ''} ${(replyMs / 1000).toFixed(1)}s）`,
+          roundMs,
+        );
 
         if (!this.stopRequested && !signal.aborted) {
           // 1. Check text stop regex against EXTRACTED assistant text (so <thinking> won't false-trigger!)
@@ -447,34 +523,41 @@ export class CoopRunner {
       }
 
       const stopped = this.stopRequested || signal.aborted;
+      const totalElapsedMs = Date.now() - runStartedAt;
       const doneStatus = matchedStopRegex
         ? `${stopReason || '已命中停止条件'}（完成 ${completedRounds}/${totalRounds} 轮）`
         : stopped
           ? `已手动停止（完成 ${completedRounds}/${totalRounds} 轮）`
           : `任务完成（共 ${completedRounds} 轮）`;
 
+      this.pushLog(matchedStopRegex || !stopped ? 'success' : 'warn', completedRounds, doneStatus, totalElapsedMs);
       this.emit({
         busy: false,
         phase: 'idle',
         matchedStopRegex,
+        finishedAt: Date.now(),
         statusText: doneStatus,
       });
       return { completedRounds, stopped, matchedStopRegex, stoppedByAi, stopReason };
     } catch (err) {
       const stopped = this.stopRequested || signal.aborted;
       if (stopped) {
+        this.pushLog('warn', completedRounds, `已手动停止（完成 ${completedRounds}/${totalRounds} 轮）`, Date.now() - runStartedAt);
         this.emit({
           busy: false,
           phase: 'idle',
+          finishedAt: Date.now(),
           statusText: `已手动停止（完成 ${completedRounds}/${totalRounds} 轮）`,
         });
         return { completedRounds, stopped: true, matchedStopRegex: false, stoppedByAi: false };
       }
       const message = err instanceof Error ? err.message : String(err);
+      this.pushLog('error', completedRounds, `出错：${message}`, Date.now() - runStartedAt);
       this.emit({
         busy: false,
         phase: 'error',
         lastError: message,
+        finishedAt: Date.now(),
         statusText: `出错：${message}`,
       });
       throw err;

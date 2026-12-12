@@ -64,10 +64,14 @@ export function buildPlannerMessages(input: PlannerInput): PlannerMessage[] {
   const userName = character.userName || '玩家';
   const charName = character.characterName || '角色';
   const charCard = templates.includeCharCard ? buildCharacterCardSummary(character) : '';
+  const persona = templates.includePersona ? (character.personaDescription ?? '').trim() : '';
+  const rules = (templates.globalRules ?? '').trim();
 
   const vars: Record<string, string> = {
     user: userName,
     char: charName,
+    persona,
+    rules,
     task: task.trim(),
     worldbook: loreText.trim(),
     variables: variablesText.trim(),
@@ -81,7 +85,13 @@ export function buildPlannerMessages(input: PlannerInput): PlannerMessage[] {
   };
 
   let systemText = renderPromptTemplate(templates.systemTemplate, vars);
-  // If user customized systemTemplate without {{ai_stop_rule}}, still append the stop rule when enabled
+  // If user customized systemTemplate without {{rules}} / {{persona}} / {{ai_stop_rule}}, still append when active
+  if (rules && !templates.systemTemplate.includes('rules')) {
+    systemText = systemText ? `${systemText}\n\n【玩家扮演指南与输出约束】\n${rules}` : rules;
+  }
+  if (persona && !templates.systemTemplate.includes('persona')) {
+    systemText = systemText ? `${systemText}\n\n【玩家角色设定（${userName}）】\n${persona}` : persona;
+  }
   if (enableAiStop && !templates.systemTemplate.includes('ai_stop_rule')) {
     systemText = systemText ? `${systemText}\n\n${AI_STOP_RULE_TEXT}` : AI_STOP_RULE_TEXT;
   }

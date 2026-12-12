@@ -150,7 +150,6 @@ export class YamadaCoopUI {
   private apiPresPenInput!: HTMLInputElement;
   private testApiBtn!: HTMLButtonElement;
   private testApiResult!: HTMLElement;
-  private presetSelect!: HTMLSelectElement;
   private roundDelayInput!: HTMLInputElement;
   private waitForMvuCheck!: HTMLInputElement;
   private mvuTimeoutInput!: HTMLInputElement;
@@ -360,7 +359,7 @@ export class YamadaCoopUI {
     const wrapper = el('div', { id: ST_SETTINGS_ID, class: 'inline-drawer' });
     const header = el('div', { class: 'inline-drawer-toggle inline-drawer-header' });
     header.append(
-      el('b', undefined, 'YamadaCoop v0.6.4 · AI 自动化测试 / 陪玩'),
+      el('b', undefined, 'YamadaCoop v0.6.5 · AI 自动化测试 / 陪玩'),
       el('div', { class: 'inline-drawer-icon fa-solid fa-circle-chevron-down down' }),
     );
 
@@ -458,10 +457,10 @@ export class YamadaCoopUI {
 
     // Planner preset mode: Minimal blank editable preset vs Reuse existing ST preset
     const pPresetModeField = el('label', { class: 'yc-field' });
-    pPresetModeField.append(el('span', { class: 'yc-label' }, '测试 AI 预设（独立于角色回复，默认极简空白）'));
+    pPresetModeField.append(el('span', { class: 'yc-label' }, '玩家回复生成预设（仅作用于代玩 AI，不动酒馆角色预设）'));
     this.plannerPresetModeSelect = el('select', { class: 'yc-select' });
     this.plannerPresetModeSelect.append(
-      el('option', { value: 'minimal' }, '空白极简预设（仅发 Prompt + 可编辑采样参数，推荐）'),
+      el('option', { value: 'minimal' }, '空白极简预设（可编辑采样参数，留空走默认）'),
       el('option', { value: 'existing' }, '复用酒馆已有预设'),
     );
     this.plannerPresetModeSelect.addEventListener('change', () => this.saveGlobalFromForm());
@@ -524,20 +523,12 @@ export class YamadaCoopUI {
     const secRun = el('section', { class: 'yc-section' });
     secRun.append(el('h3', { class: 'yc-section-title' }, '运行策略与异步 MVU'));
 
-    const replyGrid = el('div', { class: 'yc-grid-2' });
-    const presetField = el('label', { class: 'yc-field' });
-    presetField.append(el('span', { class: 'yc-label' }, '角色回复预设'));
-    this.presetSelect = el('select', { class: 'yc-select' });
-    this.presetSelect.addEventListener('change', () => this.saveGlobalFromForm());
-    presetField.append(this.presetSelect);
-
     const delayField = el('label', { class: 'yc-field' });
     delayField.append(el('span', { class: 'yc-label' }, '轮间延迟（秒）'));
     this.roundDelayInput = el('input', { class: 'yc-input', type: 'number', min: '0', max: '60', step: '0.5' });
     this.roundDelayInput.addEventListener('change', () => this.saveGlobalFromForm());
     delayField.append(this.roundDelayInput);
-    replyGrid.append(presetField, delayField);
-    secRun.append(replyGrid);
+    secRun.append(delayField);
 
     const mvuToggle = el('label', { class: 'yc-check' });
     this.waitForMvuCheck = el('input', { type: 'checkbox' });
@@ -1092,14 +1083,6 @@ export class YamadaCoopUI {
       }
     }
 
-    if (this.presetSelect) {
-      this.presetSelect.innerHTML = '';
-      this.presetSelect.append(el('option', { value: 'in_use' }, '复用当前预设'));
-      for (const name of this.presetNames) {
-        this.presetSelect.append(el('option', { value: name }, name));
-      }
-    }
-
     if (this.plannerPresetSelect) {
       this.plannerPresetSelect.innerHTML = '';
       this.plannerPresetSelect.append(el('option', { value: 'profile_default' }, '使用 Profile 绑定预设'));
@@ -1202,7 +1185,6 @@ export class YamadaCoopUI {
       this.apiTopPInput.value = g.plannerSampling.topP !== null ? String(g.plannerSampling.topP) : '';
       this.apiFreqPenInput.value = g.plannerSampling.frequencyPenalty !== null ? String(g.plannerSampling.frequencyPenalty) : '';
       this.apiPresPenInput.value = g.plannerSampling.presencePenalty !== null ? String(g.plannerSampling.presencePenalty) : '';
-      this.presetSelect.value = this.presetNames.includes(g.replyPreset) ? g.replyPreset : 'in_use';
       this.roundDelayInput.value = String(g.roundDelaySec);
       this.waitForMvuCheck.checked = g.waitForMvu;
       this.mvuTimeoutInput.value = String(g.mvuWaitTimeoutSec);
@@ -1269,7 +1251,7 @@ export class YamadaCoopUI {
         maxTokens: next.plannerSampling.maxTokens,
         temperature: next.plannerSampling.temperature ?? 0.7,
       };
-      next.replyPreset = this.presetSelect.value || 'in_use';
+      next.replyPreset = 'in_use';
       next.roundDelaySec = Number(this.roundDelayInput.value) || 0;
       next.waitForMvu = this.waitForMvuCheck.checked;
       next.mvuWaitTimeoutSec = Number(this.mvuTimeoutInput.value) || 45;

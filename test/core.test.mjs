@@ -376,8 +376,8 @@ test('AI self-stop signal stops cleanly before sending user message, stopRegex i
   assert.equal(res.completedRounds, 1);
   assert.equal(res.stoppedByAi, true);
   assert.match(res.stopReason, /立王结局已触发/);
-  // Preset switched ONCE at start and restored ONCE at end (not per round!)
-  assert.deepEqual(presetSwitches, ['测试预设', '默认']);
+  // Character reply never mutates SillyTavern's active character preset!
+  assert.deepEqual(presetSwitches, []);
 
   const saved = normalizeSavedProfiles([{ id: 'p1', name: '立王方案', rounds: 100, task: '走立王' }]);
   assert.equal(saved.length, 1);

@@ -823,153 +823,151 @@ var CoopRunner = class {
         initialEffective.selectedEntries,
         request.globalSettings.loreBudgetChars
       );
-      await this.withReplyPreset(request.globalSettings.replyPreset, async () => {
-        for (let i = 0; i < totalRounds; i++) {
-          if (this.stopRequested || signal.aborted) break;
-          const currentChar = this.host.getCharacterContext();
-          if (!currentChar || currentChar.chatId !== startChar.chatId) {
-            throw new Error("\u68C0\u6D4B\u5230\u5F53\u524D\u804A\u5929\u5DF2\u5207\u6362\uFF0C\u5DF2\u81EA\u52A8\u4E2D\u6B62\u4EFB\u52A1\u3002");
-          }
-          const live = request.getLatestConfig ? request.getLatestConfig() : request;
-          const liveGlobal = live.globalSettings;
-          const liveChat = live.chatState;
-          const effective = resolveEffectiveRunConfig(liveGlobal, liveChat);
-          const stopRe = effective.stopRegex ? compileContextRegex(effective.stopRegex, "i").regex : null;
-          const roundNum = i + 1;
-          const rawRecent = this.host.getRecentMessages(liveGlobal.contextFilter.historyWindow);
-          const filtered = filterContextMessages(rawRecent, liveGlobal.contextFilter);
-          const varsBefore = formatSelectedVariables(
-            this.host.getLatestVariables(),
-            liveGlobal.variablePaths
-          );
-          let action = "";
-          if (i === 0 && manualText) {
-            action = manualText;
-            this.emit({
-              phase: "sending_user",
-              currentRound: roundNum,
-              lastPlannedAction: action,
-              statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u624B\u52A8\u884C\u52A8\u2026`
-            });
-          } else {
-            const plannerMessages = buildPlannerMessages({
-              character: currentChar,
-              filteredMessages: filtered.messages,
-              task: effective.task,
-              loreText: selectedLore.text,
-              variablesText: varsBefore.text,
-              enableAiStop: liveGlobal.enableAiStop,
-              round: roundNum,
-              totalRounds,
-              templates: liveGlobal.promptTemplates
-            });
-            const maxAttempts = 1 + Math.max(0, Math.min(3, liveGlobal.maxRetries));
-            let rawPlan = "";
-            let lastErr = null;
-            for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-              if (this.stopRequested || signal.aborted) break;
-              this.emit({
-                phase: "planning",
-                currentRound: roundNum,
-                statusText: attempt === 1 ? `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1AAI \u89C4\u5212\u73A9\u5BB6\u884C\u52A8\u2026` : `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u91CD\u8BD5\u89C4\u5212 (${attempt}/${maxAttempts})\u2026`
-              });
-              try {
-                rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
-                lastErr = null;
-                break;
-              } catch (err) {
-                lastErr = err;
-                if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
-                  break;
-                }
-                await abortableSleep(1500 * attempt, signal);
-              }
-            }
-            if (this.stopRequested || signal.aborted) break;
-            if (lastErr) throw lastErr;
-            if (liveGlobal.enableAiStop) {
-              const aiStop = parseAiStopSignal(rawPlan);
-              if (aiStop.shouldStop) {
-                stoppedByAi = true;
-                matchedStopRegex = true;
-                stopReason = `AI \u5224\u5B9A\u505C\u6B62\uFF1A${aiStop.reason}`;
-                break;
-              }
-            }
-            action = sanitizePlannedAction(rawPlan, currentChar.userName);
-            if (!action) {
-              throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
-            }
-            this.emit({
-              phase: "sending_user",
-              currentRound: roundNum,
-              lastPlannedAction: action,
-              statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u73A9\u5BB6\u884C\u52A8\u2026`
-            });
-          }
-          if (this.stopRequested || signal.aborted) break;
+      for (let i = 0; i < totalRounds; i++) {
+        if (this.stopRequested || signal.aborted) break;
+        const currentChar = this.host.getCharacterContext();
+        if (!currentChar || currentChar.chatId !== startChar.chatId) {
+          throw new Error("\u68C0\u6D4B\u5230\u5F53\u524D\u804A\u5929\u5DF2\u5207\u6362\uFF0C\u5DF2\u81EA\u52A8\u4E2D\u6B62\u4EFB\u52A1\u3002");
+        }
+        const live = request.getLatestConfig ? request.getLatestConfig() : request;
+        const liveGlobal = live.globalSettings;
+        const liveChat = live.chatState;
+        const effective = resolveEffectiveRunConfig(liveGlobal, liveChat);
+        const stopRe = effective.stopRegex ? compileContextRegex(effective.stopRegex, "i").regex : null;
+        const roundNum = i + 1;
+        const rawRecent = this.host.getRecentMessages(liveGlobal.contextFilter.historyWindow);
+        const filtered = filterContextMessages(rawRecent, liveGlobal.contextFilter);
+        const varsBefore = formatSelectedVariables(
+          this.host.getLatestVariables(),
+          liveGlobal.variablePaths
+        );
+        let action = "";
+        if (i === 0 && manualText) {
+          action = manualText;
           this.emit({
-            phase: "waiting_reply",
+            phase: "sending_user",
             currentRound: roundNum,
-            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u89D2\u8272\u56DE\u590D\u2026`
+            lastPlannedAction: action,
+            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u624B\u52A8\u884C\u52A8\u2026`
           });
-          await this.host.sendUserMessageAndWaitReply(action, signal, {
-            waitForMvu: liveGlobal.waitForMvu,
-            mvuWaitTimeoutSec: liveGlobal.mvuWaitTimeoutSec,
-            onWaitingMvu: () => {
-              this.emit({
-                phase: "waiting_mvu",
-                currentRound: roundNum,
-                statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u5F02\u6B65 MVU \u53D8\u91CF\u66F4\u65B0\u2026`
-              });
-            }
+        } else {
+          const plannerMessages = buildPlannerMessages({
+            character: currentChar,
+            filteredMessages: filtered.messages,
+            task: effective.task,
+            loreText: selectedLore.text,
+            variablesText: varsBefore.text,
+            enableAiStop: liveGlobal.enableAiStop,
+            round: roundNum,
+            totalRounds,
+            templates: liveGlobal.promptTemplates
           });
-          completedRounds = roundNum;
-          if (!this.stopRequested && !signal.aborted) {
-            if (stopRe) {
-              const latestRaw = this.host.getRecentMessages(4);
-              const latestFiltered = filterContextMessages(latestRaw, {
-                ...liveGlobal.contextFilter,
-                roleFilter: "assistant_only"
-              });
-              const lastAssistant = latestFiltered.messages.at(-1);
-              if (lastAssistant && stopRe.test(lastAssistant.message)) {
-                matchedStopRegex = true;
-                stopReason = "\u547D\u4E2D\u56DE\u590D\u505C\u6B62\u6B63\u5219";
+          const maxAttempts = 1 + Math.max(0, Math.min(3, liveGlobal.maxRetries));
+          let rawPlan = "";
+          let lastErr = null;
+          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            if (this.stopRequested || signal.aborted) break;
+            this.emit({
+              phase: "planning",
+              currentRound: roundNum,
+              statusText: attempt === 1 ? `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u751F\u6210\u73A9\u5BB6\u56DE\u590D\u2026` : `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u91CD\u8BD5\u751F\u6210 (${attempt}/${maxAttempts})\u2026`
+            });
+            try {
+              rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
+              lastErr = null;
+              break;
+            } catch (err) {
+              lastErr = err;
+              if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
                 break;
               }
+              await abortableSleep(1500 * attempt, signal);
             }
-            const latestVars = this.host.getLatestVariables();
-            if (liveGlobal.variableStopExpr.trim() && evaluateVariableCondition(latestVars, liveGlobal.variableStopExpr)) {
+          }
+          if (this.stopRequested || signal.aborted) break;
+          if (lastErr) throw lastErr;
+          if (liveGlobal.enableAiStop) {
+            const aiStop = parseAiStopSignal(rawPlan);
+            if (aiStop.shouldStop) {
+              stoppedByAi = true;
               matchedStopRegex = true;
-              stopReason = "\u547D\u4E2D\u53D8\u91CF\u505C\u6B62\u6761\u4EF6";
+              stopReason = `AI \u5224\u5B9A\u505C\u6B62\uFF1A${aiStop.reason}`;
               break;
             }
-            if (liveGlobal.stallLimitRounds > 0 && liveGlobal.variablePaths.trim()) {
-              const afterSnap = formatSelectedVariables(latestVars, liveGlobal.variablePaths).snapshotKey;
-              if (afterSnap && afterSnap === prevVarSnap) {
-                unchangedStreak++;
-                if (unchangedStreak >= liveGlobal.stallLimitRounds) {
-                  matchedStopRegex = true;
-                  stopReason = `\u76D1\u6D4B\u53D8\u91CF\u8FDE\u7EED ${unchangedStreak} \u8F6E\u65E0\u53D8\u5316\uFF0C\u5DF2\u81EA\u52A8\u6682\u505C`;
-                  break;
-                }
-              } else {
-                unchangedStreak = 0;
-                prevVarSnap = afterSnap;
-              }
+          }
+          action = sanitizePlannedAction(rawPlan, currentChar.userName);
+          if (!action) {
+            throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
+          }
+          this.emit({
+            phase: "sending_user",
+            currentRound: roundNum,
+            lastPlannedAction: action,
+            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u73A9\u5BB6\u884C\u52A8\u2026`
+          });
+        }
+        if (this.stopRequested || signal.aborted) break;
+        this.emit({
+          phase: "waiting_reply",
+          currentRound: roundNum,
+          statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u89D2\u8272\u56DE\u590D\u2026`
+        });
+        await this.host.sendUserMessageAndWaitReply(action, signal, {
+          waitForMvu: liveGlobal.waitForMvu,
+          mvuWaitTimeoutSec: liveGlobal.mvuWaitTimeoutSec,
+          onWaitingMvu: () => {
+            this.emit({
+              phase: "waiting_mvu",
+              currentRound: roundNum,
+              statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u5F02\u6B65 MVU \u53D8\u91CF\u66F4\u65B0\u2026`
+            });
+          }
+        });
+        completedRounds = roundNum;
+        if (!this.stopRequested && !signal.aborted) {
+          if (stopRe) {
+            const latestRaw = this.host.getRecentMessages(4);
+            const latestFiltered = filterContextMessages(latestRaw, {
+              ...liveGlobal.contextFilter,
+              roleFilter: "assistant_only"
+            });
+            const lastAssistant = latestFiltered.messages.at(-1);
+            if (lastAssistant && stopRe.test(lastAssistant.message)) {
+              matchedStopRegex = true;
+              stopReason = "\u547D\u4E2D\u56DE\u590D\u505C\u6B62\u6B63\u5219";
+              break;
             }
           }
-          if (i + 1 < totalRounds && liveGlobal.roundDelaySec > 0 && !this.stopRequested && !signal.aborted) {
-            this.emit({
-              phase: "cooldown",
-              currentRound: roundNum,
-              statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\u5B8C\u6210\uFF0C\u7B49\u5F85 ${liveGlobal.roundDelaySec}s\u2026`
-            });
-            await abortableSleep(liveGlobal.roundDelaySec * 1e3, signal);
+          const latestVars = this.host.getLatestVariables();
+          if (liveGlobal.variableStopExpr.trim() && evaluateVariableCondition(latestVars, liveGlobal.variableStopExpr)) {
+            matchedStopRegex = true;
+            stopReason = "\u547D\u4E2D\u53D8\u91CF\u505C\u6B62\u6761\u4EF6";
+            break;
+          }
+          if (liveGlobal.stallLimitRounds > 0 && liveGlobal.variablePaths.trim()) {
+            const afterSnap = formatSelectedVariables(latestVars, liveGlobal.variablePaths).snapshotKey;
+            if (afterSnap && afterSnap === prevVarSnap) {
+              unchangedStreak++;
+              if (unchangedStreak >= liveGlobal.stallLimitRounds) {
+                matchedStopRegex = true;
+                stopReason = `\u76D1\u6D4B\u53D8\u91CF\u8FDE\u7EED ${unchangedStreak} \u8F6E\u65E0\u53D8\u5316\uFF0C\u5DF2\u81EA\u52A8\u6682\u505C`;
+                break;
+              }
+            } else {
+              unchangedStreak = 0;
+              prevVarSnap = afterSnap;
+            }
           }
         }
-      });
+        if (i + 1 < totalRounds && liveGlobal.roundDelaySec > 0 && !this.stopRequested && !signal.aborted) {
+          this.emit({
+            phase: "cooldown",
+            currentRound: roundNum,
+            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\u5B8C\u6210\uFF0C\u7B49\u5F85 ${liveGlobal.roundDelaySec}s\u2026`
+          });
+          await abortableSleep(liveGlobal.roundDelaySec * 1e3, signal);
+        }
+      }
       const stopped = this.stopRequested || signal.aborted;
       const doneStatus = matchedStopRegex ? `${stopReason || "\u5DF2\u547D\u4E2D\u505C\u6B62\u6761\u4EF6"}\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : stopped ? `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : `\u4EFB\u52A1\u5B8C\u6210\uFF08\u5171 ${completedRounds} \u8F6E\uFF09`;
       this.emit({

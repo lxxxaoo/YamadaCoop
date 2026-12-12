@@ -266,188 +266,185 @@ export class CoopRunner {
         request.globalSettings.loreBudgetChars,
       );
 
-      // Switch reply preset ONCE for the whole run and restore in finally
-      await this.withReplyPreset(request.globalSettings.replyPreset, async () => {
-        for (let i = 0; i < totalRounds; i++) {
-          if (this.stopRequested || signal.aborted) break;
+      for (let i = 0; i < totalRounds; i++) {
+        if (this.stopRequested || signal.aborted) break;
 
-          const currentChar = this.host.getCharacterContext();
-          if (!currentChar || currentChar.chatId !== startChar.chatId) {
-            throw new Error('检测到当前聊天已切换，已自动中止任务。');
-          }
+        const currentChar = this.host.getCharacterContext();
+        if (!currentChar || currentChar.chatId !== startChar.chatId) {
+          throw new Error('检测到当前聊天已切换，已自动中止任务。');
+        }
 
-          // Re-read live config each round so mid-run edits to task / stop conditions apply immediately
-          const live = request.getLatestConfig ? request.getLatestConfig() : request;
-          const liveGlobal = live.globalSettings;
-          const liveChat = live.chatState;
-          const effective = resolveEffectiveRunConfig(liveGlobal, liveChat);
-          const stopRe = effective.stopRegex ? compileContextRegex(effective.stopRegex, 'i').regex : null;
+        // Re-read live config each round so mid-run edits to task / stop conditions apply immediately
+        const live = request.getLatestConfig ? request.getLatestConfig() : request;
+        const liveGlobal = live.globalSettings;
+        const liveChat = live.chatState;
+        const effective = resolveEffectiveRunConfig(liveGlobal, liveChat);
+        const stopRe = effective.stopRegex ? compileContextRegex(effective.stopRegex, 'i').regex : null;
 
-          const roundNum = i + 1;
-          const rawRecent = this.host.getRecentMessages(liveGlobal.contextFilter.historyWindow);
-          const filtered = filterContextMessages(rawRecent, liveGlobal.contextFilter);
-          const varsBefore = formatSelectedVariables(
-            this.host.getLatestVariables(),
-            liveGlobal.variablePaths,
-          );
+        const roundNum = i + 1;
+        const rawRecent = this.host.getRecentMessages(liveGlobal.contextFilter.historyWindow);
+        const filtered = filterContextMessages(rawRecent, liveGlobal.contextFilter);
+        const varsBefore = formatSelectedVariables(
+          this.host.getLatestVariables(),
+          liveGlobal.variablePaths,
+        );
 
-          let action = '';
-          if (i === 0 && manualText) {
-            action = manualText;
-            this.emit({
-              phase: 'sending_user',
-              currentRound: roundNum,
-              lastPlannedAction: action,
-              statusText: `第 ${roundNum}/${totalRounds} 轮：发送手动行动…`,
-            });
-          } else {
-            const plannerMessages = buildPlannerMessages({
-              character: currentChar,
-              filteredMessages: filtered.messages,
-              task: effective.task,
-              loreText: selectedLore.text,
-              variablesText: varsBefore.text,
-              enableAiStop: liveGlobal.enableAiStop,
-              round: roundNum,
-              totalRounds,
-              templates: liveGlobal.promptTemplates,
-            });
-
-            const maxAttempts = 1 + Math.max(0, Math.min(3, liveGlobal.maxRetries));
-            let rawPlan = '';
-            let lastErr: unknown = null;
-
-            for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-              if (this.stopRequested || signal.aborted) break;
-              this.emit({
-                phase: 'planning',
-                currentRound: roundNum,
-                statusText:
-                  attempt === 1
-                    ? `第 ${roundNum}/${totalRounds} 轮：AI 规划玩家行动…`
-                    : `第 ${roundNum}/${totalRounds} 轮：重试规划 (${attempt}/${maxAttempts})…`,
-              });
-              try {
-                rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
-                lastErr = null;
-                break;
-              } catch (err) {
-                lastErr = err;
-                if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
-                  break;
-                }
-                await abortableSleep(1500 * attempt, signal);
-              }
-            }
-
-            if (this.stopRequested || signal.aborted) break;
-            if (lastErr) throw lastErr;
-
-            // Check AI self-stop signal BEFORE sending any user message!
-            if (liveGlobal.enableAiStop) {
-              const aiStop = parseAiStopSignal(rawPlan);
-              if (aiStop.shouldStop) {
-                stoppedByAi = true;
-                matchedStopRegex = true;
-                stopReason = `AI 判定停止：${aiStop.reason}`;
-                break;
-              }
-            }
-
-            action = sanitizePlannedAction(rawPlan, currentChar.userName);
-            if (!action) {
-              throw new Error('AI 未生成有效的玩家行动，请检查 API 或 Prompt 配置。');
-            }
-
-            this.emit({
-              phase: 'sending_user',
-              currentRound: roundNum,
-              lastPlannedAction: action,
-              statusText: `第 ${roundNum}/${totalRounds} 轮：发送玩家行动…`,
-            });
-          }
-
-          if (this.stopRequested || signal.aborted) break;
-
+        let action = '';
+        if (i === 0 && manualText) {
+          action = manualText;
           this.emit({
-            phase: 'waiting_reply',
+            phase: 'sending_user',
             currentRound: roundNum,
-            statusText: `第 ${roundNum}/${totalRounds} 轮：等待角色回复…`,
+            lastPlannedAction: action,
+            statusText: `第 ${roundNum}/${totalRounds} 轮：发送手动行动…`,
+          });
+        } else {
+          const plannerMessages = buildPlannerMessages({
+            character: currentChar,
+            filteredMessages: filtered.messages,
+            task: effective.task,
+            loreText: selectedLore.text,
+            variablesText: varsBefore.text,
+            enableAiStop: liveGlobal.enableAiStop,
+            round: roundNum,
+            totalRounds,
+            templates: liveGlobal.promptTemplates,
           });
 
-          await this.host.sendUserMessageAndWaitReply(action, signal, {
-            waitForMvu: liveGlobal.waitForMvu,
-            mvuWaitTimeoutSec: liveGlobal.mvuWaitTimeoutSec,
-            onWaitingMvu: () => {
-              this.emit({
-                phase: 'waiting_mvu',
-                currentRound: roundNum,
-                statusText: `第 ${roundNum}/${totalRounds} 轮：等待异步 MVU 变量更新…`,
-              });
-            },
-          });
+          const maxAttempts = 1 + Math.max(0, Math.min(3, liveGlobal.maxRetries));
+          let rawPlan = '';
+          let lastErr: unknown = null;
 
-          completedRounds = roundNum;
-
-          if (!this.stopRequested && !signal.aborted) {
-            // 1. Check text stop regex against EXTRACTED assistant text (so <thinking> won't false-trigger!)
-            if (stopRe) {
-              const latestRaw = this.host.getRecentMessages(4);
-              const latestFiltered = filterContextMessages(latestRaw, {
-                ...liveGlobal.contextFilter,
-                roleFilter: 'assistant_only',
-              });
-              const lastAssistant = latestFiltered.messages.at(-1);
-              if (lastAssistant && stopRe.test(lastAssistant.message)) {
-                matchedStopRegex = true;
-                stopReason = '命中回复停止正则';
+          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            if (this.stopRequested || signal.aborted) break;
+            this.emit({
+              phase: 'planning',
+              currentRound: roundNum,
+              statusText:
+                attempt === 1
+                  ? `第 ${roundNum}/${totalRounds} 轮：生成玩家回复…`
+                  : `第 ${roundNum}/${totalRounds} 轮：重试生成 (${attempt}/${maxAttempts})…`,
+            });
+            try {
+              rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
+              lastErr = null;
+              break;
+            } catch (err) {
+              lastErr = err;
+              if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
                 break;
               }
+              await abortableSleep(1500 * attempt, signal);
             }
+          }
 
-            // 2. Check MVU variable stop expression
-            const latestVars = this.host.getLatestVariables();
-            if (
-              liveGlobal.variableStopExpr.trim() &&
-              evaluateVariableCondition(latestVars, liveGlobal.variableStopExpr)
-            ) {
+          if (this.stopRequested || signal.aborted) break;
+          if (lastErr) throw lastErr;
+
+          // Check AI self-stop signal BEFORE sending any user message!
+          if (liveGlobal.enableAiStop) {
+            const aiStop = parseAiStopSignal(rawPlan);
+            if (aiStop.shouldStop) {
+              stoppedByAi = true;
               matchedStopRegex = true;
-              stopReason = '命中变量停止条件';
+              stopReason = `AI 判定停止：${aiStop.reason}`;
               break;
             }
+          }
 
-            // 3. Check variable stall detection
-            if (liveGlobal.stallLimitRounds > 0 && liveGlobal.variablePaths.trim()) {
-              const afterSnap = formatSelectedVariables(latestVars, liveGlobal.variablePaths).snapshotKey;
-              if (afterSnap && afterSnap === prevVarSnap) {
-                unchangedStreak++;
-                if (unchangedStreak >= liveGlobal.stallLimitRounds) {
-                  matchedStopRegex = true;
-                  stopReason = `监测变量连续 ${unchangedStreak} 轮无变化，已自动暂停`;
-                  break;
-                }
-              } else {
-                unchangedStreak = 0;
-                prevVarSnap = afterSnap;
-              }
+          action = sanitizePlannedAction(rawPlan, currentChar.userName);
+          if (!action) {
+            throw new Error('AI 未生成有效的玩家行动，请检查 API 或 Prompt 配置。');
+          }
+
+          this.emit({
+            phase: 'sending_user',
+            currentRound: roundNum,
+            lastPlannedAction: action,
+            statusText: `第 ${roundNum}/${totalRounds} 轮：发送玩家行动…`,
+          });
+        }
+
+        if (this.stopRequested || signal.aborted) break;
+
+        this.emit({
+          phase: 'waiting_reply',
+          currentRound: roundNum,
+          statusText: `第 ${roundNum}/${totalRounds} 轮：等待角色回复…`,
+        });
+
+        await this.host.sendUserMessageAndWaitReply(action, signal, {
+          waitForMvu: liveGlobal.waitForMvu,
+          mvuWaitTimeoutSec: liveGlobal.mvuWaitTimeoutSec,
+          onWaitingMvu: () => {
+            this.emit({
+              phase: 'waiting_mvu',
+              currentRound: roundNum,
+              statusText: `第 ${roundNum}/${totalRounds} 轮：等待异步 MVU 变量更新…`,
+            });
+          },
+        });
+
+        completedRounds = roundNum;
+
+        if (!this.stopRequested && !signal.aborted) {
+          // 1. Check text stop regex against EXTRACTED assistant text (so <thinking> won't false-trigger!)
+          if (stopRe) {
+            const latestRaw = this.host.getRecentMessages(4);
+            const latestFiltered = filterContextMessages(latestRaw, {
+              ...liveGlobal.contextFilter,
+              roleFilter: 'assistant_only',
+            });
+            const lastAssistant = latestFiltered.messages.at(-1);
+            if (lastAssistant && stopRe.test(lastAssistant.message)) {
+              matchedStopRegex = true;
+              stopReason = '命中回复停止正则';
+              break;
             }
           }
 
+          // 2. Check MVU variable stop expression
+          const latestVars = this.host.getLatestVariables();
           if (
-            i + 1 < totalRounds &&
-            liveGlobal.roundDelaySec > 0 &&
-            !this.stopRequested &&
-            !signal.aborted
+            liveGlobal.variableStopExpr.trim() &&
+            evaluateVariableCondition(latestVars, liveGlobal.variableStopExpr)
           ) {
-            this.emit({
-              phase: 'cooldown',
-              currentRound: roundNum,
-              statusText: `第 ${roundNum}/${totalRounds} 轮完成，等待 ${liveGlobal.roundDelaySec}s…`,
-            });
-            await abortableSleep(liveGlobal.roundDelaySec * 1000, signal);
+            matchedStopRegex = true;
+            stopReason = '命中变量停止条件';
+            break;
+          }
+
+          // 3. Check variable stall detection
+          if (liveGlobal.stallLimitRounds > 0 && liveGlobal.variablePaths.trim()) {
+            const afterSnap = formatSelectedVariables(latestVars, liveGlobal.variablePaths).snapshotKey;
+            if (afterSnap && afterSnap === prevVarSnap) {
+              unchangedStreak++;
+              if (unchangedStreak >= liveGlobal.stallLimitRounds) {
+                matchedStopRegex = true;
+                stopReason = `监测变量连续 ${unchangedStreak} 轮无变化，已自动暂停`;
+                break;
+              }
+            } else {
+              unchangedStreak = 0;
+              prevVarSnap = afterSnap;
+            }
           }
         }
-      });
+
+        if (
+          i + 1 < totalRounds &&
+          liveGlobal.roundDelaySec > 0 &&
+          !this.stopRequested &&
+          !signal.aborted
+        ) {
+          this.emit({
+            phase: 'cooldown',
+            currentRound: roundNum,
+            statusText: `第 ${roundNum}/${totalRounds} 轮完成，等待 ${liveGlobal.roundDelaySec}s…`,
+          });
+          await abortableSleep(liveGlobal.roundDelaySec * 1000, signal);
+        }
+      }
 
       const stopped = this.stopRequested || signal.aborted;
       const doneStatus = matchedStopRegex

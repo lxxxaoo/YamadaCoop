@@ -1,4 +1,6 @@
 import type {
+  ActionMode,
+  AiContextSettings,
   AutoOptionSelectMode,
   AutoOptionSettings,
   ChatCoopState,
@@ -8,12 +10,13 @@ import type {
   PlannerApiMode,
   PlannerPresetMode,
   PlannerSamplingSettings,
-  PromptTemplateSettings,
+  PromptSkeletonSettings,
   RegexApplyScope,
   RegexExtractMode,
   RegexNoMatchBehavior,
   SavedTestProfile,
   SelectedEntriesMap,
+  StopRulesSettings,
 } from './types';
 
 export const DEFAULT_SYSTEM_TEMPLATE = `你是自动化测试与代玩助手，现在只扮演玩家「{{user}}」，不要代替「{{char}}」或任何 NPC 行动、说话或决定结果。
@@ -50,6 +53,11 @@ export const DEFAULT_SYSTEM_TEMPLATE = `你是自动化测试与代玩助手，�
 
 export const DEFAULT_TURN_TEMPLATE = `当前进度：第 {{round}}/{{total_rounds}} 轮。请直接输出「{{user}}」接下来的下一步行动正文。`;
 
+export const DEFAULT_PROMPT_SKELETON: PromptSkeletonSettings = {
+  systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
+  turnTemplate: DEFAULT_TURN_TEMPLATE,
+};
+
 export const DEFAULT_CONTEXT_FILTER: ContextFilterSettings = {
   historyWindow: 20,
   roleFilter: 'all',
@@ -63,19 +71,28 @@ export const DEFAULT_CONTEXT_FILTER: ContextFilterSettings = {
 };
 
 export const DEFAULT_AUTO_OPTION: AutoOptionSettings = {
-  enabled: false,
   blockPattern: '<options>([\\s\\S]*?)</options>',
   itemPattern: '^\\s*\\d+[\\.、\\)]\\s*(.+)$',
   selectMode: 'random',
   fixedIndex: 1,
+  fallbackToAi: false,
 };
 
-export const DEFAULT_PROMPT_TEMPLATES: PromptTemplateSettings = {
-  systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
-  turnTemplate: DEFAULT_TURN_TEMPLATE,
+export const DEFAULT_STOP_RULES: StopRulesSettings = {
+  enableAiStop: true,
+  stopRegex: '',
+  variableStopExpr: '',
+  stallLimitRounds: 0,
+};
+
+export const DEFAULT_AI_CONTEXT: AiContextSettings = {
   globalRules: '',
-  includeCharCard: true,
   includePersona: true,
+  includeCharCard: true,
+  contextFilter: { ...DEFAULT_CONTEXT_FILTER },
+  selectedEntries: {},
+  loreBudgetChars: 12000,
+  variablePaths: '',
 };
 
 export const DEFAULT_PLANNER_SAMPLING: PlannerSamplingSettings = {
@@ -88,53 +105,43 @@ export const DEFAULT_PLANNER_SAMPLING: PlannerSamplingSettings = {
 
 export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   enabled: true,
+  showFloatingBall: true,
   plannerApiMode: 'tavern',
   connectionProfileId: '',
   customApi: {
     apiUrl: '',
     apiKey: '',
     model: '',
-    maxTokens: 2048,
-    temperature: 0.7,
   },
   plannerPresetMode: 'minimal',
   plannerPresetName: 'profile_default',
   plannerSampling: { ...DEFAULT_PLANNER_SAMPLING },
-  replyPreset: 'in_use',
-  defaultRounds: 10,
   roundDelaySec: 0,
   waitForMvu: true,
   mvuWaitTimeoutSec: 45,
   maxRetries: 2,
   retryDelaySec: 3,
-  enableAiStop: true,
-  variablePaths: '',
-  variableStopExpr: '',
-  stallLimitRounds: 0,
-  loreBudgetChars: 12000,
-  defaultTask: '',
-  stopRegex: '',
-  contextFilter: { ...DEFAULT_CONTEXT_FILTER },
-  autoOption: { ...DEFAULT_AUTO_OPTION },
-  promptTemplates: { ...DEFAULT_PROMPT_TEMPLATES },
-  selectedEntries: {},
+  promptSkeleton: { ...DEFAULT_PROMPT_SKELETON },
   savedProfiles: [],
-  activeProfileId: '',
-  showFloatingBall: true,
-  ballBottom: 24,
-  ballRight: 20,
 };
 
 export const DEFAULT_CHAT_STATE: ChatCoopState = {
+  activeProfileId: '',
+  actionMode: 'ai',
+  autoOption: { ...DEFAULT_AUTO_OPTION },
   task: '',
-  rounds: null,
-  stopRegex: '',
-  useCustomEntries: true,
-  selectedEntries: {},
+  rounds: 10,
+  stopRules: { ...DEFAULT_STOP_RULES },
+  aiContext: {
+    ...DEFAULT_AI_CONTEXT,
+    contextFilter: { ...DEFAULT_CONTEXT_FILTER },
+    selectedEntries: {},
+  },
 };
 
-const VALID_MODES = new Set<string>(['tavern', 'profile', 'custom']);
+const VALID_API_MODES = new Set<string>(['tavern', 'profile', 'custom']);
 const VALID_PRESET_MODES = new Set<string>(['minimal', 'existing']);
+const VALID_ACTION_MODES = new Set<string>(['ai', 'option']);
 const VALID_ROLES = new Set<string>(['all', 'dialog', 'assistant_only']);
 const VALID_REGEX_SCOPES = new Set<string>(['assistant_only', 'all']);
 const VALID_REGEX_MODES = new Set<string>(['full_match', 'group1']);
@@ -160,30 +167,6 @@ function clampOptionalFloat(value: unknown, min: number, max: number): number | 
   return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
 }
 
-export function normalizePlannerSampling(
-  raw: Partial<PlannerSamplingSettings> | null | undefined,
-  legacyCustom?: Partial<GlobalSettings['customApi']>,
-): PlannerSamplingSettings {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  return {
-    maxTokens: clampInt(
-      src.maxTokens ?? legacyCustom?.maxTokens,
-      64,
-      32768,
-      DEFAULT_PLANNER_SAMPLING.maxTokens,
-    ),
-    temperature:
-      src.temperature !== undefined
-        ? clampOptionalFloat(src.temperature, 0, 2)
-        : legacyCustom?.temperature !== undefined
-          ? clampOptionalFloat(legacyCustom.temperature, 0, 2)
-          : DEFAULT_PLANNER_SAMPLING.temperature,
-    topP: clampOptionalFloat(src.topP, 0, 1),
-    frequencyPenalty: clampOptionalFloat(src.frequencyPenalty, -2, 2),
-    presencePenalty: clampOptionalFloat(src.presencePenalty, -2, 2),
-  };
-}
-
 export function normalizeSelectedEntries(raw: unknown): SelectedEntriesMap {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const out: SelectedEntriesMap = {};
@@ -199,9 +182,7 @@ export function normalizeSelectedEntries(raw: unknown): SelectedEntriesMap {
         list.push(s);
       }
     }
-    if (list.length > 0) {
-      out[bookName] = list;
-    }
+    if (list.length > 0) out[bookName] = list;
   }
   return out;
 }
@@ -232,10 +213,9 @@ export function normalizeContextFilter(raw: Partial<ContextFilterSettings> | nul
   };
 }
 
-export function normalizeAutoOption(raw: Partial<AutoOptionSettings> | null | undefined): AutoOptionSettings {
+export function normalizeAutoOption(raw: any): AutoOptionSettings {
   const src = raw && typeof raw === 'object' ? raw : {};
   return {
-    enabled: Boolean(src.enabled),
     blockPattern:
       typeof src.blockPattern === 'string' && src.blockPattern.trim()
         ? src.blockPattern
@@ -248,10 +228,40 @@ export function normalizeAutoOption(raw: Partial<AutoOptionSettings> | null | un
       ? (src.selectMode as AutoOptionSelectMode)
       : DEFAULT_AUTO_OPTION.selectMode,
     fixedIndex: clampInt(src.fixedIndex, 1, 50, DEFAULT_AUTO_OPTION.fixedIndex),
+    // Legacy v0.8.0 autoOption.enabled always fell back to AI; preserve that when migrating
+    fallbackToAi:
+      typeof src.fallbackToAi === 'boolean'
+        ? src.fallbackToAi
+        : src.enabled === true
+          ? true
+          : DEFAULT_AUTO_OPTION.fallbackToAi,
   };
 }
 
-export function normalizePromptTemplates(raw: Partial<PromptTemplateSettings> | null | undefined): PromptTemplateSettings {
+export function normalizeStopRules(raw: any): StopRulesSettings {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    enableAiStop: typeof src.enableAiStop === 'boolean' ? src.enableAiStop : DEFAULT_STOP_RULES.enableAiStop,
+    stopRegex: typeof src.stopRegex === 'string' ? src.stopRegex : '',
+    variableStopExpr: typeof src.variableStopExpr === 'string' ? src.variableStopExpr : '',
+    stallLimitRounds: clampInt(src.stallLimitRounds, 0, 50, DEFAULT_STOP_RULES.stallLimitRounds),
+  };
+}
+
+export function normalizeAiContext(raw: any): AiContextSettings {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    globalRules: typeof src.globalRules === 'string' ? src.globalRules : '',
+    includePersona: typeof src.includePersona === 'boolean' ? src.includePersona : DEFAULT_AI_CONTEXT.includePersona,
+    includeCharCard: typeof src.includeCharCard === 'boolean' ? src.includeCharCard : DEFAULT_AI_CONTEXT.includeCharCard,
+    contextFilter: normalizeContextFilter(src.contextFilter),
+    selectedEntries: normalizeSelectedEntries(src.selectedEntries),
+    loreBudgetChars: clampInt(src.loreBudgetChars, 500, 100000, DEFAULT_AI_CONTEXT.loreBudgetChars),
+    variablePaths: typeof src.variablePaths === 'string' ? src.variablePaths : '',
+  };
+}
+
+export function normalizePromptSkeleton(raw: any): PromptSkeletonSettings {
   const src = raw && typeof raw === 'object' ? raw : {};
   return {
     systemTemplate:
@@ -262,81 +272,108 @@ export function normalizePromptTemplates(raw: Partial<PromptTemplateSettings> | 
       typeof src.turnTemplate === 'string' && src.turnTemplate.trim()
         ? src.turnTemplate
         : DEFAULT_TURN_TEMPLATE,
-    globalRules: typeof src.globalRules === 'string' ? src.globalRules : '',
-    includeCharCard:
-      typeof src.includeCharCard === 'boolean'
-        ? src.includeCharCard
-        : DEFAULT_PROMPT_TEMPLATES.includeCharCard,
-    includePersona:
-      typeof src.includePersona === 'boolean'
-        ? src.includePersona
-        : DEFAULT_PROMPT_TEMPLATES.includePersona,
   };
 }
 
+export function normalizePlannerSampling(
+  raw: Partial<PlannerSamplingSettings> | null | undefined,
+  legacyCustom?: any,
+): PlannerSamplingSettings {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    maxTokens: clampInt(
+      src.maxTokens ?? legacyCustom?.maxTokens,
+      64,
+      32768,
+      DEFAULT_PLANNER_SAMPLING.maxTokens,
+    ),
+    temperature:
+      src.temperature !== undefined
+        ? clampOptionalFloat(src.temperature, 0, 2)
+        : legacyCustom?.temperature !== undefined
+          ? clampOptionalFloat(legacyCustom.temperature, 0, 2)
+          : DEFAULT_PLANNER_SAMPLING.temperature,
+    topP: clampOptionalFloat(src.topP, 0, 1),
+    frequencyPenalty: clampOptionalFloat(src.frequencyPenalty, -2, 2),
+    presencePenalty: clampOptionalFloat(src.presencePenalty, -2, 2),
+  };
+}
+
+/**
+ * Normalizes both v0.9.0 and legacy v0.6-v0.8 SavedTestProfile objects seamlessly.
+ */
 export function normalizeSavedProfiles(raw: unknown): SavedTestProfile[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   const out: SavedTestProfile[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
-    const p = item as Partial<SavedTestProfile>;
+    const p: any = item;
     const id = typeof p.id === 'string' && p.id.trim() ? p.id.trim() : '';
     const name = typeof p.name === 'string' && p.name.trim() ? p.name.trim() : '';
     if (!id || !name || seen.has(id)) continue;
     seen.add(id);
+
+    const actionMode: ActionMode = VALID_ACTION_MODES.has(String(p.actionMode))
+      ? (p.actionMode as ActionMode)
+      : p.autoOption?.enabled === true
+        ? 'option'
+        : 'ai';
+
+    const stopRules = p.stopRules
+      ? normalizeStopRules(p.stopRules)
+      : normalizeStopRules({
+          enableAiStop: p.enableAiStop,
+          stopRegex: p.stopRegex,
+          variableStopExpr: p.variableStopExpr,
+          stallLimitRounds: p.stallLimitRounds,
+        });
+
+    const aiContext = p.aiContext
+      ? normalizeAiContext(p.aiContext)
+      : normalizeAiContext({
+          globalRules: p.promptTemplates?.globalRules,
+          includePersona: p.promptTemplates?.includePersona,
+          includeCharCard: p.promptTemplates?.includeCharCard,
+          contextFilter: p.contextFilter,
+          selectedEntries: p.selectedEntries,
+          loreBudgetChars: p.loreBudgetChars,
+          variablePaths: p.variablePaths,
+        });
+
     out.push({
       id,
       name,
-      task: typeof p.task === 'string' ? p.task : '',
-      rounds: clampInt(p.rounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
-      stopRegex: typeof p.stopRegex === 'string' ? p.stopRegex : '',
-      enableAiStop: typeof p.enableAiStop === 'boolean' ? p.enableAiStop : true,
-      contextFilter: normalizeContextFilter(p.contextFilter),
+      actionMode,
       autoOption: normalizeAutoOption(p.autoOption),
-      selectedEntries: normalizeSelectedEntries(p.selectedEntries),
-      variablePaths: typeof p.variablePaths === 'string' ? p.variablePaths : '',
-      variableStopExpr: typeof p.variableStopExpr === 'string' ? p.variableStopExpr : '',
-      stallLimitRounds: clampInt(p.stallLimitRounds, 0, 50, 0),
-      promptTemplates: normalizePromptTemplates(p.promptTemplates),
-      plannerApiMode:
-        typeof p.plannerApiMode === 'string' && VALID_MODES.has(p.plannerApiMode)
-          ? (p.plannerApiMode as PlannerApiMode)
-          : DEFAULT_GLOBAL_SETTINGS.plannerApiMode,
-      connectionProfileId: typeof p.connectionProfileId === 'string' ? p.connectionProfileId.trim() : '',
-      plannerPresetMode:
-        typeof p.plannerPresetMode === 'string' && VALID_PRESET_MODES.has(p.plannerPresetMode)
-          ? (p.plannerPresetMode as PlannerPresetMode)
-          : DEFAULT_GLOBAL_SETTINGS.plannerPresetMode,
-      plannerPresetName:
-        typeof p.plannerPresetName === 'string' && p.plannerPresetName.trim()
-          ? p.plannerPresetName.trim()
-          : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
-      plannerSampling: normalizePlannerSampling(p.plannerSampling),
-      replyPreset: typeof p.replyPreset === 'string' && p.replyPreset.trim() ? p.replyPreset.trim() : 'in_use',
+      task: typeof p.task === 'string' ? p.task : '',
+      rounds: clampInt(p.rounds, 1, 500, DEFAULT_CHAT_STATE.rounds),
+      stopRules,
+      aiContext,
     });
   }
   return out;
 }
 
-export function normalizeGlobalSettings(raw: Partial<GlobalSettings> | null | undefined): GlobalSettings {
+export function normalizeGlobalSettings(raw: any): GlobalSettings {
   const src = raw && typeof raw === 'object' ? raw : {};
-  const custom: Partial<GlobalSettings['customApi']> =
-    src.customApi && typeof src.customApi === 'object' ? src.customApi : {};
-  const mode = typeof src.plannerApiMode === 'string' && VALID_MODES.has(src.plannerApiMode)
+  const custom = src.customApi && typeof src.customApi === 'object' ? src.customApi : {};
+  const mode = typeof src.plannerApiMode === 'string' && VALID_API_MODES.has(src.plannerApiMode)
     ? (src.plannerApiMode as PlannerApiMode)
     : DEFAULT_GLOBAL_SETTINGS.plannerApiMode;
 
   return {
     enabled: typeof src.enabled === 'boolean' ? src.enabled : DEFAULT_GLOBAL_SETTINGS.enabled,
+    showFloatingBall:
+      typeof src.showFloatingBall === 'boolean'
+        ? src.showFloatingBall
+        : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,
     plannerApiMode: mode,
     connectionProfileId: typeof src.connectionProfileId === 'string' ? src.connectionProfileId.trim() : '',
     customApi: {
       apiUrl: typeof custom.apiUrl === 'string' ? custom.apiUrl.trim() : '',
       apiKey: typeof custom.apiKey === 'string' ? custom.apiKey : '',
       model: typeof custom.model === 'string' ? custom.model.trim() : '',
-      maxTokens: clampInt(custom.maxTokens, 64, 32768, DEFAULT_GLOBAL_SETTINGS.customApi.maxTokens),
-      temperature: clampFloat(custom.temperature, 0, 2, DEFAULT_GLOBAL_SETTINGS.customApi.temperature),
     },
     plannerPresetMode:
       typeof src.plannerPresetMode === 'string' && VALID_PRESET_MODES.has(src.plannerPresetMode)
@@ -347,70 +384,63 @@ export function normalizeGlobalSettings(raw: Partial<GlobalSettings> | null | un
         ? src.plannerPresetName.trim()
         : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
     plannerSampling: normalizePlannerSampling(src.plannerSampling, custom),
-    replyPreset: typeof src.replyPreset === 'string' && src.replyPreset.trim()
-      ? src.replyPreset.trim()
-      : 'in_use',
-    defaultRounds: clampInt(src.defaultRounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
     roundDelaySec: clampFloat(src.roundDelaySec, 0, 60, DEFAULT_GLOBAL_SETTINGS.roundDelaySec),
     waitForMvu: typeof src.waitForMvu === 'boolean' ? src.waitForMvu : DEFAULT_GLOBAL_SETTINGS.waitForMvu,
     mvuWaitTimeoutSec: clampInt(src.mvuWaitTimeoutSec, 5, 180, DEFAULT_GLOBAL_SETTINGS.mvuWaitTimeoutSec),
     maxRetries: clampInt(src.maxRetries, 0, 10, DEFAULT_GLOBAL_SETTINGS.maxRetries),
     retryDelaySec: clampInt(src.retryDelaySec, 1, 60, DEFAULT_GLOBAL_SETTINGS.retryDelaySec),
-    enableAiStop: typeof src.enableAiStop === 'boolean' ? src.enableAiStop : DEFAULT_GLOBAL_SETTINGS.enableAiStop,
-    variablePaths: typeof src.variablePaths === 'string' ? src.variablePaths : '',
-    variableStopExpr: typeof src.variableStopExpr === 'string' ? src.variableStopExpr : '',
-    stallLimitRounds: clampInt(src.stallLimitRounds, 0, 50, DEFAULT_GLOBAL_SETTINGS.stallLimitRounds),
-    loreBudgetChars: clampInt(src.loreBudgetChars, 500, 100000, DEFAULT_GLOBAL_SETTINGS.loreBudgetChars),
-    defaultTask: typeof src.defaultTask === 'string' ? src.defaultTask : '',
-    stopRegex: typeof src.stopRegex === 'string' ? src.stopRegex : '',
-    contextFilter: normalizeContextFilter(src.contextFilter),
-    autoOption: normalizeAutoOption(src.autoOption),
-    promptTemplates: normalizePromptTemplates(src.promptTemplates),
-    selectedEntries: normalizeSelectedEntries(src.selectedEntries),
+    promptSkeleton: normalizePromptSkeleton(src.promptSkeleton ?? src.promptTemplates),
     savedProfiles: normalizeSavedProfiles(src.savedProfiles),
-    activeProfileId: typeof src.activeProfileId === 'string' ? src.activeProfileId.trim() : '',
-    showFloatingBall: typeof src.showFloatingBall === 'boolean'
-      ? src.showFloatingBall
-      : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,
-    ballBottom: clampInt(src.ballBottom, 12, 600, DEFAULT_GLOBAL_SETTINGS.ballBottom),
-    ballRight: clampInt(src.ballRight, 12, 600, DEFAULT_GLOBAL_SETTINGS.ballRight),
   };
 }
 
-export function normalizeChatState(raw: Partial<ChatCoopState> | null | undefined): ChatCoopState {
+/**
+ * Normalizes per-chat state, with smooth one-time fallback from legacy v0.8.0 global settings
+ * if this chat has not yet saved v0.9.0 fields.
+ */
+export function normalizeChatState(raw: any, legacyGlobalRaw?: any): ChatCoopState {
   const src = raw && typeof raw === 'object' ? raw : {};
-  const rounds =
-    src.rounds !== null && src.rounds !== undefined && Number.isFinite(Number(src.rounds))
-      ? clampInt(src.rounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds)
-      : null;
+  const leg = legacyGlobalRaw && typeof legacyGlobalRaw === 'object' ? legacyGlobalRaw : {};
+
+  const actionMode: ActionMode = VALID_ACTION_MODES.has(String(src.actionMode))
+    ? (src.actionMode as ActionMode)
+    : leg.autoOption?.enabled === true
+      ? 'option'
+      : 'ai';
+
+  const autoOption = src.autoOption
+    ? normalizeAutoOption(src.autoOption)
+    : normalizeAutoOption(leg.autoOption);
+
+  const stopRules = src.stopRules
+    ? normalizeStopRules(src.stopRules)
+    : normalizeStopRules({
+        enableAiStop: src.enableAiStop ?? leg.enableAiStop,
+        stopRegex: src.stopRegex ?? leg.stopRegex,
+        variableStopExpr: src.variableStopExpr ?? leg.variableStopExpr,
+        stallLimitRounds: src.stallLimitRounds ?? leg.stallLimitRounds,
+      });
+
+  const aiContext = src.aiContext
+    ? normalizeAiContext(src.aiContext)
+    : normalizeAiContext({
+        globalRules: leg.promptTemplates?.globalRules,
+        includePersona: leg.promptTemplates?.includePersona,
+        includeCharCard: leg.promptTemplates?.includeCharCard,
+        contextFilter: leg.contextFilter,
+        selectedEntries: src.selectedEntries ?? leg.selectedEntries,
+        loreBudgetChars: leg.loreBudgetChars,
+        variablePaths: leg.variablePaths,
+      });
 
   return {
-    task: typeof src.task === 'string' ? src.task : '',
-    rounds,
-    stopRegex: typeof src.stopRegex === 'string' ? src.stopRegex : '',
-    useCustomEntries: typeof src.useCustomEntries === 'boolean' ? src.useCustomEntries : true,
-    selectedEntries: normalizeSelectedEntries(src.selectedEntries),
-  };
-}
-
-export interface EffectiveRunConfig {
-  task: string;
-  rounds: number;
-  stopRegex: string;
-  selectedEntries: SelectedEntriesMap;
-}
-
-export function resolveEffectiveRunConfig(
-  globalSettings: GlobalSettings,
-  chatState: ChatCoopState,
-): EffectiveRunConfig {
-  return {
-    task: chatState.task.trim() || globalSettings.defaultTask.trim(),
-    rounds: chatState.rounds ?? globalSettings.defaultRounds,
-    stopRegex: chatState.stopRegex.trim() || globalSettings.stopRegex.trim(),
-    selectedEntries: chatState.useCustomEntries
-      ? chatState.selectedEntries
-      : globalSettings.selectedEntries,
+    activeProfileId: typeof src.activeProfileId === 'string' ? src.activeProfileId.trim() : '',
+    actionMode,
+    autoOption,
+    task: typeof src.task === 'string' ? src.task : typeof leg.defaultTask === 'string' ? leg.defaultTask : '',
+    rounds: clampInt(src.rounds ?? leg.defaultRounds, 1, 500, DEFAULT_CHAT_STATE.rounds),
+    stopRules,
+    aiContext,
   };
 }
 

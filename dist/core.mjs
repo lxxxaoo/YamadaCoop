@@ -31,6 +31,10 @@ var DEFAULT_SYSTEM_TEMPLATE = `\u4F60\u662F\u81EA\u52A8\u5316\u6D4B\u8BD5\u4E0E\
 {{variables}}
 {{/if}}`;
 var DEFAULT_TURN_TEMPLATE = `\u5F53\u524D\u8FDB\u5EA6\uFF1A\u7B2C {{round}}/{{total_rounds}} \u8F6E\u3002\u8BF7\u76F4\u63A5\u8F93\u51FA\u300C{{user}}\u300D\u63A5\u4E0B\u6765\u7684\u4E0B\u4E00\u6B65\u884C\u52A8\u6B63\u6587\u3002`;
+var DEFAULT_PROMPT_SKELETON = {
+  systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
+  turnTemplate: DEFAULT_TURN_TEMPLATE
+};
 var DEFAULT_CONTEXT_FILTER = {
   historyWindow: 20,
   roleFilter: "all",
@@ -43,18 +47,26 @@ var DEFAULT_CONTEXT_FILTER = {
   regexNoMatch: "fallback_original"
 };
 var DEFAULT_AUTO_OPTION = {
-  enabled: false,
   blockPattern: "<options>([\\s\\S]*?)</options>",
   itemPattern: "^\\s*\\d+[\\.\u3001\\)]\\s*(.+)$",
   selectMode: "random",
-  fixedIndex: 1
+  fixedIndex: 1,
+  fallbackToAi: false
 };
-var DEFAULT_PROMPT_TEMPLATES = {
-  systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
-  turnTemplate: DEFAULT_TURN_TEMPLATE,
+var DEFAULT_STOP_RULES = {
+  enableAiStop: true,
+  stopRegex: "",
+  variableStopExpr: "",
+  stallLimitRounds: 0
+};
+var DEFAULT_AI_CONTEXT = {
   globalRules: "",
+  includePersona: true,
   includeCharCard: true,
-  includePersona: true
+  contextFilter: { ...DEFAULT_CONTEXT_FILTER },
+  selectedEntries: {},
+  loreBudgetChars: 12e3,
+  variablePaths: ""
 };
 var DEFAULT_PLANNER_SAMPLING = {
   maxTokens: 2048,
@@ -65,51 +77,41 @@ var DEFAULT_PLANNER_SAMPLING = {
 };
 var DEFAULT_GLOBAL_SETTINGS = {
   enabled: true,
+  showFloatingBall: true,
   plannerApiMode: "tavern",
   connectionProfileId: "",
   customApi: {
     apiUrl: "",
     apiKey: "",
-    model: "",
-    maxTokens: 2048,
-    temperature: 0.7
+    model: ""
   },
   plannerPresetMode: "minimal",
   plannerPresetName: "profile_default",
   plannerSampling: { ...DEFAULT_PLANNER_SAMPLING },
-  replyPreset: "in_use",
-  defaultRounds: 10,
   roundDelaySec: 0,
   waitForMvu: true,
   mvuWaitTimeoutSec: 45,
   maxRetries: 2,
   retryDelaySec: 3,
-  enableAiStop: true,
-  variablePaths: "",
-  variableStopExpr: "",
-  stallLimitRounds: 0,
-  loreBudgetChars: 12e3,
-  defaultTask: "",
-  stopRegex: "",
-  contextFilter: { ...DEFAULT_CONTEXT_FILTER },
-  autoOption: { ...DEFAULT_AUTO_OPTION },
-  promptTemplates: { ...DEFAULT_PROMPT_TEMPLATES },
-  selectedEntries: {},
-  savedProfiles: [],
-  activeProfileId: "",
-  showFloatingBall: true,
-  ballBottom: 24,
-  ballRight: 20
+  promptSkeleton: { ...DEFAULT_PROMPT_SKELETON },
+  savedProfiles: []
 };
 var DEFAULT_CHAT_STATE = {
+  activeProfileId: "",
+  actionMode: "ai",
+  autoOption: { ...DEFAULT_AUTO_OPTION },
   task: "",
-  rounds: null,
-  stopRegex: "",
-  useCustomEntries: true,
-  selectedEntries: {}
+  rounds: 10,
+  stopRules: { ...DEFAULT_STOP_RULES },
+  aiContext: {
+    ...DEFAULT_AI_CONTEXT,
+    contextFilter: { ...DEFAULT_CONTEXT_FILTER },
+    selectedEntries: {}
+  }
 };
-var VALID_MODES = /* @__PURE__ */ new Set(["tavern", "profile", "custom"]);
+var VALID_API_MODES = /* @__PURE__ */ new Set(["tavern", "profile", "custom"]);
 var VALID_PRESET_MODES = /* @__PURE__ */ new Set(["minimal", "existing"]);
+var VALID_ACTION_MODES = /* @__PURE__ */ new Set(["ai", "option"]);
 var VALID_ROLES = /* @__PURE__ */ new Set(["all", "dialog", "assistant_only"]);
 var VALID_REGEX_SCOPES = /* @__PURE__ */ new Set(["assistant_only", "all"]);
 var VALID_REGEX_MODES = /* @__PURE__ */ new Set(["full_match", "group1"]);
@@ -131,21 +133,6 @@ function clampOptionalFloat(value, min, max) {
   if (!Number.isFinite(n)) return null;
   return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
 }
-function normalizePlannerSampling(raw, legacyCustom) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  return {
-    maxTokens: clampInt(
-      src.maxTokens ?? legacyCustom?.maxTokens,
-      64,
-      32768,
-      DEFAULT_PLANNER_SAMPLING.maxTokens
-    ),
-    temperature: src.temperature !== void 0 ? clampOptionalFloat(src.temperature, 0, 2) : legacyCustom?.temperature !== void 0 ? clampOptionalFloat(legacyCustom.temperature, 0, 2) : DEFAULT_PLANNER_SAMPLING.temperature,
-    topP: clampOptionalFloat(src.topP, 0, 1),
-    frequencyPenalty: clampOptionalFloat(src.frequencyPenalty, -2, 2),
-    presencePenalty: clampOptionalFloat(src.presencePenalty, -2, 2)
-  };
-}
 function normalizeSelectedEntries(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const out = {};
@@ -161,9 +148,7 @@ function normalizeSelectedEntries(raw) {
         list.push(s);
       }
     }
-    if (list.length > 0) {
-      out[bookName] = list;
-    }
+    if (list.length > 0) out[bookName] = list;
   }
   return out;
 }
@@ -186,21 +171,55 @@ function normalizeContextFilter(raw) {
 function normalizeAutoOption(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   return {
-    enabled: Boolean(src.enabled),
     blockPattern: typeof src.blockPattern === "string" && src.blockPattern.trim() ? src.blockPattern : DEFAULT_AUTO_OPTION.blockPattern,
     itemPattern: typeof src.itemPattern === "string" && src.itemPattern.trim() ? src.itemPattern : DEFAULT_AUTO_OPTION.itemPattern,
     selectMode: VALID_AUTO_OPT_MODES.has(String(src.selectMode)) ? src.selectMode : DEFAULT_AUTO_OPTION.selectMode,
-    fixedIndex: clampInt(src.fixedIndex, 1, 50, DEFAULT_AUTO_OPTION.fixedIndex)
+    fixedIndex: clampInt(src.fixedIndex, 1, 50, DEFAULT_AUTO_OPTION.fixedIndex),
+    // Legacy v0.8.0 autoOption.enabled always fell back to AI; preserve that when migrating
+    fallbackToAi: typeof src.fallbackToAi === "boolean" ? src.fallbackToAi : src.enabled === true ? true : DEFAULT_AUTO_OPTION.fallbackToAi
   };
 }
-function normalizePromptTemplates(raw) {
+function normalizeStopRules(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    enableAiStop: typeof src.enableAiStop === "boolean" ? src.enableAiStop : DEFAULT_STOP_RULES.enableAiStop,
+    stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
+    variableStopExpr: typeof src.variableStopExpr === "string" ? src.variableStopExpr : "",
+    stallLimitRounds: clampInt(src.stallLimitRounds, 0, 50, DEFAULT_STOP_RULES.stallLimitRounds)
+  };
+}
+function normalizeAiContext(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    globalRules: typeof src.globalRules === "string" ? src.globalRules : "",
+    includePersona: typeof src.includePersona === "boolean" ? src.includePersona : DEFAULT_AI_CONTEXT.includePersona,
+    includeCharCard: typeof src.includeCharCard === "boolean" ? src.includeCharCard : DEFAULT_AI_CONTEXT.includeCharCard,
+    contextFilter: normalizeContextFilter(src.contextFilter),
+    selectedEntries: normalizeSelectedEntries(src.selectedEntries),
+    loreBudgetChars: clampInt(src.loreBudgetChars, 500, 1e5, DEFAULT_AI_CONTEXT.loreBudgetChars),
+    variablePaths: typeof src.variablePaths === "string" ? src.variablePaths : ""
+  };
+}
+function normalizePromptSkeleton(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   return {
     systemTemplate: typeof src.systemTemplate === "string" && src.systemTemplate.trim() ? src.systemTemplate : DEFAULT_SYSTEM_TEMPLATE,
-    turnTemplate: typeof src.turnTemplate === "string" && src.turnTemplate.trim() ? src.turnTemplate : DEFAULT_TURN_TEMPLATE,
-    globalRules: typeof src.globalRules === "string" ? src.globalRules : "",
-    includeCharCard: typeof src.includeCharCard === "boolean" ? src.includeCharCard : DEFAULT_PROMPT_TEMPLATES.includeCharCard,
-    includePersona: typeof src.includePersona === "boolean" ? src.includePersona : DEFAULT_PROMPT_TEMPLATES.includePersona
+    turnTemplate: typeof src.turnTemplate === "string" && src.turnTemplate.trim() ? src.turnTemplate : DEFAULT_TURN_TEMPLATE
+  };
+}
+function normalizePlannerSampling(raw, legacyCustom) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    maxTokens: clampInt(
+      src.maxTokens ?? legacyCustom?.maxTokens,
+      64,
+      32768,
+      DEFAULT_PLANNER_SAMPLING.maxTokens
+    ),
+    temperature: src.temperature !== void 0 ? clampOptionalFloat(src.temperature, 0, 2) : legacyCustom?.temperature !== void 0 ? clampOptionalFloat(legacyCustom.temperature, 0, 2) : DEFAULT_PLANNER_SAMPLING.temperature,
+    topP: clampOptionalFloat(src.topP, 0, 1),
+    frequencyPenalty: clampOptionalFloat(src.frequencyPenalty, -2, 2),
+    presencePenalty: clampOptionalFloat(src.presencePenalty, -2, 2)
   };
 }
 function normalizeSavedProfiles(raw) {
@@ -214,26 +233,31 @@ function normalizeSavedProfiles(raw) {
     const name = typeof p.name === "string" && p.name.trim() ? p.name.trim() : "";
     if (!id || !name || seen.has(id)) continue;
     seen.add(id);
+    const actionMode = VALID_ACTION_MODES.has(String(p.actionMode)) ? p.actionMode : p.autoOption?.enabled === true ? "option" : "ai";
+    const stopRules = p.stopRules ? normalizeStopRules(p.stopRules) : normalizeStopRules({
+      enableAiStop: p.enableAiStop,
+      stopRegex: p.stopRegex,
+      variableStopExpr: p.variableStopExpr,
+      stallLimitRounds: p.stallLimitRounds
+    });
+    const aiContext = p.aiContext ? normalizeAiContext(p.aiContext) : normalizeAiContext({
+      globalRules: p.promptTemplates?.globalRules,
+      includePersona: p.promptTemplates?.includePersona,
+      includeCharCard: p.promptTemplates?.includeCharCard,
+      contextFilter: p.contextFilter,
+      selectedEntries: p.selectedEntries,
+      loreBudgetChars: p.loreBudgetChars,
+      variablePaths: p.variablePaths
+    });
     out.push({
       id,
       name,
-      task: typeof p.task === "string" ? p.task : "",
-      rounds: clampInt(p.rounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
-      stopRegex: typeof p.stopRegex === "string" ? p.stopRegex : "",
-      enableAiStop: typeof p.enableAiStop === "boolean" ? p.enableAiStop : true,
-      contextFilter: normalizeContextFilter(p.contextFilter),
+      actionMode,
       autoOption: normalizeAutoOption(p.autoOption),
-      selectedEntries: normalizeSelectedEntries(p.selectedEntries),
-      variablePaths: typeof p.variablePaths === "string" ? p.variablePaths : "",
-      variableStopExpr: typeof p.variableStopExpr === "string" ? p.variableStopExpr : "",
-      stallLimitRounds: clampInt(p.stallLimitRounds, 0, 50, 0),
-      promptTemplates: normalizePromptTemplates(p.promptTemplates),
-      plannerApiMode: typeof p.plannerApiMode === "string" && VALID_MODES.has(p.plannerApiMode) ? p.plannerApiMode : DEFAULT_GLOBAL_SETTINGS.plannerApiMode,
-      connectionProfileId: typeof p.connectionProfileId === "string" ? p.connectionProfileId.trim() : "",
-      plannerPresetMode: typeof p.plannerPresetMode === "string" && VALID_PRESET_MODES.has(p.plannerPresetMode) ? p.plannerPresetMode : DEFAULT_GLOBAL_SETTINGS.plannerPresetMode,
-      plannerPresetName: typeof p.plannerPresetName === "string" && p.plannerPresetName.trim() ? p.plannerPresetName.trim() : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
-      plannerSampling: normalizePlannerSampling(p.plannerSampling),
-      replyPreset: typeof p.replyPreset === "string" && p.replyPreset.trim() ? p.replyPreset.trim() : "in_use"
+      task: typeof p.task === "string" ? p.task : "",
+      rounds: clampInt(p.rounds, 1, 500, DEFAULT_CHAT_STATE.rounds),
+      stopRules,
+      aiContext
     });
   }
   return out;
@@ -241,63 +265,57 @@ function normalizeSavedProfiles(raw) {
 function normalizeGlobalSettings(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   const custom = src.customApi && typeof src.customApi === "object" ? src.customApi : {};
-  const mode = typeof src.plannerApiMode === "string" && VALID_MODES.has(src.plannerApiMode) ? src.plannerApiMode : DEFAULT_GLOBAL_SETTINGS.plannerApiMode;
+  const mode = typeof src.plannerApiMode === "string" && VALID_API_MODES.has(src.plannerApiMode) ? src.plannerApiMode : DEFAULT_GLOBAL_SETTINGS.plannerApiMode;
   return {
     enabled: typeof src.enabled === "boolean" ? src.enabled : DEFAULT_GLOBAL_SETTINGS.enabled,
+    showFloatingBall: typeof src.showFloatingBall === "boolean" ? src.showFloatingBall : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,
     plannerApiMode: mode,
     connectionProfileId: typeof src.connectionProfileId === "string" ? src.connectionProfileId.trim() : "",
     customApi: {
       apiUrl: typeof custom.apiUrl === "string" ? custom.apiUrl.trim() : "",
       apiKey: typeof custom.apiKey === "string" ? custom.apiKey : "",
-      model: typeof custom.model === "string" ? custom.model.trim() : "",
-      maxTokens: clampInt(custom.maxTokens, 64, 32768, DEFAULT_GLOBAL_SETTINGS.customApi.maxTokens),
-      temperature: clampFloat(custom.temperature, 0, 2, DEFAULT_GLOBAL_SETTINGS.customApi.temperature)
+      model: typeof custom.model === "string" ? custom.model.trim() : ""
     },
     plannerPresetMode: typeof src.plannerPresetMode === "string" && VALID_PRESET_MODES.has(src.plannerPresetMode) ? src.plannerPresetMode : DEFAULT_GLOBAL_SETTINGS.plannerPresetMode,
     plannerPresetName: typeof src.plannerPresetName === "string" && src.plannerPresetName.trim() ? src.plannerPresetName.trim() : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
     plannerSampling: normalizePlannerSampling(src.plannerSampling, custom),
-    replyPreset: typeof src.replyPreset === "string" && src.replyPreset.trim() ? src.replyPreset.trim() : "in_use",
-    defaultRounds: clampInt(src.defaultRounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
     roundDelaySec: clampFloat(src.roundDelaySec, 0, 60, DEFAULT_GLOBAL_SETTINGS.roundDelaySec),
     waitForMvu: typeof src.waitForMvu === "boolean" ? src.waitForMvu : DEFAULT_GLOBAL_SETTINGS.waitForMvu,
     mvuWaitTimeoutSec: clampInt(src.mvuWaitTimeoutSec, 5, 180, DEFAULT_GLOBAL_SETTINGS.mvuWaitTimeoutSec),
     maxRetries: clampInt(src.maxRetries, 0, 10, DEFAULT_GLOBAL_SETTINGS.maxRetries),
     retryDelaySec: clampInt(src.retryDelaySec, 1, 60, DEFAULT_GLOBAL_SETTINGS.retryDelaySec),
-    enableAiStop: typeof src.enableAiStop === "boolean" ? src.enableAiStop : DEFAULT_GLOBAL_SETTINGS.enableAiStop,
-    variablePaths: typeof src.variablePaths === "string" ? src.variablePaths : "",
-    variableStopExpr: typeof src.variableStopExpr === "string" ? src.variableStopExpr : "",
-    stallLimitRounds: clampInt(src.stallLimitRounds, 0, 50, DEFAULT_GLOBAL_SETTINGS.stallLimitRounds),
-    loreBudgetChars: clampInt(src.loreBudgetChars, 500, 1e5, DEFAULT_GLOBAL_SETTINGS.loreBudgetChars),
-    defaultTask: typeof src.defaultTask === "string" ? src.defaultTask : "",
-    stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
-    contextFilter: normalizeContextFilter(src.contextFilter),
-    autoOption: normalizeAutoOption(src.autoOption),
-    promptTemplates: normalizePromptTemplates(src.promptTemplates),
-    selectedEntries: normalizeSelectedEntries(src.selectedEntries),
-    savedProfiles: normalizeSavedProfiles(src.savedProfiles),
-    activeProfileId: typeof src.activeProfileId === "string" ? src.activeProfileId.trim() : "",
-    showFloatingBall: typeof src.showFloatingBall === "boolean" ? src.showFloatingBall : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,
-    ballBottom: clampInt(src.ballBottom, 12, 600, DEFAULT_GLOBAL_SETTINGS.ballBottom),
-    ballRight: clampInt(src.ballRight, 12, 600, DEFAULT_GLOBAL_SETTINGS.ballRight)
+    promptSkeleton: normalizePromptSkeleton(src.promptSkeleton ?? src.promptTemplates),
+    savedProfiles: normalizeSavedProfiles(src.savedProfiles)
   };
 }
-function normalizeChatState(raw) {
+function normalizeChatState(raw, legacyGlobalRaw) {
   const src = raw && typeof raw === "object" ? raw : {};
-  const rounds = src.rounds !== null && src.rounds !== void 0 && Number.isFinite(Number(src.rounds)) ? clampInt(src.rounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds) : null;
+  const leg = legacyGlobalRaw && typeof legacyGlobalRaw === "object" ? legacyGlobalRaw : {};
+  const actionMode = VALID_ACTION_MODES.has(String(src.actionMode)) ? src.actionMode : leg.autoOption?.enabled === true ? "option" : "ai";
+  const autoOption = src.autoOption ? normalizeAutoOption(src.autoOption) : normalizeAutoOption(leg.autoOption);
+  const stopRules = src.stopRules ? normalizeStopRules(src.stopRules) : normalizeStopRules({
+    enableAiStop: src.enableAiStop ?? leg.enableAiStop,
+    stopRegex: src.stopRegex ?? leg.stopRegex,
+    variableStopExpr: src.variableStopExpr ?? leg.variableStopExpr,
+    stallLimitRounds: src.stallLimitRounds ?? leg.stallLimitRounds
+  });
+  const aiContext = src.aiContext ? normalizeAiContext(src.aiContext) : normalizeAiContext({
+    globalRules: leg.promptTemplates?.globalRules,
+    includePersona: leg.promptTemplates?.includePersona,
+    includeCharCard: leg.promptTemplates?.includeCharCard,
+    contextFilter: leg.contextFilter,
+    selectedEntries: src.selectedEntries ?? leg.selectedEntries,
+    loreBudgetChars: leg.loreBudgetChars,
+    variablePaths: leg.variablePaths
+  });
   return {
-    task: typeof src.task === "string" ? src.task : "",
-    rounds,
-    stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
-    useCustomEntries: typeof src.useCustomEntries === "boolean" ? src.useCustomEntries : true,
-    selectedEntries: normalizeSelectedEntries(src.selectedEntries)
-  };
-}
-function resolveEffectiveRunConfig(globalSettings, chatState) {
-  return {
-    task: chatState.task.trim() || globalSettings.defaultTask.trim(),
-    rounds: chatState.rounds ?? globalSettings.defaultRounds,
-    stopRegex: chatState.stopRegex.trim() || globalSettings.stopRegex.trim(),
-    selectedEntries: chatState.useCustomEntries ? chatState.selectedEntries : globalSettings.selectedEntries
+    activeProfileId: typeof src.activeProfileId === "string" ? src.activeProfileId.trim() : "",
+    actionMode,
+    autoOption,
+    task: typeof src.task === "string" ? src.task : typeof leg.defaultTask === "string" ? leg.defaultTask : "",
+    rounds: clampInt(src.rounds ?? leg.defaultRounds, 1, 500, DEFAULT_CHAT_STATE.rounds),
+    stopRules,
+    aiContext
   };
 }
 function countSelectedEntries(map) {
@@ -649,13 +667,14 @@ function buildPlannerMessages(input) {
     enableAiStop = true,
     round,
     totalRounds,
-    templates
+    skeleton,
+    aiContext
   } = input;
   const userName = character.userName || "\u73A9\u5BB6";
   const charName = character.characterName || "\u89D2\u8272";
-  const charCard = templates.includeCharCard ? buildCharacterCardSummary(character) : "";
-  const persona = templates.includePersona ? (character.personaDescription ?? "").trim() : "";
-  const rules = (templates.globalRules ?? "").trim();
+  const charCard = aiContext.includeCharCard ? buildCharacterCardSummary(character) : "";
+  const persona = aiContext.includePersona ? (character.personaDescription ?? "").trim() : "";
+  const rules = (aiContext.globalRules ?? "").trim();
   const vars = {
     user: userName,
     char: charName,
@@ -672,25 +691,25 @@ function buildPlannerMessages(input) {
     round: String(round),
     total_rounds: String(totalRounds)
   };
-  let systemText = renderPromptTemplate(templates.systemTemplate, vars);
-  if (rules && !templates.systemTemplate.includes("rules")) {
+  let systemText = renderPromptTemplate(skeleton.systemTemplate, vars);
+  if (rules && !skeleton.systemTemplate.includes("rules")) {
     systemText = systemText ? `${systemText}
 
 \u3010\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\u3011
 ${rules}` : rules;
   }
-  if (persona && !templates.systemTemplate.includes("persona")) {
+  if (persona && !skeleton.systemTemplate.includes("persona")) {
     systemText = systemText ? `${systemText}
 
 \u3010\u73A9\u5BB6\u89D2\u8272\u8BBE\u5B9A\uFF08${userName}\uFF09\u3011
 ${persona}` : persona;
   }
-  if (enableAiStop && !templates.systemTemplate.includes("ai_stop_rule")) {
+  if (enableAiStop && !skeleton.systemTemplate.includes("ai_stop_rule")) {
     systemText = systemText ? `${systemText}
 
 ${AI_STOP_RULE_TEXT}` : AI_STOP_RULE_TEXT;
   }
-  const turnText = renderPromptTemplate(templates.turnTemplate, vars);
+  const turnText = renderPromptTemplate(skeleton.turnTemplate, vars);
   const messages = [];
   if (systemText) {
     messages.push({ role: "system", content: systemText });
@@ -784,6 +803,13 @@ var CoopRunner = class {
     this.logs = [];
     for (const cb of this.logListeners) cb([]);
   }
+  subscribe(listener) {
+    this.listeners.add(listener);
+    listener(this.getSnapshot());
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
   subscribeLogs(listener) {
     this.logListeners.add(listener);
     listener(this.getLogs());
@@ -805,13 +831,6 @@ var CoopRunner = class {
     }
     const copy = this.getLogs();
     for (const cb of this.logListeners) cb(copy);
-  }
-  subscribe(listener) {
-    this.listeners.add(listener);
-    listener(this.getSnapshot());
-    return () => {
-      this.listeners.delete(listener);
-    };
   }
   emit(patch) {
     this.snapshot = { ...this.snapshot, ...patch };
@@ -845,26 +864,6 @@ var CoopRunner = class {
     );
     return results.filter((item) => item !== null);
   }
-  async withReplyPreset(presetName, fn) {
-    if (!presetName || presetName === "in_use") {
-      return fn();
-    }
-    const previous = this.host.getCurrentPresetName();
-    if (previous === presetName) {
-      return fn();
-    }
-    const switched = await this.host.selectPreset(presetName);
-    if (!switched) {
-      throw new Error(`\u65E0\u6CD5\u5207\u6362\u5230\u9884\u8BBE\u300C${presetName}\u300D`);
-    }
-    try {
-      return await fn();
-    } finally {
-      if (previous) {
-        await this.host.selectPreset(previous);
-      }
-    }
-  }
   async buildDryRun(request) {
     const charCtx = this.host.getCharacterContext() ?? {
       chatId: "preview",
@@ -875,28 +874,29 @@ var CoopRunner = class {
       personality: "",
       scenario: ""
     };
-    const effective = resolveEffectiveRunConfig(request.globalSettings, request.chatState);
-    const totalRounds = Math.max(1, Math.min(500, Math.round(Number(request.rounds ?? effective.rounds) || 1)));
-    const rawRecent = this.host.getRecentMessages(request.globalSettings.contextFilter.historyWindow);
-    const filtered = filterContextMessages(rawRecent, request.globalSettings.contextFilter);
-    const books = await this.loadBooksForSelection(effective.selectedEntries);
+    const { globalSettings, chatState } = request;
+    const totalRounds = Math.max(1, Math.min(500, Math.round(Number(request.rounds ?? chatState.rounds) || 1)));
+    const rawRecent = this.host.getRecentMessages(chatState.aiContext.contextFilter.historyWindow);
+    const filtered = filterContextMessages(rawRecent, chatState.aiContext.contextFilter);
+    const books = await this.loadBooksForSelection(chatState.aiContext.selectedEntries);
     const selectedLore = buildSelectedEntriesLore(
       books,
-      effective.selectedEntries,
-      request.globalSettings.loreBudgetChars
+      chatState.aiContext.selectedEntries,
+      chatState.aiContext.loreBudgetChars
     );
     const latestVars = this.host.getLatestVariables();
-    const varsFormatted = formatSelectedVariables(latestVars, request.globalSettings.variablePaths);
+    const varsFormatted = formatSelectedVariables(latestVars, chatState.aiContext.variablePaths);
     const messages = buildPlannerMessages({
       character: charCtx,
       filteredMessages: filtered.messages,
-      task: effective.task,
+      task: chatState.task,
       loreText: selectedLore.text,
       variablesText: varsFormatted.text,
-      enableAiStop: request.globalSettings.enableAiStop,
+      enableAiStop: chatState.stopRules.enableAiStop,
       round: 1,
       totalRounds,
-      templates: request.globalSettings.promptTemplates
+      skeleton: globalSettings.promptSkeleton,
+      aiContext: chatState.aiContext
     });
     const fullText = messages.map((m) => m.content).join("\n");
     return {
@@ -920,23 +920,20 @@ var CoopRunner = class {
       this.emit({ phase: "error", lastError: msg, statusText: msg });
       throw new Error(msg);
     }
-    const initialEffective = resolveEffectiveRunConfig(request.globalSettings, request.chatState);
     const manualText = (request.manualAction ?? "").trim();
-    const rawRounds = request.rounds ?? initialEffective.rounds;
+    const rawRounds = request.rounds ?? request.chatState.rounds;
     const totalRounds = manualText ? 1 : Math.max(1, Math.min(500, Math.round(Number(rawRounds) || 1)));
-    if (request.globalSettings.contextFilter.regexEnabled && request.globalSettings.contextFilter.regexPattern.trim()) {
-      const check = compileContextRegex(
-        request.globalSettings.contextFilter.regexPattern,
-        request.globalSettings.contextFilter.regexFlags
-      );
+    const initCtxFilter = request.chatState.aiContext.contextFilter;
+    if (initCtxFilter.regexEnabled && initCtxFilter.regexPattern.trim()) {
+      const check = compileContextRegex(initCtxFilter.regexPattern, initCtxFilter.regexFlags);
       if (check.error) {
         const msg = `\u4E0A\u4E0B\u6587\u63D0\u53D6\u6B63\u5219\u8BED\u6CD5\u9519\u8BEF\uFF1A${check.error}`;
         this.emit({ phase: "error", lastError: msg, statusText: msg });
         throw new Error(msg);
       }
     }
-    if (initialEffective.stopRegex) {
-      const check = compileContextRegex(initialEffective.stopRegex, "i");
+    if (request.chatState.stopRules.stopRegex.trim()) {
+      const check = compileContextRegex(request.chatState.stopRules.stopRegex, "i");
       if (check.error) {
         const msg = `\u505C\u6B62\u6761\u4EF6\u6B63\u5219\u8BED\u6CD5\u9519\u8BEF\uFF1A${check.error}`;
         this.emit({ phase: "error", lastError: msg, statusText: msg });
@@ -952,11 +949,12 @@ var CoopRunner = class {
     let stopReason = "";
     let prevVarSnap = formatSelectedVariables(
       this.host.getLatestVariables(),
-      request.globalSettings.variablePaths
+      request.chatState.aiContext.variablePaths
     ).snapshotKey;
     let unchangedStreak = 0;
     const runStartedAt = Date.now();
     const roundDurations = [];
+    const modeLabel = request.chatState.actionMode === "option" ? request.chatState.autoOption.fallbackToAi ? "\u9009\u9879\u76F4\u9009\u2192\u56DE\u9000AI" : "\u7EAF\u9009\u9879\u76F4\u9009" : "AI\u751F\u6210";
     this.emit({
       busy: true,
       phase: "planning",
@@ -967,20 +965,16 @@ var CoopRunner = class {
       startedAt: runStartedAt,
       finishedAt: null,
       avgRoundMs: null,
-      statusText: `\u51C6\u5907\u5F00\u59CB\uFF08\u5171 ${totalRounds} \u8F6E\uFF09\u2026`
+      statusText: `\u51C6\u5907\u5F00\u59CB\uFF08${modeLabel} \xB7 \u5171 ${totalRounds} \u8F6E\uFF09\u2026`
     });
     this.pushLog(
       "info",
       0,
-      `\u5F00\u59CB\u4EFB\u52A1\uFF1A\u76EE\u6807 ${totalRounds} \u8F6E${initialEffective.task ? ` \xB7 ${initialEffective.task.slice(0, 60)}` : ""}`
+      `\u5F00\u59CB\u4EFB\u52A1 [${modeLabel}]\uFF1A\u76EE\u6807 ${totalRounds} \u8F6E${request.chatState.task ? ` \xB7 ${request.chatState.task.slice(0, 60)}` : ""}`
     );
+    let cachedBooksSig = "";
+    let cachedBooks = [];
     try {
-      const books = await this.loadBooksForSelection(initialEffective.selectedEntries);
-      const selectedLore = buildSelectedEntriesLore(
-        books,
-        initialEffective.selectedEntries,
-        request.globalSettings.loreBudgetChars
-      );
       for (let i = 0; i < totalRounds; i++) {
         if (this.stopRequested || signal.aborted) break;
         const currentChar = this.host.getCharacterContext();
@@ -990,19 +984,17 @@ var CoopRunner = class {
         const live = request.getLatestConfig ? request.getLatestConfig() : request;
         const liveGlobal = live.globalSettings;
         const liveChat = live.chatState;
-        const effective = resolveEffectiveRunConfig(liveGlobal, liveChat);
-        const stopRe = effective.stopRegex ? compileContextRegex(effective.stopRegex, "i").regex : null;
+        const liveAi = liveChat.aiContext;
+        const liveStop = liveChat.stopRules;
+        const stopRe = liveStop.stopRegex.trim() ? compileContextRegex(liveStop.stopRegex, "i").regex : null;
         const roundNum = i + 1;
         const roundStartAt = Date.now();
-        const rawRecent = this.host.getRecentMessages(liveGlobal.contextFilter.historyWindow);
-        const filtered = filterContextMessages(rawRecent, liveGlobal.contextFilter);
-        const varsBefore = formatSelectedVariables(
-          this.host.getLatestVariables(),
-          liveGlobal.variablePaths
-        );
+        const rawRecent = this.host.getRecentMessages(liveAi.contextFilter.historyWindow);
+        const filtered = filterContextMessages(rawRecent, liveAi.contextFilter);
         let action = "";
         if (i === 0 && manualText) {
           action = manualText;
+          this.pushLog("info", roundNum, `[\u624B\u52A8] ${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`);
           this.emit({
             phase: "sending_user",
             currentRound: roundNum,
@@ -1011,21 +1003,19 @@ var CoopRunner = class {
           });
         } else {
           let pickedDirectly = false;
-          if (liveGlobal.autoOption.enabled) {
+          if (liveChat.actionMode === "option") {
             const lastAssistant = [...rawRecent].reverse().find((m) => m.role === "assistant");
             if (lastAssistant) {
-              const extracted = extractAutoOptions(lastAssistant.message, liveGlobal.autoOption);
-              if (extracted.error) {
-                throw new Error(extracted.error);
-              }
-              const chosen = pickAutoOption(extracted.options, liveGlobal.autoOption, i);
+              const extracted = extractAutoOptions(lastAssistant.message, liveChat.autoOption);
+              if (extracted.error) throw new Error(extracted.error);
+              const chosen = pickAutoOption(extracted.options, liveChat.autoOption, i);
               if (chosen) {
                 action = chosen.text;
                 pickedDirectly = true;
                 this.pushLog(
                   "info",
                   roundNum,
-                  `[\u76F4\u9009\u9009\u9879 #${chosen.index + 1}/${extracted.options.length}\uFF0C\u8DF3\u8FC7 AI] ${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`
+                  `[\u76F4\u9009 #${chosen.index + 1}/${extracted.options.length}] ${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`
                 );
                 this.emit({
                   phase: "sending_user",
@@ -1033,22 +1023,41 @@ var CoopRunner = class {
                   lastPlannedAction: action,
                   statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u76F4\u9009\u9009\u9879 #${chosen.index + 1}\u2026`
                 });
-              } else {
-                this.pushLog("info", roundNum, "\u672A\u5339\u914D\u5230\u53EF\u9009\u9009\u9879\uFF0C\u56DE\u9000\u81F3\u73A9\u5BB6 AI \u751F\u6210");
               }
+            }
+            if (!pickedDirectly) {
+              if (!liveChat.autoOption.fallbackToAi) {
+                throw new Error("\u7EAF\u9009\u9879\u76F4\u9009\u6A21\u5F0F\u4E0B\u672A\u4ECE\u6700\u65B0\u89D2\u8272\u56DE\u590D\u5339\u914D\u5230\u4EFB\u4F55\u9009\u9879\uFF0C\u5DF2\u505C\u6B62\u4EFB\u52A1\uFF08\u53EF\u5728\u8FD0\u884C\u9875\u52FE\u9009\u300C\u672A\u547D\u4E2D\u65F6\u56DE\u9000\u81F3 AI\u300D\uFF09\u3002");
+              }
+              this.pushLog("info", roundNum, "\u672A\u5339\u914D\u5230\u9009\u9879\uFF0C\u6309\u914D\u7F6E\u56DE\u9000\u81F3 AI \u751F\u6210");
             }
           }
           if (!pickedDirectly) {
+            const booksSig = JSON.stringify(liveAi.selectedEntries);
+            if (booksSig !== cachedBooksSig) {
+              cachedBooks = await this.loadBooksForSelection(liveAi.selectedEntries);
+              cachedBooksSig = booksSig;
+            }
+            const selectedLore = buildSelectedEntriesLore(
+              cachedBooks,
+              liveAi.selectedEntries,
+              liveAi.loreBudgetChars
+            );
+            const varsBefore = formatSelectedVariables(
+              this.host.getLatestVariables(),
+              liveAi.variablePaths
+            );
             const plannerMessages = buildPlannerMessages({
               character: currentChar,
               filteredMessages: filtered.messages,
-              task: effective.task,
+              task: liveChat.task,
               loreText: selectedLore.text,
               variablesText: varsBefore.text,
-              enableAiStop: liveGlobal.enableAiStop,
+              enableAiStop: liveStop.enableAiStop,
               round: roundNum,
               totalRounds,
-              templates: liveGlobal.promptTemplates
+              skeleton: liveGlobal.promptSkeleton,
+              aiContext: liveAi
             });
             const maxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
             const retryMs = Math.max(1, liveGlobal.retryDelaySec || 3) * 1e3;
@@ -1064,7 +1073,7 @@ var CoopRunner = class {
               });
               try {
                 rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
-                const checkStop = liveGlobal.enableAiStop && parseAiStopSignal(rawPlan).shouldStop;
+                const checkStop = liveStop.enableAiStop && parseAiStopSignal(rawPlan).shouldStop;
                 if (!checkStop && !sanitizePlannedAction(rawPlan, currentChar.userName)) {
                   throw new Error("AI \u8FD4\u56DE\u4E86\u7A7A\u7684\u73A9\u5BB6\u884C\u52A8");
                 }
@@ -1077,16 +1086,14 @@ var CoopRunner = class {
                   roundNum,
                   `\u73A9\u5BB6\u56DE\u590D\u751F\u6210\u5931\u8D25 (${attempt}/${maxAttempts})\uFF1A${err instanceof Error ? err.message : String(err)}${attempt < maxAttempts ? `\uFF0C${liveGlobal.retryDelaySec}s \u540E\u91CD\u8BD5` : ""}`
                 );
-                if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
-                  break;
-                }
+                if (this.stopRequested || signal.aborted || attempt >= maxAttempts) break;
                 await abortableSleep(retryMs, signal);
               }
             }
             if (this.stopRequested || signal.aborted) break;
             if (lastErr) throw lastErr;
             const planMs = Date.now() - planStartAt;
-            if (liveGlobal.enableAiStop) {
+            if (liveStop.enableAiStop) {
               const aiStop = parseAiStopSignal(rawPlan);
               if (aiStop.shouldStop) {
                 stoppedByAi = true;
@@ -1100,7 +1107,7 @@ var CoopRunner = class {
             if (!action) {
               throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
             }
-            this.pushLog("info", roundNum, `\u73A9\u5BB6\u884C\u52A8\uFF1A${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`, planMs);
+            this.pushLog("info", roundNum, `[AI] ${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`, planMs);
             this.emit({
               phase: "sending_user",
               currentRound: roundNum,
@@ -1145,9 +1152,7 @@ var CoopRunner = class {
               roundNum,
               `\u89D2\u8272\u56DE\u590D\u5931\u8D25 (${attempt}/${replyMaxAttempts})\uFF1A${err instanceof Error ? err.message : String(err)}${attempt < replyMaxAttempts ? `\uFF0C${liveGlobal.retryDelaySec}s \u540E\u91CD\u8BD5` : ""}`
             );
-            if (this.stopRequested || signal.aborted || attempt >= replyMaxAttempts) {
-              break;
-            }
+            if (this.stopRequested || signal.aborted || attempt >= replyMaxAttempts) break;
             await abortableSleep(replyRetryMs, signal);
           }
         }
@@ -1169,7 +1174,7 @@ var CoopRunner = class {
           if (stopRe) {
             const latestRaw = this.host.getRecentMessages(4);
             const latestFiltered = filterContextMessages(latestRaw, {
-              ...liveGlobal.contextFilter,
+              ...liveAi.contextFilter,
               roleFilter: "assistant_only"
             });
             const lastAssistant = latestFiltered.messages.at(-1);
@@ -1180,16 +1185,16 @@ var CoopRunner = class {
             }
           }
           const latestVars = this.host.getLatestVariables();
-          if (liveGlobal.variableStopExpr.trim() && evaluateVariableCondition(latestVars, liveGlobal.variableStopExpr)) {
+          if (liveStop.variableStopExpr.trim() && evaluateVariableCondition(latestVars, liveStop.variableStopExpr)) {
             matchedStopRegex = true;
             stopReason = "\u547D\u4E2D\u53D8\u91CF\u505C\u6B62\u6761\u4EF6";
             break;
           }
-          if (liveGlobal.stallLimitRounds > 0 && liveGlobal.variablePaths.trim()) {
-            const afterSnap = formatSelectedVariables(latestVars, liveGlobal.variablePaths).snapshotKey;
+          if (liveStop.stallLimitRounds > 0 && liveAi.variablePaths.trim()) {
+            const afterSnap = formatSelectedVariables(latestVars, liveAi.variablePaths).snapshotKey;
             if (afterSnap && afterSnap === prevVarSnap) {
               unchangedStreak++;
-              if (unchangedStreak >= liveGlobal.stallLimitRounds) {
+              if (unchangedStreak >= liveStop.stallLimitRounds) {
                 matchedStopRegex = true;
                 stopReason = `\u76D1\u6D4B\u53D8\u91CF\u8FDE\u7EED ${unchangedStreak} \u8F6E\u65E0\u53D8\u5316\uFF0C\u5DF2\u81EA\u52A8\u6682\u505C`;
                 break;
@@ -1252,12 +1257,14 @@ var CoopRunner = class {
 export {
   AI_STOP_RULE_TEXT,
   CoopRunner,
+  DEFAULT_AI_CONTEXT,
   DEFAULT_AUTO_OPTION,
   DEFAULT_CHAT_STATE,
   DEFAULT_CONTEXT_FILTER,
   DEFAULT_GLOBAL_SETTINGS,
   DEFAULT_PLANNER_SAMPLING,
-  DEFAULT_PROMPT_TEMPLATES,
+  DEFAULT_PROMPT_SKELETON,
+  DEFAULT_STOP_RULES,
   DEFAULT_SYSTEM_TEMPLATE,
   DEFAULT_TURN_TEMPLATE,
   buildCharacterCardSummary,
@@ -1272,21 +1279,22 @@ export {
   formatSelectedVariables,
   getEntryId,
   getEntryTitle,
+  normalizeAiContext,
   normalizeAutoOption,
   normalizeChatState,
   normalizeContextFilter,
   normalizeGlobalSettings,
   normalizePlannerSampling,
-  normalizePromptTemplates,
+  normalizePromptSkeleton,
   normalizeSavedProfiles,
   normalizeSelectedEntries,
+  normalizeStopRules,
   normalizeWorldbookEntries,
   parseAiStopSignal,
   parseVariablePaths,
   pickAutoOption,
   readDotPath,
   renderPromptTemplate,
-  resolveEffectiveRunConfig,
   sanitizePlannedAction,
   summarizeWorldbookEntries
 };

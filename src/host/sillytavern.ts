@@ -188,7 +188,8 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
   readChatState(): ChatCoopState {
     const c = getSTContext();
     const raw = c?.chatMetadata?.[EXTENSION_KEY];
-    return normalizeChatState(raw ?? DEFAULT_CHAT_STATE);
+    const legacyGlobal = c?.extensionSettings?.[EXTENSION_KEY];
+    return normalizeChatState(raw ?? DEFAULT_CHAT_STATE, legacyGlobal);
   }
 
   writeChatState(next: ChatCoopState): ChatCoopState {

@@ -1,8 +1,9 @@
 import type {
+  AiContextSettings,
   CharacterContext,
   ChatMessageView,
   PlannerMessage,
-  PromptTemplateSettings,
+  PromptSkeletonSettings,
 } from './types';
 
 export const AI_STOP_RULE_TEXT =
@@ -17,7 +18,8 @@ export interface PlannerInput {
   enableAiStop?: boolean;
   round: number;
   totalRounds: number;
-  templates: PromptTemplateSettings;
+  skeleton: PromptSkeletonSettings;
+  aiContext: Pick<AiContextSettings, 'globalRules' | 'includePersona' | 'includeCharCard'>;
 }
 
 export function renderPromptTemplate(
@@ -59,13 +61,14 @@ export function buildPlannerMessages(input: PlannerInput): PlannerMessage[] {
     enableAiStop = true,
     round,
     totalRounds,
-    templates,
+    skeleton,
+    aiContext,
   } = input;
   const userName = character.userName || '玩家';
   const charName = character.characterName || '角色';
-  const charCard = templates.includeCharCard ? buildCharacterCardSummary(character) : '';
-  const persona = templates.includePersona ? (character.personaDescription ?? '').trim() : '';
-  const rules = (templates.globalRules ?? '').trim();
+  const charCard = aiContext.includeCharCard ? buildCharacterCardSummary(character) : '';
+  const persona = aiContext.includePersona ? (character.personaDescription ?? '').trim() : '';
+  const rules = (aiContext.globalRules ?? '').trim();
 
   const vars: Record<string, string> = {
     user: userName,
@@ -84,18 +87,17 @@ export function buildPlannerMessages(input: PlannerInput): PlannerMessage[] {
     total_rounds: String(totalRounds),
   };
 
-  let systemText = renderPromptTemplate(templates.systemTemplate, vars);
-  // If user customized systemTemplate without {{rules}} / {{persona}} / {{ai_stop_rule}}, still append when active
-  if (rules && !templates.systemTemplate.includes('rules')) {
+  let systemText = renderPromptTemplate(skeleton.systemTemplate, vars);
+  if (rules && !skeleton.systemTemplate.includes('rules')) {
     systemText = systemText ? `${systemText}\n\n【玩家扮演指南与输出约束】\n${rules}` : rules;
   }
-  if (persona && !templates.systemTemplate.includes('persona')) {
+  if (persona && !skeleton.systemTemplate.includes('persona')) {
     systemText = systemText ? `${systemText}\n\n【玩家角色设定（${userName}）】\n${persona}` : persona;
   }
-  if (enableAiStop && !templates.systemTemplate.includes('ai_stop_rule')) {
+  if (enableAiStop && !skeleton.systemTemplate.includes('ai_stop_rule')) {
     systemText = systemText ? `${systemText}\n\n${AI_STOP_RULE_TEXT}` : AI_STOP_RULE_TEXT;
   }
-  const turnText = renderPromptTemplate(templates.turnTemplate, vars);
+  const turnText = renderPromptTemplate(skeleton.turnTemplate, vars);
 
   const messages: PlannerMessage[] = [];
   if (systemText) {

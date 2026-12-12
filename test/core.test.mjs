@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   CoopRunner,
+  DEFAULT_AI_CONTEXT,
   DEFAULT_AUTO_OPTION,
   DEFAULT_CHAT_STATE,
   DEFAULT_CONTEXT_FILTER,
   DEFAULT_GLOBAL_SETTINGS,
-  DEFAULT_PROMPT_TEMPLATES,
+  DEFAULT_PROMPT_SKELETON,
+  DEFAULT_STOP_RULES,
   buildPlannerMessages,
   buildSelectedEntriesLore,
   compileContextRegex,
@@ -20,27 +22,71 @@ import {
   parseAiStopSignal,
   pickAutoOption,
   renderPromptTemplate,
-  resolveEffectiveRunConfig,
   sanitizePlannedAction,
   summarizeWorldbookEntries,
 } from '../dist/core.mjs';
 
-test('normalizeGlobalSettings supports up to 500 rounds and 200 historyWindow', () => {
-  const s = normalizeGlobalSettings({
+test('normalizeGlobalSettings & normalizeChatState enforce 3-layer boundaries and migrate v0.8.0 configs', () => {
+  const g = normalizeGlobalSettings({
     plannerApiMode: 'custom',
-    defaultRounds: 100,
-    contextFilter: {
-      ...DEFAULT_CONTEXT_FILTER,
-      historyWindow: 120,
-      regexEnabled: true,
-      regexPattern: '<content>([\\s\\S]*?)</content>',
-      regexFlags: 'gs',
+    maxRetries: 5,
+    promptTemplates: {
+      systemTemplate: 'CUSTOM_SYS {{task}}',
+      turnTemplate: 'CUSTOM_TURN {{round}}',
     },
-    selectedEntries: { '命定之诗': ['101', '101', '102'] },
   });
-  assert.equal(s.defaultRounds, 100);
-  assert.equal(s.contextFilter.historyWindow, 120);
-  assert.deepEqual(s.selectedEntries, { '命定之诗': ['101', '102'] });
+  assert.equal(g.plannerApiMode, 'custom');
+  assert.equal(g.maxRetries, 5);
+  assert.equal(g.promptSkeleton.systemTemplate, 'CUSTOM_SYS {{task}}');
+  assert.equal(g.promptSkeleton.turnTemplate, 'CUSTOM_TURN {{round}}');
+
+  // Legacy v0.8.0 global fields migrate cleanly into per-chat ChatCoopState
+  const migratedChat = normalizeChatState(
+    {},
+    {
+      defaultRounds: 100,
+      defaultTask: '测试善良线',
+      autoOption: { enabled: true, selectMode: 'cycle' },
+      contextFilter: {
+        ...DEFAULT_CONTEXT_FILTER,
+        historyWindow: 120,
+        regexEnabled: true,
+        regexPattern: '<content>([\\s\\S]*?)</content>',
+        regexFlags: 'gs',
+      },
+      selectedEntries: { '命定之诗': ['101', '101', '102'] },
+      promptTemplates: { globalRules: '不超过80字', includePersona: false },
+    },
+  );
+  assert.equal(migratedChat.rounds, 100);
+  assert.equal(migratedChat.task, '测试善良线');
+  assert.equal(migratedChat.actionMode, 'option');
+  assert.equal(migratedChat.autoOption.selectMode, 'cycle');
+  assert.equal(migratedChat.autoOption.fallbackToAi, true);
+  assert.equal(migratedChat.aiContext.contextFilter.historyWindow, 120);
+  assert.deepEqual(migratedChat.aiContext.selectedEntries, { '命定之诗': ['101', '102'] });
+  assert.equal(migratedChat.aiContext.globalRules, '不超过80字');
+  assert.equal(migratedChat.aiContext.includePersona, false);
+
+  // Legacy SavedTestProfile migrates cleanly too
+  const saved = normalizeSavedProfiles([
+    {
+      id: 'p1',
+      name: '立王方案',
+      rounds: 100,
+      task: '走立王',
+      stopRegex: '终局',
+      autoOption: { enabled: true, selectMode: 'fixed', fixedIndex: 2 },
+      selectedEntries: { '命定之诗': ['101'] },
+    },
+  ]);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].rounds, 100);
+  assert.equal(saved[0].actionMode, 'option');
+  assert.equal(saved[0].autoOption.fixedIndex, 2);
+  assert.equal(saved[0].autoOption.fallbackToAi, true);
+  assert.equal(saved[0].stopRules.stopRegex, '终局');
+  assert.deepEqual(saved[0].aiContext.selectedEntries, { '命定之诗': ['101'] });
 });
 
 test('filterContextMessages extracts regex matches and handles fallback vs skip', () => {
@@ -84,7 +130,6 @@ test('filterContextMessages extracts regex matches and handles fallback vs skip'
   assert.equal(skipped.keptCount, 1);
   assert.equal(skipped.skippedCount, 1);
 
-  // Default assistant_only scope must preserve player messages even with skip_message!
   const assistantOnly = filterContextMessages(msgs, {
     ...DEFAULT_CONTEXT_FILTER,
     regexEnabled: true,
@@ -144,7 +189,11 @@ test('renderPromptTemplate & buildPlannerMessages render custom prompts with pla
     loreText: '【命定之诗 / 雾人的新女王】立王条件…',
     round: 3,
     totalRounds: 100,
-    templates: { ...DEFAULT_PROMPT_TEMPLATES, globalRules: '每次输出不超过 80 字' },
+    skeleton: DEFAULT_PROMPT_SKELETON,
+    aiContext: {
+      ...DEFAULT_AI_CONTEXT,
+      globalRules: '每次输出不超过 80 字',
+    },
   });
   assert.equal(msgs[0].role, 'system');
   assert.match(msgs[0].content, /保持善良选项/);
@@ -173,6 +222,7 @@ test('CoopRunner runs multi-round task, feeds regex-extracted context & checked 
       chatId: 'chat-fog',
       characterName: '命定之诗',
       userName: 'aoo',
+      personaDescription: '',
       description: '',
       personality: '',
       scenario: '',
@@ -205,34 +255,30 @@ test('CoopRunner runs multi-round task, feeds regex-extracted context & checked 
   };
 
   const runner = new CoopRunner(host);
-  const globalSettings = normalizeGlobalSettings({
-    ...DEFAULT_GLOBAL_SETTINGS,
-    contextFilter: {
-      ...DEFAULT_CONTEXT_FILTER,
-      regexEnabled: true,
-      regexPattern: '<content>([\\s\\S]*?)</content>',
-      regexFlags: 'gs',
-      regexMode: 'group1',
-    },
-    selectedEntries: { '命定之诗': ['101'] },
-  });
+  const globalSettings = normalizeGlobalSettings(DEFAULT_GLOBAL_SETTINGS);
   const chatState = normalizeChatState({
     ...DEFAULT_CHAT_STATE,
+    actionMode: 'ai',
     task: '走立王结局',
     rounds: 100,
-    stopRegex: '往事归档',
-    useCustomEntries: false,
+    stopRules: { ...DEFAULT_STOP_RULES, stopRegex: '往事归档' },
+    aiContext: {
+      ...DEFAULT_AI_CONTEXT,
+      contextFilter: {
+        ...DEFAULT_CONTEXT_FILTER,
+        regexEnabled: true,
+        regexPattern: '<content>([\\s\\S]*?)</content>',
+        regexFlags: 'gs',
+        regexMode: 'group1',
+      },
+      selectedEntries: { '命定之诗': ['101'] },
+    },
   });
-  assert.equal(normalizeChatState({}).useCustomEntries, true);
-
-  const eff = resolveEffectiveRunConfig(globalSettings, chatState);
-  assert.equal(eff.rounds, 100);
 
   const res = await runner.run({ globalSettings, chatState });
   assert.equal(res.completedRounds, 2);
   assert.equal(res.matchedStopRegex, true);
   assert.equal(res.stopped, false);
-  // Confirm planner saw extracted text (no <thinking>) and checked entry 101 (not 102)
   assert.equal(receivedPlannerMsgs.some(m => m.content.includes('<thinking>')), false);
   assert.equal(receivedPlannerMsgs[0].content.includes('触发立王结局'), true);
   assert.equal(receivedPlannerMsgs[0].content.includes('无关内容'), false);
@@ -257,6 +303,7 @@ test('variables reader, variableStopExpr, Dry-Run, async MVU wait, and retries w
       chatId: 'c-mvu',
       characterName: '命定之诗',
       userName: 'aoo',
+      personaDescription: '',
       description: '',
       personality: '',
       scenario: '',
@@ -293,19 +340,26 @@ test('variables reader, variableStopExpr, Dry-Run, async MVU wait, and retries w
     waitForMvu: true,
     maxRetries: 2,
     retryDelaySec: 1,
-    variablePaths: 'stat_data.事件.雾人新女王',
-    variableStopExpr: 'stat_data.事件.雾人新女王.阶段 == 终局',
   });
-  const chatState = normalizeChatState({ ...DEFAULT_CHAT_STATE, rounds: 10 });
+  const chatState = normalizeChatState({
+    ...DEFAULT_CHAT_STATE,
+    rounds: 10,
+    stopRules: {
+      ...DEFAULT_STOP_RULES,
+      variableStopExpr: 'stat_data.事件.雾人新女王.阶段 == 终局',
+    },
+    aiContext: {
+      ...DEFAULT_AI_CONTEXT,
+      variablePaths: 'stat_data.事件.雾人新女王',
+    },
+  });
 
-  // Dry-Run should not call generatePlan
   const dry = await runner.buildDryRun({ globalSettings, chatState });
   assert.equal(planAttempts, 0);
   assert.equal(dry.variablesFoundCount, 1);
   assert.ok(dry.estimatedTokens > 0);
   assert.match(dry.messages[0].content, /第一幕/);
 
-  // Run should retry both planner 429 and reply 502 (with retryReplyOnly=true), wait for MVU, and stop on variableStopExpr
   const res = await runner.run({ globalSettings, chatState });
   assert.equal(planAttempts, 2);
   assert.equal(replyAttempts, 2);
@@ -315,7 +369,7 @@ test('variables reader, variableStopExpr, Dry-Run, async MVU wait, and retries w
   assert.equal(res.matchedStopRegex, true);
 });
 
-test('AI self-stop signal stops cleanly before sending user message, stopRegex ignores <thinking>, preset switches once', async () => {
+test('AI self-stop signal stops cleanly before sending user message and stopRegex ignores <thinking>', async () => {
   assert.deepEqual(parseAiStopSignal('[YAMADA_STOP: 已达成「立王」结局]'), {
     shouldStop: true,
     reason: '已达成「立王」结局',
@@ -336,6 +390,7 @@ test('AI self-stop signal stops cleanly before sending user message, stopRegex i
       chatId: 'c-ai-stop',
       characterName: '命定之诗',
       userName: 'aoo',
+      personaDescription: '',
       description: '',
       personality: '',
       scenario: '',
@@ -361,7 +416,6 @@ test('AI self-stop signal stops cleanly before sending user message, stopRegex i
     sendUserMessageAndWaitReply: async action => {
       sentCount++;
       msgs.push({ id: msgs.length, name: 'aoo', role: 'user', message: action });
-      // Note <thinking> mentions "终局", but <content> does NOT — stopRegex must NOT false-trigger!
       msgs.push({
         id: msgs.length,
         name: '叙事者',
@@ -373,36 +427,34 @@ test('AI self-stop signal stops cleanly before sending user message, stopRegex i
   };
 
   const runner = new CoopRunner(host);
-  const globalSettings = normalizeGlobalSettings({
-    ...DEFAULT_GLOBAL_SETTINGS,
-    replyPreset: '测试预设',
-    enableAiStop: true,
-    contextFilter: {
-      ...DEFAULT_CONTEXT_FILTER,
-      regexEnabled: true,
-      regexPattern: '<content>([\\s\\S]*?)</content>',
-      regexFlags: 'gs',
-      regexMode: 'group1',
+  const globalSettings = normalizeGlobalSettings(DEFAULT_GLOBAL_SETTINGS);
+  const chatState = normalizeChatState({
+    ...DEFAULT_CHAT_STATE,
+    rounds: 10,
+    stopRules: { ...DEFAULT_STOP_RULES, enableAiStop: true, stopRegex: '终局' },
+    aiContext: {
+      ...DEFAULT_AI_CONTEXT,
+      contextFilter: {
+        ...DEFAULT_CONTEXT_FILTER,
+        regexEnabled: true,
+        regexPattern: '<content>([\\s\\S]*?)</content>',
+        regexFlags: 'gs',
+        regexMode: 'group1',
+      },
     },
   });
-  const chatState = normalizeChatState({ ...DEFAULT_CHAT_STATE, rounds: 10, stopRegex: '终局' });
 
   const res = await runner.run({ globalSettings, chatState });
-  assert.equal(sentCount, 1); // Round 2 stopped by AI BEFORE sending!
+  assert.equal(sentCount, 1);
   assert.equal(res.completedRounds, 1);
   assert.equal(res.stoppedByAi, true);
   assert.match(res.stopReason, /立王结局已触发/);
-  // Character reply never mutates SillyTavern's active character preset!
   assert.deepEqual(presetSwitches, []);
-
-  const saved = normalizeSavedProfiles([{ id: 'p1', name: '立王方案', rounds: 100, task: '走立王' }]);
-  assert.equal(saved.length, 1);
-  assert.equal(saved[0].rounds, 100);
 });
 
-test('autoOption extracts structured <options>, skips Planner AI on match, and falls back when unmatched', async () => {
+test('option actionMode supports both pure direct mode (error on miss, 0 AI calls) and fallback-to-AI mode', async () => {
   const sampleReply = `正文结束。\n<options>\n1. 莫墨趁这五分钟休整走向鄂芜身边，低声确认出怪方位。\n2. 莫墨顺手检查了一下制式防毒呼吸器的滤芯接口。\n3. 莫墨看向正靠在舱壁边活动手腕的02和柏崎星奈。\n4. 莫墨留在原地调整呼吸。\n</options>`;
-  const ext = extractAutoOptions(sampleReply, { ...DEFAULT_AUTO_OPTION, enabled: true });
+  const ext = extractAutoOptions(sampleReply, DEFAULT_AUTO_OPTION);
   assert.equal(ext.error, null);
   assert.equal(ext.matchedBlock, true);
   assert.equal(ext.options.length, 4);
@@ -412,13 +464,13 @@ test('autoOption extracts structured <options>, skips Planner AI on match, and f
   assert.equal(pickAutoOption(ext.options, { ...DEFAULT_AUTO_OPTION, selectMode: 'cycle' }, 2).index, 2);
   assert.equal(pickAutoOption(ext.options, { ...DEFAULT_AUTO_OPTION, selectMode: 'random' }, 0, () => 0.75).index, 3);
 
-  let plannerCalls = 0;
-  const sentActions = [];
-  const msgs = [{ id: 0, name: '叙事者', role: 'assistant', message: sampleReply }];
-
-  const host = {
+  // Case 1: Pure option mode (fallbackToAi = false) stops with error on round 2 when no <options> present, 0 AI calls
+  let purePlannerCalls = 0;
+  const pureSent = [];
+  const pureMsgs = [{ id: 0, name: '叙事者', role: 'assistant', message: sampleReply }];
+  const pureHost = {
     getCharacterContext: () => ({
-      chatId: 'c-opt',
+      chatId: 'c-opt-pure',
       characterName: '测试卡',
       userName: '莫墨',
       personaDescription: '',
@@ -426,7 +478,7 @@ test('autoOption extracts structured <options>, skips Planner AI on match, and f
       personality: '',
       scenario: '',
     }),
-    getRecentMessages: () => [...msgs],
+    getRecentMessages: () => [...pureMsgs],
     getLatestVariables: () => null,
     getWorldbookNames: () => [],
     loadWorldbook: async () => [],
@@ -435,30 +487,64 @@ test('autoOption extracts structured <options>, skips Planner AI on match, and f
     selectPreset: () => true,
     getConnectionProfiles: () => [],
     generatePlan: async () => {
-      plannerCalls++;
-      return '回退 AI 生成的行动';
+      purePlannerCalls++;
+      return '不应被调用';
     },
     sendUserMessageAndWaitReply: async action => {
-      sentActions.push(action);
-      msgs.push({ id: msgs.length, name: '莫墨', role: 'user', message: action });
-      // Round 2 reply has no <options>, so round 2 should fall back to Planner AI
-      msgs.push({ id: msgs.length, name: '叙事者', role: 'assistant', message: '没有选项块的普通回复。' });
+      pureSent.push(action);
+      pureMsgs.push({ id: pureMsgs.length, name: '莫墨', role: 'user', message: action });
+      pureMsgs.push({ id: pureMsgs.length, name: '叙事者', role: 'assistant', message: '没有选项块的普通回复。' });
     },
     stopGeneration: () => {},
   };
 
-  const runner = new CoopRunner(host);
-  const res = await runner.run({
-    rounds: 2,
-    globalSettings: normalizeGlobalSettings({
-      ...DEFAULT_GLOBAL_SETTINGS,
-      autoOption: { ...DEFAULT_AUTO_OPTION, enabled: true, selectMode: 'fixed', fixedIndex: 2 },
+  const pureRunner = new CoopRunner(pureHost);
+  await assert.rejects(
+    pureRunner.run({
+      rounds: 2,
+      globalSettings: normalizeGlobalSettings(DEFAULT_GLOBAL_SETTINGS),
+      chatState: normalizeChatState({
+        ...DEFAULT_CHAT_STATE,
+        actionMode: 'option',
+        autoOption: { ...DEFAULT_AUTO_OPTION, selectMode: 'fixed', fixedIndex: 2, fallbackToAi: false },
+      }),
     }),
-    chatState: DEFAULT_CHAT_STATE,
-  });
+    /纯选项直选模式下未从最新角色回复匹配到任何选项/,
+  );
+  assert.equal(purePlannerCalls, 0);
+  assert.equal(pureSent.length, 1);
+  assert.match(pureSent[0], /防毒呼吸器/);
 
+  // Case 2: Hybrid mode (fallbackToAi = true) skips AI on round 1, falls back to AI on round 2
+  let hybridPlannerCalls = 0;
+  const hybridSent = [];
+  const hybridMsgs = [{ id: 0, name: '叙事者', role: 'assistant', message: sampleReply }];
+  const hybridHost = {
+    ...pureHost,
+    getRecentMessages: () => [...hybridMsgs],
+    generatePlan: async () => {
+      hybridPlannerCalls++;
+      return '回退 AI 生成的行动';
+    },
+    sendUserMessageAndWaitReply: async action => {
+      hybridSent.push(action);
+      hybridMsgs.push({ id: hybridMsgs.length, name: '莫墨', role: 'user', message: action });
+      hybridMsgs.push({ id: hybridMsgs.length, name: '叙事者', role: 'assistant', message: '没有选项块的普通回复。' });
+    },
+  };
+
+  const hybridRunner = new CoopRunner(hybridHost);
+  const res = await hybridRunner.run({
+    rounds: 2,
+    globalSettings: normalizeGlobalSettings(DEFAULT_GLOBAL_SETTINGS),
+    chatState: normalizeChatState({
+      ...DEFAULT_CHAT_STATE,
+      actionMode: 'option',
+      autoOption: { ...DEFAULT_AUTO_OPTION, selectMode: 'fixed', fixedIndex: 2, fallbackToAi: true },
+    }),
+  });
   assert.equal(res.completedRounds, 2);
-  assert.equal(plannerCalls, 1); // Round 1 skipped AI, Round 2 fell back to AI!
-  assert.match(sentActions[0], /防毒呼吸器/);
-  assert.equal(sentActions[1], '回退 AI 生成的行动');
+  assert.equal(hybridPlannerCalls, 1);
+  assert.match(hybridSent[0], /防毒呼吸器/);
+  assert.equal(hybridSent[1], '回退 AI 生成的行动');
 });

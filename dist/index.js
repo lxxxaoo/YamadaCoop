@@ -182,13 +182,14 @@ function buildPlannerMessages(input) {
     enableAiStop = true,
     round,
     totalRounds,
-    templates
+    skeleton,
+    aiContext
   } = input;
   const userName = character.userName || "\u73A9\u5BB6";
   const charName = character.characterName || "\u89D2\u8272";
-  const charCard = templates.includeCharCard ? buildCharacterCardSummary(character) : "";
-  const persona = templates.includePersona ? (character.personaDescription ?? "").trim() : "";
-  const rules = (templates.globalRules ?? "").trim();
+  const charCard = aiContext.includeCharCard ? buildCharacterCardSummary(character) : "";
+  const persona = aiContext.includePersona ? (character.personaDescription ?? "").trim() : "";
+  const rules = (aiContext.globalRules ?? "").trim();
   const vars = {
     user: userName,
     char: charName,
@@ -205,25 +206,25 @@ function buildPlannerMessages(input) {
     round: String(round),
     total_rounds: String(totalRounds)
   };
-  let systemText = renderPromptTemplate(templates.systemTemplate, vars);
-  if (rules && !templates.systemTemplate.includes("rules")) {
+  let systemText = renderPromptTemplate(skeleton.systemTemplate, vars);
+  if (rules && !skeleton.systemTemplate.includes("rules")) {
     systemText = systemText ? `${systemText}
 
 \u3010\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\u3011
 ${rules}` : rules;
   }
-  if (persona && !templates.systemTemplate.includes("persona")) {
+  if (persona && !skeleton.systemTemplate.includes("persona")) {
     systemText = systemText ? `${systemText}
 
 \u3010\u73A9\u5BB6\u89D2\u8272\u8BBE\u5B9A\uFF08${userName}\uFF09\u3011
 ${persona}` : persona;
   }
-  if (enableAiStop && !templates.systemTemplate.includes("ai_stop_rule")) {
+  if (enableAiStop && !skeleton.systemTemplate.includes("ai_stop_rule")) {
     systemText = systemText ? `${systemText}
 
 ${AI_STOP_RULE_TEXT}` : AI_STOP_RULE_TEXT;
   }
-  const turnText = renderPromptTemplate(templates.turnTemplate, vars);
+  const turnText = renderPromptTemplate(skeleton.turnTemplate, vars);
   const messages = [];
   if (systemText) {
     messages.push({ role: "system", content: systemText });
@@ -259,316 +260,6 @@ function sanitizePlannedAction(raw, userName = "") {
   const prefixPattern = escapedUser ? new RegExp(`^(?:\u73A9\u5BB6|User|Player|${escapedUser})\\s*[:\uFF1A]\\s*`, "i") : /^(?:玩家|User|Player)\s*[:：]\s*/i;
   text = text.replace(prefixPattern, "").trim();
   return text;
-}
-
-// src/core/settings.ts
-var DEFAULT_SYSTEM_TEMPLATE = `\u4F60\u662F\u81EA\u52A8\u5316\u6D4B\u8BD5\u4E0E\u4EE3\u73A9\u52A9\u624B\uFF0C\u73B0\u5728\u53EA\u626E\u6F14\u73A9\u5BB6\u300C{{user}}\u300D\uFF0C\u4E0D\u8981\u4EE3\u66FF\u300C{{char}}\u300D\u6216\u4EFB\u4F55 NPC \u884C\u52A8\u3001\u8BF4\u8BDD\u6216\u51B3\u5B9A\u7ED3\u679C\u3002
-\u8BF7\u4E25\u683C\u9075\u5FAA\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\uFF0C\u7ED3\u5408\u5F53\u524D\u5267\u60C5\u4E0E\u53EF\u89C1\u8D44\u6599\uFF0C\u8F93\u51FA\u81EA\u7136\u3001\u5177\u4F53\u7684\u4E0B\u4E00\u6B65\u73A9\u5BB6\u884C\u52A8\uFF0C\u63A8\u52A8\u5267\u60C5\u5411\u524D\u53D1\u5C55\u3002
-\u8F93\u51FA\u8981\u6C42\uFF1A\u53EA\u8F93\u51FA\u5C06\u8981\u76F4\u63A5\u53D1\u9001\u7ED9\u89D2\u8272\u7684\u4E00\u6BB5\u73A9\u5BB6\u884C\u52A8\u6B63\u6587\uFF1B\u4E0D\u8981\u5199\u89E3\u91CA\u3001\u4E0D\u8981\u52A0\u201C\u73A9\u5BB6\uFF1A\u201D\u6216\u89D2\u8272\u540D\u524D\u7F00\u3001\u4E0D\u8981\u8F93\u51FA\u601D\u8003\u8FC7\u7A0B\u3002
-{{#if rules}}
-\u3010\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\u3011
-{{rules}}
-{{/if}}
-{{#if ai_stop_rule}}
-{{ai_stop_rule}}
-{{/if}}
-
-{{#if persona}}
-\u3010\u73A9\u5BB6\u89D2\u8272\u8BBE\u5B9A\uFF08{{user}}\uFF09\u3011
-{{persona}}
-{{/if}}
-{{#if task}}
-\u3010\u672C\u6B21\u4EFB\u52A1\u3011
-{{task}}
-{{/if}}
-{{#if char_card}}
-\u3010\u89D2\u8272\u5361\u4FE1\u606F\u3011
-{{char_card}}
-{{/if}}
-{{#if worldbook}}
-\u3010\u53EF\u89C1\u4E16\u754C\u4E66\u6761\u76EE\u3011
-{{worldbook}}
-{{/if}}
-{{#if variables}}
-\u3010\u5F53\u524D\u5173\u952E\u53D8\u91CF\u3011
-{{variables}}
-{{/if}}`;
-var DEFAULT_TURN_TEMPLATE = `\u5F53\u524D\u8FDB\u5EA6\uFF1A\u7B2C {{round}}/{{total_rounds}} \u8F6E\u3002\u8BF7\u76F4\u63A5\u8F93\u51FA\u300C{{user}}\u300D\u63A5\u4E0B\u6765\u7684\u4E0B\u4E00\u6B65\u884C\u52A8\u6B63\u6587\u3002`;
-var DEFAULT_CONTEXT_FILTER = {
-  historyWindow: 20,
-  roleFilter: "all",
-  maxCharsPerMessage: 0,
-  regexEnabled: false,
-  regexApplyScope: "assistant_only",
-  regexPattern: "",
-  regexFlags: "gs",
-  regexMode: "group1",
-  regexNoMatch: "fallback_original"
-};
-var DEFAULT_AUTO_OPTION = {
-  enabled: false,
-  blockPattern: "<options>([\\s\\S]*?)</options>",
-  itemPattern: "^\\s*\\d+[\\.\u3001\\)]\\s*(.+)$",
-  selectMode: "random",
-  fixedIndex: 1
-};
-var DEFAULT_PROMPT_TEMPLATES = {
-  systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
-  turnTemplate: DEFAULT_TURN_TEMPLATE,
-  globalRules: "",
-  includeCharCard: true,
-  includePersona: true
-};
-var DEFAULT_PLANNER_SAMPLING = {
-  maxTokens: 2048,
-  temperature: 0.7,
-  topP: null,
-  frequencyPenalty: null,
-  presencePenalty: null
-};
-var DEFAULT_GLOBAL_SETTINGS = {
-  enabled: true,
-  plannerApiMode: "tavern",
-  connectionProfileId: "",
-  customApi: {
-    apiUrl: "",
-    apiKey: "",
-    model: "",
-    maxTokens: 2048,
-    temperature: 0.7
-  },
-  plannerPresetMode: "minimal",
-  plannerPresetName: "profile_default",
-  plannerSampling: { ...DEFAULT_PLANNER_SAMPLING },
-  replyPreset: "in_use",
-  defaultRounds: 10,
-  roundDelaySec: 0,
-  waitForMvu: true,
-  mvuWaitTimeoutSec: 45,
-  maxRetries: 2,
-  retryDelaySec: 3,
-  enableAiStop: true,
-  variablePaths: "",
-  variableStopExpr: "",
-  stallLimitRounds: 0,
-  loreBudgetChars: 12e3,
-  defaultTask: "",
-  stopRegex: "",
-  contextFilter: { ...DEFAULT_CONTEXT_FILTER },
-  autoOption: { ...DEFAULT_AUTO_OPTION },
-  promptTemplates: { ...DEFAULT_PROMPT_TEMPLATES },
-  selectedEntries: {},
-  savedProfiles: [],
-  activeProfileId: "",
-  showFloatingBall: true,
-  ballBottom: 24,
-  ballRight: 20
-};
-var DEFAULT_CHAT_STATE = {
-  task: "",
-  rounds: null,
-  stopRegex: "",
-  useCustomEntries: true,
-  selectedEntries: {}
-};
-var VALID_MODES = /* @__PURE__ */ new Set(["tavern", "profile", "custom"]);
-var VALID_PRESET_MODES = /* @__PURE__ */ new Set(["minimal", "existing"]);
-var VALID_ROLES = /* @__PURE__ */ new Set(["all", "dialog", "assistant_only"]);
-var VALID_REGEX_SCOPES = /* @__PURE__ */ new Set(["assistant_only", "all"]);
-var VALID_REGEX_MODES = /* @__PURE__ */ new Set(["full_match", "group1"]);
-var VALID_NO_MATCH = /* @__PURE__ */ new Set(["fallback_original", "skip_message"]);
-var VALID_AUTO_OPT_MODES = /* @__PURE__ */ new Set(["random", "fixed", "cycle"]);
-function clampInt(value, min, max, fallback) {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, Math.min(max, Math.round(n)));
-}
-function clampFloat(value, min, max, fallback) {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
-}
-function clampOptionalFloat(value, min, max) {
-  if (value === null || value === void 0 || value === "") return null;
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return null;
-  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
-}
-function normalizePlannerSampling(raw, legacyCustom) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  return {
-    maxTokens: clampInt(
-      src.maxTokens ?? legacyCustom?.maxTokens,
-      64,
-      32768,
-      DEFAULT_PLANNER_SAMPLING.maxTokens
-    ),
-    temperature: src.temperature !== void 0 ? clampOptionalFloat(src.temperature, 0, 2) : legacyCustom?.temperature !== void 0 ? clampOptionalFloat(legacyCustom.temperature, 0, 2) : DEFAULT_PLANNER_SAMPLING.temperature,
-    topP: clampOptionalFloat(src.topP, 0, 1),
-    frequencyPenalty: clampOptionalFloat(src.frequencyPenalty, -2, 2),
-    presencePenalty: clampOptionalFloat(src.presencePenalty, -2, 2)
-  };
-}
-function normalizeSelectedEntries(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out = {};
-  for (const [book, ids] of Object.entries(raw)) {
-    const bookName = book.trim();
-    if (!bookName || !Array.isArray(ids)) continue;
-    const seen = /* @__PURE__ */ new Set();
-    const list = [];
-    for (const id of ids) {
-      const s = String(id ?? "").trim();
-      if (s && !seen.has(s)) {
-        seen.add(s);
-        list.push(s);
-      }
-    }
-    if (list.length > 0) {
-      out[bookName] = list;
-    }
-  }
-  return out;
-}
-function normalizeContextFilter(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  const flagsRaw = typeof src.regexFlags === "string" ? src.regexFlags : DEFAULT_CONTEXT_FILTER.regexFlags;
-  const cleanFlags = [...new Set(flagsRaw.replace(/[^gimsu]/g, "").split(""))].join("");
-  return {
-    historyWindow: clampInt(src.historyWindow, 1, 200, DEFAULT_CONTEXT_FILTER.historyWindow),
-    roleFilter: VALID_ROLES.has(String(src.roleFilter)) ? src.roleFilter : DEFAULT_CONTEXT_FILTER.roleFilter,
-    maxCharsPerMessage: clampInt(src.maxCharsPerMessage, 0, 5e4, DEFAULT_CONTEXT_FILTER.maxCharsPerMessage),
-    regexEnabled: Boolean(src.regexEnabled),
-    regexApplyScope: VALID_REGEX_SCOPES.has(String(src.regexApplyScope)) ? src.regexApplyScope : DEFAULT_CONTEXT_FILTER.regexApplyScope,
-    regexPattern: typeof src.regexPattern === "string" ? src.regexPattern : "",
-    regexFlags: cleanFlags || "gs",
-    regexMode: VALID_REGEX_MODES.has(String(src.regexMode)) ? src.regexMode : DEFAULT_CONTEXT_FILTER.regexMode,
-    regexNoMatch: VALID_NO_MATCH.has(String(src.regexNoMatch)) ? src.regexNoMatch : DEFAULT_CONTEXT_FILTER.regexNoMatch
-  };
-}
-function normalizeAutoOption(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  return {
-    enabled: Boolean(src.enabled),
-    blockPattern: typeof src.blockPattern === "string" && src.blockPattern.trim() ? src.blockPattern : DEFAULT_AUTO_OPTION.blockPattern,
-    itemPattern: typeof src.itemPattern === "string" && src.itemPattern.trim() ? src.itemPattern : DEFAULT_AUTO_OPTION.itemPattern,
-    selectMode: VALID_AUTO_OPT_MODES.has(String(src.selectMode)) ? src.selectMode : DEFAULT_AUTO_OPTION.selectMode,
-    fixedIndex: clampInt(src.fixedIndex, 1, 50, DEFAULT_AUTO_OPTION.fixedIndex)
-  };
-}
-function normalizePromptTemplates(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  return {
-    systemTemplate: typeof src.systemTemplate === "string" && src.systemTemplate.trim() ? src.systemTemplate : DEFAULT_SYSTEM_TEMPLATE,
-    turnTemplate: typeof src.turnTemplate === "string" && src.turnTemplate.trim() ? src.turnTemplate : DEFAULT_TURN_TEMPLATE,
-    globalRules: typeof src.globalRules === "string" ? src.globalRules : "",
-    includeCharCard: typeof src.includeCharCard === "boolean" ? src.includeCharCard : DEFAULT_PROMPT_TEMPLATES.includeCharCard,
-    includePersona: typeof src.includePersona === "boolean" ? src.includePersona : DEFAULT_PROMPT_TEMPLATES.includePersona
-  };
-}
-function normalizeSavedProfiles(raw) {
-  if (!Array.isArray(raw)) return [];
-  const seen = /* @__PURE__ */ new Set();
-  const out = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const p = item;
-    const id = typeof p.id === "string" && p.id.trim() ? p.id.trim() : "";
-    const name = typeof p.name === "string" && p.name.trim() ? p.name.trim() : "";
-    if (!id || !name || seen.has(id)) continue;
-    seen.add(id);
-    out.push({
-      id,
-      name,
-      task: typeof p.task === "string" ? p.task : "",
-      rounds: clampInt(p.rounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
-      stopRegex: typeof p.stopRegex === "string" ? p.stopRegex : "",
-      enableAiStop: typeof p.enableAiStop === "boolean" ? p.enableAiStop : true,
-      contextFilter: normalizeContextFilter(p.contextFilter),
-      autoOption: normalizeAutoOption(p.autoOption),
-      selectedEntries: normalizeSelectedEntries(p.selectedEntries),
-      variablePaths: typeof p.variablePaths === "string" ? p.variablePaths : "",
-      variableStopExpr: typeof p.variableStopExpr === "string" ? p.variableStopExpr : "",
-      stallLimitRounds: clampInt(p.stallLimitRounds, 0, 50, 0),
-      promptTemplates: normalizePromptTemplates(p.promptTemplates),
-      plannerApiMode: typeof p.plannerApiMode === "string" && VALID_MODES.has(p.plannerApiMode) ? p.plannerApiMode : DEFAULT_GLOBAL_SETTINGS.plannerApiMode,
-      connectionProfileId: typeof p.connectionProfileId === "string" ? p.connectionProfileId.trim() : "",
-      plannerPresetMode: typeof p.plannerPresetMode === "string" && VALID_PRESET_MODES.has(p.plannerPresetMode) ? p.plannerPresetMode : DEFAULT_GLOBAL_SETTINGS.plannerPresetMode,
-      plannerPresetName: typeof p.plannerPresetName === "string" && p.plannerPresetName.trim() ? p.plannerPresetName.trim() : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
-      plannerSampling: normalizePlannerSampling(p.plannerSampling),
-      replyPreset: typeof p.replyPreset === "string" && p.replyPreset.trim() ? p.replyPreset.trim() : "in_use"
-    });
-  }
-  return out;
-}
-function normalizeGlobalSettings(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  const custom = src.customApi && typeof src.customApi === "object" ? src.customApi : {};
-  const mode = typeof src.plannerApiMode === "string" && VALID_MODES.has(src.plannerApiMode) ? src.plannerApiMode : DEFAULT_GLOBAL_SETTINGS.plannerApiMode;
-  return {
-    enabled: typeof src.enabled === "boolean" ? src.enabled : DEFAULT_GLOBAL_SETTINGS.enabled,
-    plannerApiMode: mode,
-    connectionProfileId: typeof src.connectionProfileId === "string" ? src.connectionProfileId.trim() : "",
-    customApi: {
-      apiUrl: typeof custom.apiUrl === "string" ? custom.apiUrl.trim() : "",
-      apiKey: typeof custom.apiKey === "string" ? custom.apiKey : "",
-      model: typeof custom.model === "string" ? custom.model.trim() : "",
-      maxTokens: clampInt(custom.maxTokens, 64, 32768, DEFAULT_GLOBAL_SETTINGS.customApi.maxTokens),
-      temperature: clampFloat(custom.temperature, 0, 2, DEFAULT_GLOBAL_SETTINGS.customApi.temperature)
-    },
-    plannerPresetMode: typeof src.plannerPresetMode === "string" && VALID_PRESET_MODES.has(src.plannerPresetMode) ? src.plannerPresetMode : DEFAULT_GLOBAL_SETTINGS.plannerPresetMode,
-    plannerPresetName: typeof src.plannerPresetName === "string" && src.plannerPresetName.trim() ? src.plannerPresetName.trim() : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
-    plannerSampling: normalizePlannerSampling(src.plannerSampling, custom),
-    replyPreset: typeof src.replyPreset === "string" && src.replyPreset.trim() ? src.replyPreset.trim() : "in_use",
-    defaultRounds: clampInt(src.defaultRounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
-    roundDelaySec: clampFloat(src.roundDelaySec, 0, 60, DEFAULT_GLOBAL_SETTINGS.roundDelaySec),
-    waitForMvu: typeof src.waitForMvu === "boolean" ? src.waitForMvu : DEFAULT_GLOBAL_SETTINGS.waitForMvu,
-    mvuWaitTimeoutSec: clampInt(src.mvuWaitTimeoutSec, 5, 180, DEFAULT_GLOBAL_SETTINGS.mvuWaitTimeoutSec),
-    maxRetries: clampInt(src.maxRetries, 0, 10, DEFAULT_GLOBAL_SETTINGS.maxRetries),
-    retryDelaySec: clampInt(src.retryDelaySec, 1, 60, DEFAULT_GLOBAL_SETTINGS.retryDelaySec),
-    enableAiStop: typeof src.enableAiStop === "boolean" ? src.enableAiStop : DEFAULT_GLOBAL_SETTINGS.enableAiStop,
-    variablePaths: typeof src.variablePaths === "string" ? src.variablePaths : "",
-    variableStopExpr: typeof src.variableStopExpr === "string" ? src.variableStopExpr : "",
-    stallLimitRounds: clampInt(src.stallLimitRounds, 0, 50, DEFAULT_GLOBAL_SETTINGS.stallLimitRounds),
-    loreBudgetChars: clampInt(src.loreBudgetChars, 500, 1e5, DEFAULT_GLOBAL_SETTINGS.loreBudgetChars),
-    defaultTask: typeof src.defaultTask === "string" ? src.defaultTask : "",
-    stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
-    contextFilter: normalizeContextFilter(src.contextFilter),
-    autoOption: normalizeAutoOption(src.autoOption),
-    promptTemplates: normalizePromptTemplates(src.promptTemplates),
-    selectedEntries: normalizeSelectedEntries(src.selectedEntries),
-    savedProfiles: normalizeSavedProfiles(src.savedProfiles),
-    activeProfileId: typeof src.activeProfileId === "string" ? src.activeProfileId.trim() : "",
-    showFloatingBall: typeof src.showFloatingBall === "boolean" ? src.showFloatingBall : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,
-    ballBottom: clampInt(src.ballBottom, 12, 600, DEFAULT_GLOBAL_SETTINGS.ballBottom),
-    ballRight: clampInt(src.ballRight, 12, 600, DEFAULT_GLOBAL_SETTINGS.ballRight)
-  };
-}
-function normalizeChatState(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  const rounds = src.rounds !== null && src.rounds !== void 0 && Number.isFinite(Number(src.rounds)) ? clampInt(src.rounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds) : null;
-  return {
-    task: typeof src.task === "string" ? src.task : "",
-    rounds,
-    stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
-    useCustomEntries: typeof src.useCustomEntries === "boolean" ? src.useCustomEntries : true,
-    selectedEntries: normalizeSelectedEntries(src.selectedEntries)
-  };
-}
-function resolveEffectiveRunConfig(globalSettings, chatState) {
-  return {
-    task: chatState.task.trim() || globalSettings.defaultTask.trim(),
-    rounds: chatState.rounds ?? globalSettings.defaultRounds,
-    stopRegex: chatState.stopRegex.trim() || globalSettings.stopRegex.trim(),
-    selectedEntries: chatState.useCustomEntries ? chatState.selectedEntries : globalSettings.selectedEntries
-  };
-}
-function countSelectedEntries(map) {
-  let total = 0;
-  for (const ids of Object.values(map)) {
-    total += ids.length;
-  }
-  return total;
 }
 
 // src/core/variables.ts
@@ -784,6 +475,13 @@ var CoopRunner = class {
     this.logs = [];
     for (const cb of this.logListeners) cb([]);
   }
+  subscribe(listener) {
+    this.listeners.add(listener);
+    listener(this.getSnapshot());
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
   subscribeLogs(listener) {
     this.logListeners.add(listener);
     listener(this.getLogs());
@@ -805,13 +503,6 @@ var CoopRunner = class {
     }
     const copy = this.getLogs();
     for (const cb of this.logListeners) cb(copy);
-  }
-  subscribe(listener) {
-    this.listeners.add(listener);
-    listener(this.getSnapshot());
-    return () => {
-      this.listeners.delete(listener);
-    };
   }
   emit(patch) {
     this.snapshot = { ...this.snapshot, ...patch };
@@ -845,26 +536,6 @@ var CoopRunner = class {
     );
     return results.filter((item) => item !== null);
   }
-  async withReplyPreset(presetName, fn) {
-    if (!presetName || presetName === "in_use") {
-      return fn();
-    }
-    const previous = this.host.getCurrentPresetName();
-    if (previous === presetName) {
-      return fn();
-    }
-    const switched = await this.host.selectPreset(presetName);
-    if (!switched) {
-      throw new Error(`\u65E0\u6CD5\u5207\u6362\u5230\u9884\u8BBE\u300C${presetName}\u300D`);
-    }
-    try {
-      return await fn();
-    } finally {
-      if (previous) {
-        await this.host.selectPreset(previous);
-      }
-    }
-  }
   async buildDryRun(request) {
     const charCtx = this.host.getCharacterContext() ?? {
       chatId: "preview",
@@ -875,28 +546,29 @@ var CoopRunner = class {
       personality: "",
       scenario: ""
     };
-    const effective = resolveEffectiveRunConfig(request.globalSettings, request.chatState);
-    const totalRounds = Math.max(1, Math.min(500, Math.round(Number(request.rounds ?? effective.rounds) || 1)));
-    const rawRecent = this.host.getRecentMessages(request.globalSettings.contextFilter.historyWindow);
-    const filtered = filterContextMessages(rawRecent, request.globalSettings.contextFilter);
-    const books = await this.loadBooksForSelection(effective.selectedEntries);
+    const { globalSettings, chatState } = request;
+    const totalRounds = Math.max(1, Math.min(500, Math.round(Number(request.rounds ?? chatState.rounds) || 1)));
+    const rawRecent = this.host.getRecentMessages(chatState.aiContext.contextFilter.historyWindow);
+    const filtered = filterContextMessages(rawRecent, chatState.aiContext.contextFilter);
+    const books = await this.loadBooksForSelection(chatState.aiContext.selectedEntries);
     const selectedLore = buildSelectedEntriesLore(
       books,
-      effective.selectedEntries,
-      request.globalSettings.loreBudgetChars
+      chatState.aiContext.selectedEntries,
+      chatState.aiContext.loreBudgetChars
     );
     const latestVars = this.host.getLatestVariables();
-    const varsFormatted = formatSelectedVariables(latestVars, request.globalSettings.variablePaths);
+    const varsFormatted = formatSelectedVariables(latestVars, chatState.aiContext.variablePaths);
     const messages = buildPlannerMessages({
       character: charCtx,
       filteredMessages: filtered.messages,
-      task: effective.task,
+      task: chatState.task,
       loreText: selectedLore.text,
       variablesText: varsFormatted.text,
-      enableAiStop: request.globalSettings.enableAiStop,
+      enableAiStop: chatState.stopRules.enableAiStop,
       round: 1,
       totalRounds,
-      templates: request.globalSettings.promptTemplates
+      skeleton: globalSettings.promptSkeleton,
+      aiContext: chatState.aiContext
     });
     const fullText = messages.map((m) => m.content).join("\n");
     return {
@@ -920,23 +592,20 @@ var CoopRunner = class {
       this.emit({ phase: "error", lastError: msg, statusText: msg });
       throw new Error(msg);
     }
-    const initialEffective = resolveEffectiveRunConfig(request.globalSettings, request.chatState);
     const manualText = (request.manualAction ?? "").trim();
-    const rawRounds = request.rounds ?? initialEffective.rounds;
+    const rawRounds = request.rounds ?? request.chatState.rounds;
     const totalRounds = manualText ? 1 : Math.max(1, Math.min(500, Math.round(Number(rawRounds) || 1)));
-    if (request.globalSettings.contextFilter.regexEnabled && request.globalSettings.contextFilter.regexPattern.trim()) {
-      const check = compileContextRegex(
-        request.globalSettings.contextFilter.regexPattern,
-        request.globalSettings.contextFilter.regexFlags
-      );
+    const initCtxFilter = request.chatState.aiContext.contextFilter;
+    if (initCtxFilter.regexEnabled && initCtxFilter.regexPattern.trim()) {
+      const check = compileContextRegex(initCtxFilter.regexPattern, initCtxFilter.regexFlags);
       if (check.error) {
         const msg = `\u4E0A\u4E0B\u6587\u63D0\u53D6\u6B63\u5219\u8BED\u6CD5\u9519\u8BEF\uFF1A${check.error}`;
         this.emit({ phase: "error", lastError: msg, statusText: msg });
         throw new Error(msg);
       }
     }
-    if (initialEffective.stopRegex) {
-      const check = compileContextRegex(initialEffective.stopRegex, "i");
+    if (request.chatState.stopRules.stopRegex.trim()) {
+      const check = compileContextRegex(request.chatState.stopRules.stopRegex, "i");
       if (check.error) {
         const msg = `\u505C\u6B62\u6761\u4EF6\u6B63\u5219\u8BED\u6CD5\u9519\u8BEF\uFF1A${check.error}`;
         this.emit({ phase: "error", lastError: msg, statusText: msg });
@@ -952,11 +621,12 @@ var CoopRunner = class {
     let stopReason = "";
     let prevVarSnap = formatSelectedVariables(
       this.host.getLatestVariables(),
-      request.globalSettings.variablePaths
+      request.chatState.aiContext.variablePaths
     ).snapshotKey;
     let unchangedStreak = 0;
     const runStartedAt = Date.now();
     const roundDurations = [];
+    const modeLabel = request.chatState.actionMode === "option" ? request.chatState.autoOption.fallbackToAi ? "\u9009\u9879\u76F4\u9009\u2192\u56DE\u9000AI" : "\u7EAF\u9009\u9879\u76F4\u9009" : "AI\u751F\u6210";
     this.emit({
       busy: true,
       phase: "planning",
@@ -967,20 +637,16 @@ var CoopRunner = class {
       startedAt: runStartedAt,
       finishedAt: null,
       avgRoundMs: null,
-      statusText: `\u51C6\u5907\u5F00\u59CB\uFF08\u5171 ${totalRounds} \u8F6E\uFF09\u2026`
+      statusText: `\u51C6\u5907\u5F00\u59CB\uFF08${modeLabel} \xB7 \u5171 ${totalRounds} \u8F6E\uFF09\u2026`
     });
     this.pushLog(
       "info",
       0,
-      `\u5F00\u59CB\u4EFB\u52A1\uFF1A\u76EE\u6807 ${totalRounds} \u8F6E${initialEffective.task ? ` \xB7 ${initialEffective.task.slice(0, 60)}` : ""}`
+      `\u5F00\u59CB\u4EFB\u52A1 [${modeLabel}]\uFF1A\u76EE\u6807 ${totalRounds} \u8F6E${request.chatState.task ? ` \xB7 ${request.chatState.task.slice(0, 60)}` : ""}`
     );
+    let cachedBooksSig = "";
+    let cachedBooks = [];
     try {
-      const books = await this.loadBooksForSelection(initialEffective.selectedEntries);
-      const selectedLore = buildSelectedEntriesLore(
-        books,
-        initialEffective.selectedEntries,
-        request.globalSettings.loreBudgetChars
-      );
       for (let i = 0; i < totalRounds; i++) {
         if (this.stopRequested || signal.aborted) break;
         const currentChar = this.host.getCharacterContext();
@@ -990,19 +656,17 @@ var CoopRunner = class {
         const live = request.getLatestConfig ? request.getLatestConfig() : request;
         const liveGlobal = live.globalSettings;
         const liveChat = live.chatState;
-        const effective = resolveEffectiveRunConfig(liveGlobal, liveChat);
-        const stopRe = effective.stopRegex ? compileContextRegex(effective.stopRegex, "i").regex : null;
+        const liveAi = liveChat.aiContext;
+        const liveStop = liveChat.stopRules;
+        const stopRe = liveStop.stopRegex.trim() ? compileContextRegex(liveStop.stopRegex, "i").regex : null;
         const roundNum = i + 1;
         const roundStartAt = Date.now();
-        const rawRecent = this.host.getRecentMessages(liveGlobal.contextFilter.historyWindow);
-        const filtered = filterContextMessages(rawRecent, liveGlobal.contextFilter);
-        const varsBefore = formatSelectedVariables(
-          this.host.getLatestVariables(),
-          liveGlobal.variablePaths
-        );
+        const rawRecent = this.host.getRecentMessages(liveAi.contextFilter.historyWindow);
+        const filtered = filterContextMessages(rawRecent, liveAi.contextFilter);
         let action = "";
         if (i === 0 && manualText) {
           action = manualText;
+          this.pushLog("info", roundNum, `[\u624B\u52A8] ${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`);
           this.emit({
             phase: "sending_user",
             currentRound: roundNum,
@@ -1011,21 +675,19 @@ var CoopRunner = class {
           });
         } else {
           let pickedDirectly = false;
-          if (liveGlobal.autoOption.enabled) {
+          if (liveChat.actionMode === "option") {
             const lastAssistant = [...rawRecent].reverse().find((m) => m.role === "assistant");
             if (lastAssistant) {
-              const extracted = extractAutoOptions(lastAssistant.message, liveGlobal.autoOption);
-              if (extracted.error) {
-                throw new Error(extracted.error);
-              }
-              const chosen = pickAutoOption(extracted.options, liveGlobal.autoOption, i);
+              const extracted = extractAutoOptions(lastAssistant.message, liveChat.autoOption);
+              if (extracted.error) throw new Error(extracted.error);
+              const chosen = pickAutoOption(extracted.options, liveChat.autoOption, i);
               if (chosen) {
                 action = chosen.text;
                 pickedDirectly = true;
                 this.pushLog(
                   "info",
                   roundNum,
-                  `[\u76F4\u9009\u9009\u9879 #${chosen.index + 1}/${extracted.options.length}\uFF0C\u8DF3\u8FC7 AI] ${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`
+                  `[\u76F4\u9009 #${chosen.index + 1}/${extracted.options.length}] ${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`
                 );
                 this.emit({
                   phase: "sending_user",
@@ -1033,22 +695,41 @@ var CoopRunner = class {
                   lastPlannedAction: action,
                   statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u76F4\u9009\u9009\u9879 #${chosen.index + 1}\u2026`
                 });
-              } else {
-                this.pushLog("info", roundNum, "\u672A\u5339\u914D\u5230\u53EF\u9009\u9009\u9879\uFF0C\u56DE\u9000\u81F3\u73A9\u5BB6 AI \u751F\u6210");
               }
+            }
+            if (!pickedDirectly) {
+              if (!liveChat.autoOption.fallbackToAi) {
+                throw new Error("\u7EAF\u9009\u9879\u76F4\u9009\u6A21\u5F0F\u4E0B\u672A\u4ECE\u6700\u65B0\u89D2\u8272\u56DE\u590D\u5339\u914D\u5230\u4EFB\u4F55\u9009\u9879\uFF0C\u5DF2\u505C\u6B62\u4EFB\u52A1\uFF08\u53EF\u5728\u8FD0\u884C\u9875\u52FE\u9009\u300C\u672A\u547D\u4E2D\u65F6\u56DE\u9000\u81F3 AI\u300D\uFF09\u3002");
+              }
+              this.pushLog("info", roundNum, "\u672A\u5339\u914D\u5230\u9009\u9879\uFF0C\u6309\u914D\u7F6E\u56DE\u9000\u81F3 AI \u751F\u6210");
             }
           }
           if (!pickedDirectly) {
+            const booksSig = JSON.stringify(liveAi.selectedEntries);
+            if (booksSig !== cachedBooksSig) {
+              cachedBooks = await this.loadBooksForSelection(liveAi.selectedEntries);
+              cachedBooksSig = booksSig;
+            }
+            const selectedLore = buildSelectedEntriesLore(
+              cachedBooks,
+              liveAi.selectedEntries,
+              liveAi.loreBudgetChars
+            );
+            const varsBefore = formatSelectedVariables(
+              this.host.getLatestVariables(),
+              liveAi.variablePaths
+            );
             const plannerMessages = buildPlannerMessages({
               character: currentChar,
               filteredMessages: filtered.messages,
-              task: effective.task,
+              task: liveChat.task,
               loreText: selectedLore.text,
               variablesText: varsBefore.text,
-              enableAiStop: liveGlobal.enableAiStop,
+              enableAiStop: liveStop.enableAiStop,
               round: roundNum,
               totalRounds,
-              templates: liveGlobal.promptTemplates
+              skeleton: liveGlobal.promptSkeleton,
+              aiContext: liveAi
             });
             const maxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
             const retryMs = Math.max(1, liveGlobal.retryDelaySec || 3) * 1e3;
@@ -1064,7 +745,7 @@ var CoopRunner = class {
               });
               try {
                 rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
-                const checkStop = liveGlobal.enableAiStop && parseAiStopSignal(rawPlan).shouldStop;
+                const checkStop = liveStop.enableAiStop && parseAiStopSignal(rawPlan).shouldStop;
                 if (!checkStop && !sanitizePlannedAction(rawPlan, currentChar.userName)) {
                   throw new Error("AI \u8FD4\u56DE\u4E86\u7A7A\u7684\u73A9\u5BB6\u884C\u52A8");
                 }
@@ -1077,16 +758,14 @@ var CoopRunner = class {
                   roundNum,
                   `\u73A9\u5BB6\u56DE\u590D\u751F\u6210\u5931\u8D25 (${attempt}/${maxAttempts})\uFF1A${err instanceof Error ? err.message : String(err)}${attempt < maxAttempts ? `\uFF0C${liveGlobal.retryDelaySec}s \u540E\u91CD\u8BD5` : ""}`
                 );
-                if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
-                  break;
-                }
+                if (this.stopRequested || signal.aborted || attempt >= maxAttempts) break;
                 await abortableSleep(retryMs, signal);
               }
             }
             if (this.stopRequested || signal.aborted) break;
             if (lastErr) throw lastErr;
             const planMs = Date.now() - planStartAt;
-            if (liveGlobal.enableAiStop) {
+            if (liveStop.enableAiStop) {
               const aiStop = parseAiStopSignal(rawPlan);
               if (aiStop.shouldStop) {
                 stoppedByAi = true;
@@ -1100,7 +779,7 @@ var CoopRunner = class {
             if (!action) {
               throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
             }
-            this.pushLog("info", roundNum, `\u73A9\u5BB6\u884C\u52A8\uFF1A${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`, planMs);
+            this.pushLog("info", roundNum, `[AI] ${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`, planMs);
             this.emit({
               phase: "sending_user",
               currentRound: roundNum,
@@ -1145,9 +824,7 @@ var CoopRunner = class {
               roundNum,
               `\u89D2\u8272\u56DE\u590D\u5931\u8D25 (${attempt}/${replyMaxAttempts})\uFF1A${err instanceof Error ? err.message : String(err)}${attempt < replyMaxAttempts ? `\uFF0C${liveGlobal.retryDelaySec}s \u540E\u91CD\u8BD5` : ""}`
             );
-            if (this.stopRequested || signal.aborted || attempt >= replyMaxAttempts) {
-              break;
-            }
+            if (this.stopRequested || signal.aborted || attempt >= replyMaxAttempts) break;
             await abortableSleep(replyRetryMs, signal);
           }
         }
@@ -1169,7 +846,7 @@ var CoopRunner = class {
           if (stopRe) {
             const latestRaw = this.host.getRecentMessages(4);
             const latestFiltered = filterContextMessages(latestRaw, {
-              ...liveGlobal.contextFilter,
+              ...liveAi.contextFilter,
               roleFilter: "assistant_only"
             });
             const lastAssistant = latestFiltered.messages.at(-1);
@@ -1180,16 +857,16 @@ var CoopRunner = class {
             }
           }
           const latestVars = this.host.getLatestVariables();
-          if (liveGlobal.variableStopExpr.trim() && evaluateVariableCondition(latestVars, liveGlobal.variableStopExpr)) {
+          if (liveStop.variableStopExpr.trim() && evaluateVariableCondition(latestVars, liveStop.variableStopExpr)) {
             matchedStopRegex = true;
             stopReason = "\u547D\u4E2D\u53D8\u91CF\u505C\u6B62\u6761\u4EF6";
             break;
           }
-          if (liveGlobal.stallLimitRounds > 0 && liveGlobal.variablePaths.trim()) {
-            const afterSnap = formatSelectedVariables(latestVars, liveGlobal.variablePaths).snapshotKey;
+          if (liveStop.stallLimitRounds > 0 && liveAi.variablePaths.trim()) {
+            const afterSnap = formatSelectedVariables(latestVars, liveAi.variablePaths).snapshotKey;
             if (afterSnap && afterSnap === prevVarSnap) {
               unchangedStreak++;
-              if (unchangedStreak >= liveGlobal.stallLimitRounds) {
+              if (unchangedStreak >= liveStop.stallLimitRounds) {
                 matchedStopRegex = true;
                 stopReason = `\u76D1\u6D4B\u53D8\u91CF\u8FDE\u7EED ${unchangedStreak} \u8F6E\u65E0\u53D8\u5316\uFF0C\u5DF2\u81EA\u52A8\u6682\u505C`;
                 break;
@@ -1249,6 +926,334 @@ var CoopRunner = class {
     }
   }
 };
+
+// src/core/settings.ts
+var DEFAULT_SYSTEM_TEMPLATE = `\u4F60\u662F\u81EA\u52A8\u5316\u6D4B\u8BD5\u4E0E\u4EE3\u73A9\u52A9\u624B\uFF0C\u73B0\u5728\u53EA\u626E\u6F14\u73A9\u5BB6\u300C{{user}}\u300D\uFF0C\u4E0D\u8981\u4EE3\u66FF\u300C{{char}}\u300D\u6216\u4EFB\u4F55 NPC \u884C\u52A8\u3001\u8BF4\u8BDD\u6216\u51B3\u5B9A\u7ED3\u679C\u3002
+\u8BF7\u4E25\u683C\u9075\u5FAA\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\uFF0C\u7ED3\u5408\u5F53\u524D\u5267\u60C5\u4E0E\u53EF\u89C1\u8D44\u6599\uFF0C\u8F93\u51FA\u81EA\u7136\u3001\u5177\u4F53\u7684\u4E0B\u4E00\u6B65\u73A9\u5BB6\u884C\u52A8\uFF0C\u63A8\u52A8\u5267\u60C5\u5411\u524D\u53D1\u5C55\u3002
+\u8F93\u51FA\u8981\u6C42\uFF1A\u53EA\u8F93\u51FA\u5C06\u8981\u76F4\u63A5\u53D1\u9001\u7ED9\u89D2\u8272\u7684\u4E00\u6BB5\u73A9\u5BB6\u884C\u52A8\u6B63\u6587\uFF1B\u4E0D\u8981\u5199\u89E3\u91CA\u3001\u4E0D\u8981\u52A0\u201C\u73A9\u5BB6\uFF1A\u201D\u6216\u89D2\u8272\u540D\u524D\u7F00\u3001\u4E0D\u8981\u8F93\u51FA\u601D\u8003\u8FC7\u7A0B\u3002
+{{#if rules}}
+\u3010\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\u3011
+{{rules}}
+{{/if}}
+{{#if ai_stop_rule}}
+{{ai_stop_rule}}
+{{/if}}
+
+{{#if persona}}
+\u3010\u73A9\u5BB6\u89D2\u8272\u8BBE\u5B9A\uFF08{{user}}\uFF09\u3011
+{{persona}}
+{{/if}}
+{{#if task}}
+\u3010\u672C\u6B21\u4EFB\u52A1\u3011
+{{task}}
+{{/if}}
+{{#if char_card}}
+\u3010\u89D2\u8272\u5361\u4FE1\u606F\u3011
+{{char_card}}
+{{/if}}
+{{#if worldbook}}
+\u3010\u53EF\u89C1\u4E16\u754C\u4E66\u6761\u76EE\u3011
+{{worldbook}}
+{{/if}}
+{{#if variables}}
+\u3010\u5F53\u524D\u5173\u952E\u53D8\u91CF\u3011
+{{variables}}
+{{/if}}`;
+var DEFAULT_TURN_TEMPLATE = `\u5F53\u524D\u8FDB\u5EA6\uFF1A\u7B2C {{round}}/{{total_rounds}} \u8F6E\u3002\u8BF7\u76F4\u63A5\u8F93\u51FA\u300C{{user}}\u300D\u63A5\u4E0B\u6765\u7684\u4E0B\u4E00\u6B65\u884C\u52A8\u6B63\u6587\u3002`;
+var DEFAULT_PROMPT_SKELETON = {
+  systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
+  turnTemplate: DEFAULT_TURN_TEMPLATE
+};
+var DEFAULT_CONTEXT_FILTER = {
+  historyWindow: 20,
+  roleFilter: "all",
+  maxCharsPerMessage: 0,
+  regexEnabled: false,
+  regexApplyScope: "assistant_only",
+  regexPattern: "",
+  regexFlags: "gs",
+  regexMode: "group1",
+  regexNoMatch: "fallback_original"
+};
+var DEFAULT_AUTO_OPTION = {
+  blockPattern: "<options>([\\s\\S]*?)</options>",
+  itemPattern: "^\\s*\\d+[\\.\u3001\\)]\\s*(.+)$",
+  selectMode: "random",
+  fixedIndex: 1,
+  fallbackToAi: false
+};
+var DEFAULT_STOP_RULES = {
+  enableAiStop: true,
+  stopRegex: "",
+  variableStopExpr: "",
+  stallLimitRounds: 0
+};
+var DEFAULT_AI_CONTEXT = {
+  globalRules: "",
+  includePersona: true,
+  includeCharCard: true,
+  contextFilter: { ...DEFAULT_CONTEXT_FILTER },
+  selectedEntries: {},
+  loreBudgetChars: 12e3,
+  variablePaths: ""
+};
+var DEFAULT_PLANNER_SAMPLING = {
+  maxTokens: 2048,
+  temperature: 0.7,
+  topP: null,
+  frequencyPenalty: null,
+  presencePenalty: null
+};
+var DEFAULT_GLOBAL_SETTINGS = {
+  enabled: true,
+  showFloatingBall: true,
+  plannerApiMode: "tavern",
+  connectionProfileId: "",
+  customApi: {
+    apiUrl: "",
+    apiKey: "",
+    model: ""
+  },
+  plannerPresetMode: "minimal",
+  plannerPresetName: "profile_default",
+  plannerSampling: { ...DEFAULT_PLANNER_SAMPLING },
+  roundDelaySec: 0,
+  waitForMvu: true,
+  mvuWaitTimeoutSec: 45,
+  maxRetries: 2,
+  retryDelaySec: 3,
+  promptSkeleton: { ...DEFAULT_PROMPT_SKELETON },
+  savedProfiles: []
+};
+var DEFAULT_CHAT_STATE = {
+  activeProfileId: "",
+  actionMode: "ai",
+  autoOption: { ...DEFAULT_AUTO_OPTION },
+  task: "",
+  rounds: 10,
+  stopRules: { ...DEFAULT_STOP_RULES },
+  aiContext: {
+    ...DEFAULT_AI_CONTEXT,
+    contextFilter: { ...DEFAULT_CONTEXT_FILTER },
+    selectedEntries: {}
+  }
+};
+var VALID_API_MODES = /* @__PURE__ */ new Set(["tavern", "profile", "custom"]);
+var VALID_PRESET_MODES = /* @__PURE__ */ new Set(["minimal", "existing"]);
+var VALID_ACTION_MODES = /* @__PURE__ */ new Set(["ai", "option"]);
+var VALID_ROLES = /* @__PURE__ */ new Set(["all", "dialog", "assistant_only"]);
+var VALID_REGEX_SCOPES = /* @__PURE__ */ new Set(["assistant_only", "all"]);
+var VALID_REGEX_MODES = /* @__PURE__ */ new Set(["full_match", "group1"]);
+var VALID_NO_MATCH = /* @__PURE__ */ new Set(["fallback_original", "skip_message"]);
+var VALID_AUTO_OPT_MODES = /* @__PURE__ */ new Set(["random", "fixed", "cycle"]);
+function clampInt(value, min, max, fallback) {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+function clampFloat(value, min, max, fallback) {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+function clampOptionalFloat(value, min, max) {
+  if (value === null || value === void 0 || value === "") return null;
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+function normalizeSelectedEntries(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [book, ids] of Object.entries(raw)) {
+    const bookName = book.trim();
+    if (!bookName || !Array.isArray(ids)) continue;
+    const seen = /* @__PURE__ */ new Set();
+    const list = [];
+    for (const id of ids) {
+      const s = String(id ?? "").trim();
+      if (s && !seen.has(s)) {
+        seen.add(s);
+        list.push(s);
+      }
+    }
+    if (list.length > 0) out[bookName] = list;
+  }
+  return out;
+}
+function normalizeContextFilter(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const flagsRaw = typeof src.regexFlags === "string" ? src.regexFlags : DEFAULT_CONTEXT_FILTER.regexFlags;
+  const cleanFlags = [...new Set(flagsRaw.replace(/[^gimsu]/g, "").split(""))].join("");
+  return {
+    historyWindow: clampInt(src.historyWindow, 1, 200, DEFAULT_CONTEXT_FILTER.historyWindow),
+    roleFilter: VALID_ROLES.has(String(src.roleFilter)) ? src.roleFilter : DEFAULT_CONTEXT_FILTER.roleFilter,
+    maxCharsPerMessage: clampInt(src.maxCharsPerMessage, 0, 5e4, DEFAULT_CONTEXT_FILTER.maxCharsPerMessage),
+    regexEnabled: Boolean(src.regexEnabled),
+    regexApplyScope: VALID_REGEX_SCOPES.has(String(src.regexApplyScope)) ? src.regexApplyScope : DEFAULT_CONTEXT_FILTER.regexApplyScope,
+    regexPattern: typeof src.regexPattern === "string" ? src.regexPattern : "",
+    regexFlags: cleanFlags || "gs",
+    regexMode: VALID_REGEX_MODES.has(String(src.regexMode)) ? src.regexMode : DEFAULT_CONTEXT_FILTER.regexMode,
+    regexNoMatch: VALID_NO_MATCH.has(String(src.regexNoMatch)) ? src.regexNoMatch : DEFAULT_CONTEXT_FILTER.regexNoMatch
+  };
+}
+function normalizeAutoOption(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    blockPattern: typeof src.blockPattern === "string" && src.blockPattern.trim() ? src.blockPattern : DEFAULT_AUTO_OPTION.blockPattern,
+    itemPattern: typeof src.itemPattern === "string" && src.itemPattern.trim() ? src.itemPattern : DEFAULT_AUTO_OPTION.itemPattern,
+    selectMode: VALID_AUTO_OPT_MODES.has(String(src.selectMode)) ? src.selectMode : DEFAULT_AUTO_OPTION.selectMode,
+    fixedIndex: clampInt(src.fixedIndex, 1, 50, DEFAULT_AUTO_OPTION.fixedIndex),
+    // Legacy v0.8.0 autoOption.enabled always fell back to AI; preserve that when migrating
+    fallbackToAi: typeof src.fallbackToAi === "boolean" ? src.fallbackToAi : src.enabled === true ? true : DEFAULT_AUTO_OPTION.fallbackToAi
+  };
+}
+function normalizeStopRules(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    enableAiStop: typeof src.enableAiStop === "boolean" ? src.enableAiStop : DEFAULT_STOP_RULES.enableAiStop,
+    stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
+    variableStopExpr: typeof src.variableStopExpr === "string" ? src.variableStopExpr : "",
+    stallLimitRounds: clampInt(src.stallLimitRounds, 0, 50, DEFAULT_STOP_RULES.stallLimitRounds)
+  };
+}
+function normalizeAiContext(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    globalRules: typeof src.globalRules === "string" ? src.globalRules : "",
+    includePersona: typeof src.includePersona === "boolean" ? src.includePersona : DEFAULT_AI_CONTEXT.includePersona,
+    includeCharCard: typeof src.includeCharCard === "boolean" ? src.includeCharCard : DEFAULT_AI_CONTEXT.includeCharCard,
+    contextFilter: normalizeContextFilter(src.contextFilter),
+    selectedEntries: normalizeSelectedEntries(src.selectedEntries),
+    loreBudgetChars: clampInt(src.loreBudgetChars, 500, 1e5, DEFAULT_AI_CONTEXT.loreBudgetChars),
+    variablePaths: typeof src.variablePaths === "string" ? src.variablePaths : ""
+  };
+}
+function normalizePromptSkeleton(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    systemTemplate: typeof src.systemTemplate === "string" && src.systemTemplate.trim() ? src.systemTemplate : DEFAULT_SYSTEM_TEMPLATE,
+    turnTemplate: typeof src.turnTemplate === "string" && src.turnTemplate.trim() ? src.turnTemplate : DEFAULT_TURN_TEMPLATE
+  };
+}
+function normalizePlannerSampling(raw, legacyCustom) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    maxTokens: clampInt(
+      src.maxTokens ?? legacyCustom?.maxTokens,
+      64,
+      32768,
+      DEFAULT_PLANNER_SAMPLING.maxTokens
+    ),
+    temperature: src.temperature !== void 0 ? clampOptionalFloat(src.temperature, 0, 2) : legacyCustom?.temperature !== void 0 ? clampOptionalFloat(legacyCustom.temperature, 0, 2) : DEFAULT_PLANNER_SAMPLING.temperature,
+    topP: clampOptionalFloat(src.topP, 0, 1),
+    frequencyPenalty: clampOptionalFloat(src.frequencyPenalty, -2, 2),
+    presencePenalty: clampOptionalFloat(src.presencePenalty, -2, 2)
+  };
+}
+function normalizeSavedProfiles(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const p = item;
+    const id = typeof p.id === "string" && p.id.trim() ? p.id.trim() : "";
+    const name = typeof p.name === "string" && p.name.trim() ? p.name.trim() : "";
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    const actionMode = VALID_ACTION_MODES.has(String(p.actionMode)) ? p.actionMode : p.autoOption?.enabled === true ? "option" : "ai";
+    const stopRules = p.stopRules ? normalizeStopRules(p.stopRules) : normalizeStopRules({
+      enableAiStop: p.enableAiStop,
+      stopRegex: p.stopRegex,
+      variableStopExpr: p.variableStopExpr,
+      stallLimitRounds: p.stallLimitRounds
+    });
+    const aiContext = p.aiContext ? normalizeAiContext(p.aiContext) : normalizeAiContext({
+      globalRules: p.promptTemplates?.globalRules,
+      includePersona: p.promptTemplates?.includePersona,
+      includeCharCard: p.promptTemplates?.includeCharCard,
+      contextFilter: p.contextFilter,
+      selectedEntries: p.selectedEntries,
+      loreBudgetChars: p.loreBudgetChars,
+      variablePaths: p.variablePaths
+    });
+    out.push({
+      id,
+      name,
+      actionMode,
+      autoOption: normalizeAutoOption(p.autoOption),
+      task: typeof p.task === "string" ? p.task : "",
+      rounds: clampInt(p.rounds, 1, 500, DEFAULT_CHAT_STATE.rounds),
+      stopRules,
+      aiContext
+    });
+  }
+  return out;
+}
+function normalizeGlobalSettings(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const custom = src.customApi && typeof src.customApi === "object" ? src.customApi : {};
+  const mode = typeof src.plannerApiMode === "string" && VALID_API_MODES.has(src.plannerApiMode) ? src.plannerApiMode : DEFAULT_GLOBAL_SETTINGS.plannerApiMode;
+  return {
+    enabled: typeof src.enabled === "boolean" ? src.enabled : DEFAULT_GLOBAL_SETTINGS.enabled,
+    showFloatingBall: typeof src.showFloatingBall === "boolean" ? src.showFloatingBall : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,
+    plannerApiMode: mode,
+    connectionProfileId: typeof src.connectionProfileId === "string" ? src.connectionProfileId.trim() : "",
+    customApi: {
+      apiUrl: typeof custom.apiUrl === "string" ? custom.apiUrl.trim() : "",
+      apiKey: typeof custom.apiKey === "string" ? custom.apiKey : "",
+      model: typeof custom.model === "string" ? custom.model.trim() : ""
+    },
+    plannerPresetMode: typeof src.plannerPresetMode === "string" && VALID_PRESET_MODES.has(src.plannerPresetMode) ? src.plannerPresetMode : DEFAULT_GLOBAL_SETTINGS.plannerPresetMode,
+    plannerPresetName: typeof src.plannerPresetName === "string" && src.plannerPresetName.trim() ? src.plannerPresetName.trim() : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
+    plannerSampling: normalizePlannerSampling(src.plannerSampling, custom),
+    roundDelaySec: clampFloat(src.roundDelaySec, 0, 60, DEFAULT_GLOBAL_SETTINGS.roundDelaySec),
+    waitForMvu: typeof src.waitForMvu === "boolean" ? src.waitForMvu : DEFAULT_GLOBAL_SETTINGS.waitForMvu,
+    mvuWaitTimeoutSec: clampInt(src.mvuWaitTimeoutSec, 5, 180, DEFAULT_GLOBAL_SETTINGS.mvuWaitTimeoutSec),
+    maxRetries: clampInt(src.maxRetries, 0, 10, DEFAULT_GLOBAL_SETTINGS.maxRetries),
+    retryDelaySec: clampInt(src.retryDelaySec, 1, 60, DEFAULT_GLOBAL_SETTINGS.retryDelaySec),
+    promptSkeleton: normalizePromptSkeleton(src.promptSkeleton ?? src.promptTemplates),
+    savedProfiles: normalizeSavedProfiles(src.savedProfiles)
+  };
+}
+function normalizeChatState(raw, legacyGlobalRaw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const leg = legacyGlobalRaw && typeof legacyGlobalRaw === "object" ? legacyGlobalRaw : {};
+  const actionMode = VALID_ACTION_MODES.has(String(src.actionMode)) ? src.actionMode : leg.autoOption?.enabled === true ? "option" : "ai";
+  const autoOption = src.autoOption ? normalizeAutoOption(src.autoOption) : normalizeAutoOption(leg.autoOption);
+  const stopRules = src.stopRules ? normalizeStopRules(src.stopRules) : normalizeStopRules({
+    enableAiStop: src.enableAiStop ?? leg.enableAiStop,
+    stopRegex: src.stopRegex ?? leg.stopRegex,
+    variableStopExpr: src.variableStopExpr ?? leg.variableStopExpr,
+    stallLimitRounds: src.stallLimitRounds ?? leg.stallLimitRounds
+  });
+  const aiContext = src.aiContext ? normalizeAiContext(src.aiContext) : normalizeAiContext({
+    globalRules: leg.promptTemplates?.globalRules,
+    includePersona: leg.promptTemplates?.includePersona,
+    includeCharCard: leg.promptTemplates?.includeCharCard,
+    contextFilter: leg.contextFilter,
+    selectedEntries: src.selectedEntries ?? leg.selectedEntries,
+    loreBudgetChars: leg.loreBudgetChars,
+    variablePaths: leg.variablePaths
+  });
+  return {
+    activeProfileId: typeof src.activeProfileId === "string" ? src.activeProfileId.trim() : "",
+    actionMode,
+    autoOption,
+    task: typeof src.task === "string" ? src.task : typeof leg.defaultTask === "string" ? leg.defaultTask : "",
+    rounds: clampInt(src.rounds ?? leg.defaultRounds, 1, 500, DEFAULT_CHAT_STATE.rounds),
+    stopRules,
+    aiContext
+  };
+}
+function countSelectedEntries(map) {
+  let total = 0;
+  for (const ids of Object.values(map)) {
+    total += ids.length;
+  }
+  return total;
+}
 
 // src/host/sillytavern.ts
 var EXTENSION_KEY = "yamada_coop";
@@ -1340,7 +1345,8 @@ var SillyTavernHostAdapter = class {
   readChatState() {
     const c = getSTContext();
     const raw = c?.chatMetadata?.[EXTENSION_KEY];
-    return normalizeChatState(raw ?? DEFAULT_CHAT_STATE);
+    const legacyGlobal = c?.extensionSettings?.[EXTENSION_KEY];
+    return normalizeChatState(raw ?? DEFAULT_CHAT_STATE, legacyGlobal);
   }
   writeChatState(next) {
     const normalized = normalizeChatState(next);
@@ -1870,37 +1876,44 @@ ${m.content}`).join("\n\n");
     };
   }
 };
-function notifyToast(message, kind = "info") {
-  const toastr = globalThis.toastr;
-  if (toastr && typeof toastr[kind] === "function") {
-    toastr[kind](message, "YamadaCoop");
-  } else if (kind === "error") {
-    console.error(`[YamadaCoop] ${message}`);
-  } else {
-    console.info(`[YamadaCoop] ${message}`);
-  }
-}
 
 // src/ui/panel.ts
-var ROOT_ID = "yc-root";
-var ST_SETTINGS_ID = "yc-st-extension-settings";
+var EXTENSION_DRAWER_ID = "yc-st-extension-settings";
 var BIND_TAG_LABELS = {
   chat: "\u804A\u5929",
   character: "\u89D2\u8272",
   character_extra: "\u89D2\u8272\u9644\u52A0",
   global: "\u5168\u5C40"
 };
-function el(tag, attrs, text) {
-  const node = document.createElement(tag);
-  if (attrs) {
-    for (const [k, v] of Object.entries(attrs)) {
-      node.setAttribute(k, v);
-    }
+var SELECT_MODE_LABELS = {
+  random: "\u968F\u673A\u9009\u62E9",
+  fixed: "\u56FA\u5B9A\u5E8F\u53F7",
+  cycle: "\u4F9D\u6B21\u8F6E\u6362"
+};
+function formatDuration(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1e3));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+function formatClock(ts) {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+}
+function estimateTokensRough(text) {
+  let ascii = 0;
+  let nonAscii = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) < 128) ascii++;
+    else nonAscii++;
   }
-  if (text !== void 0) {
-    node.textContent = text;
-  }
-  return node;
+  return Math.ceil(ascii / 4 + nonAscii / 1.5);
+}
+function escapeHtml(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function makeProfileId() {
+  return `yc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 var YamadaCoopUI = class {
   constructor(host, runner) {
@@ -1910,1612 +1923,1937 @@ var YamadaCoopUI = class {
     this.chatState = this.host.readChatState();
   }
   root = null;
-  launcher = null;
-  panel = null;
+  configContainer = null;
   isOpen = false;
-  activeConfigTab = "api";
-  activeRunnerTab = "task";
-  regexPreviewRaw = false;
-  regexDebounceTimer = null;
-  timerInterval = null;
-  cachedLogs = [];
-  worldbookNames = [];
-  boundWorldbooks = [];
-  activeBookName = "";
-  entryCache = /* @__PURE__ */ new Map();
-  entrySearch = "";
-  presetNames = [];
+  activeRunnerTab = "run";
+  activeConfigTab = "engine";
   globalSettings;
   chatState;
-  unsubscribers = [];
-  // Floating Runner header & tabs
-  subtitleEl;
+  unsubRunner = null;
+  unsubLogs = null;
+  unsubEvents = [];
+  timerInterval = null;
+  latestSnapshot = null;
+  currentWorldbook = "";
+  currentWorldbookEntries = [];
+  boundWorldbooks = [];
+  worldbookSearch = "";
+  previewDebounceTimer = null;
+  activeEditorSave = null;
+  // Runner floating panel elements
+  launcherBtn;
+  panelEl;
+  modeBadgeEl;
   badgeEl;
   timerEl;
-  runnerTabTaskBtn;
-  runnerTabContextBtn;
-  runnerTabLogsBtn;
-  runnerPaneTask;
-  runnerPaneContext;
-  runnerPaneLogs;
-  logListEl;
-  logSummaryEl;
-  // Task tab refs
-  savedProfileSelect;
-  historyEl;
+  subtitleEl;
+  statusBarEl;
+  // Run tab elements
+  profileSelect;
+  saveProfileBtn;
+  deleteProfileBtn;
+  segAiBtn;
+  segOptionBtn;
+  runAiBlock;
   taskInput;
+  runOptionBlock;
+  optionSummaryMetaEl;
+  runFallbackCheck;
+  runFallbackTaskWrap;
+  fallbackTaskInput;
+  roundsInput;
+  stopGuardSummaryEl;
+  enableAiStopRow;
   enableAiStopCheck;
   stopRegexInput;
+  varStopExprInput;
+  stallLimitInput;
+  pureOptionVarPathWrap;
+  pureOptionVarPathInput;
   manualInput;
-  roundsInput;
-  runBtn;
+  manualSendBtn;
   dryRunBtn;
+  startBtn;
   stopBtn;
-  statusBar;
-  dryRunOverlay;
-  dryRunStatsEl;
-  dryRunListEl;
-  lastDryRunText = "";
-  // Context tab refs (inside floating panel — high-frequency controls!)
+  // Action config tab elements
+  actionOptionSection;
+  optBlockPatternInput;
+  optItemPatternInput;
+  optSelectModeSelect;
+  optFixedIndexWrap;
+  optFixedIndexInput;
+  actionFallbackCheck;
+  optPreviewBadgeEl;
+  optPreviewListEl;
+  actionAiWrapper;
+  actionAiCollapse;
+  actionAiDirectHost;
+  actionAiCollapseBody;
+  actionAiContent;
   globalRulesInput;
   includePersonaCheck;
+  includeCharCardCheck;
   historyWindowInput;
-  roleFilterSelect;
   maxCharsInput;
+  roleFilterSelect;
   regexEnabledCheck;
-  regexAssistantOnlyCheck;
-  regexFieldsWrap;
+  regexDetailWrap;
+  regexScopeSelect;
+  regexModeSelect;
   regexPatternInput;
   regexFlagsInput;
-  regexModeSelect;
   regexNoMatchSelect;
-  regexStatusHint;
-  regexPreviewToggleBtn;
+  regexPreviewBadgeEl;
   regexPreviewListEl;
-  // Auto-Option Direct Picker refs
-  autoOptEnabledCheck;
-  autoOptFieldsWrap;
-  autoOptBlockInput;
-  autoOptItemInput;
-  autoOptModeSelect;
-  autoOptFixedWrap;
-  autoOptFixedInput;
-  autoOptPreviewStatus;
-  autoOptPreviewList;
-  useChatEntriesCheck;
-  bookSelect;
-  entrySearchInput;
-  entryListEl;
-  entryCountHint;
+  wbSelect;
+  wbSearchInput;
+  wbListEl;
+  wbSummaryEl;
   loreBudgetInput;
-  variablePathsInput;
-  variableStopInput;
-  stallLimitInput;
-  // Native ST Extensions Config refs (global toggle + API + Prompt)
-  enabledMasterCheck;
-  cfgTabApiBtn;
-  cfgTabPromptBtn;
-  cfgPaneApi;
-  cfgPanePrompt;
-  apiModeSelect;
-  profileWrap;
-  profileSelect;
-  customApiWrap;
-  plannerPresetModeSelect;
-  plannerMinimalWrap;
-  plannerExistingWrap;
-  plannerPresetSelect;
-  apiUrlInput;
-  apiKeyInput;
-  apiModelInput;
-  apiMaxTokensInput;
-  apiTempInput;
-  apiTopPInput;
-  apiFreqPenInput;
-  apiPresPenInput;
-  testApiBtn;
-  testApiResult;
-  roundDelayInput;
-  waitForMvuCheck;
-  mvuTimeoutInput;
-  maxRetriesInput;
-  retryDelayInput;
-  showBallCheck;
-  includeCharCardCheck;
-  systemPromptInput;
-  turnPromptInput;
-  defaultTaskInput;
+  varPathsInput;
+  varPreviewHintEl;
+  // Logs tab elements
+  logCountBadgeEl;
+  logListEl;
+  // Dry-run overlay elements
+  dryRunOverlayEl;
+  dryRunStatsEl;
+  dryRunListEl;
+  // Large modal editor elements
+  editorModalEl;
+  editorTitleEl;
+  editorDescEl;
+  editorToolbarEl;
+  editorTextareaEl;
+  editorStatsEl;
+  // Native ST Extensions Drawer config elements
+  stEnabledCheck = null;
+  stShowBallCheck = null;
+  stUpdateBtn = null;
+  stUpdateHint = null;
+  apiModeSelect = null;
+  profileSectionEl = null;
+  connProfileSelect = null;
+  customApiSectionEl = null;
+  customUrlInput = null;
+  customKeyInput = null;
+  customModelInput = null;
+  plannerPresetWrapEl = null;
+  plannerPresetModeRowEl = null;
+  plannerPresetModeSelect = null;
+  plannerPresetExistingWrap = null;
+  plannerPresetNameSelect = null;
+  plannerSamplingWrap = null;
+  samplingMaxTokensInput = null;
+  samplingTempInput = null;
+  samplingTopPInput = null;
+  samplingFreqPenInput = null;
+  samplingPresPenInput = null;
+  testConnBtn = null;
+  testConnHint = null;
+  roundDelayInput = null;
+  maxRetriesInput = null;
+  retryDelayInput = null;
+  waitMvuCheck = null;
+  mvuTimeoutInput = null;
+  profilesCountHint = null;
+  importFileInput = null;
+  sysTemplateInput = null;
+  turnTemplateInput = null;
   mount() {
-    this.unmount();
-    const root = el("div", { id: ROOT_ID });
-    const launcher = el("button", {
-      id: "yc-launcher",
-      type: "button",
-      "aria-label": "\u6253\u5F00 YamadaCoop \u9762\u677F",
-      "data-busy": "false"
-    });
-    launcher.append(el("span", { class: "yc-dot" }), el("span", void 0, "YamadaCoop"));
-    const panel = el("section", {
-      id: "yc-panel",
-      class: "yc-hidden",
-      role: "dialog",
-      "aria-label": "YamadaCoop \u81EA\u52A8\u5316\u4EFB\u52A1\u4E0E\u4E0A\u4E0B\u6587\u9762\u677F"
-    });
-    panel.append(
-      this.buildRunnerHeader(),
-      this.buildRunnerTabs(),
-      this.buildRunnerBody(),
-      this.buildDryRunOverlay()
-    );
-    root.append(launcher, panel);
-    document.body.append(root);
-    this.root = root;
-    this.launcher = launcher;
-    this.panel = panel;
-    launcher.addEventListener("click", () => this.toggle());
-    const onKeyDown = (ev) => {
-      if (ev.key === "Escape" && this.isOpen) {
-        this.close();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    this.unsubscribers.push(() => window.removeEventListener("keydown", onKeyDown));
-    this.mountSTExtensionsConfig();
-    this.unsubscribers.push(this.runner.subscribe((snap) => this.applyRunnerSnapshot(snap)));
-    this.unsubscribers.push(this.runner.subscribeLogs((logs) => {
-      this.cachedLogs = logs;
-      this.renderLogs();
-    }));
-    this.unsubscribers.push(
-      this.host.onHostEvent("CHAT_CHANGED", () => {
-        if (this.runner.getSnapshot().busy) {
-          this.runner.stop();
-        }
-        this.chatState = this.host.readChatState();
-        this.activeBookName = "";
-        void this.refreshWorldbookCatalogAndSelection();
-        this.syncSettingsToForm();
-        this.refreshChatView();
-        this.updateRegexPreview();
-      })
-    );
-    this.unsubscribers.push(
-      this.host.onHostEvent("MESSAGE_RECEIVED", () => {
-        if (!this.isOpen) return;
-        if (this.activeRunnerTab === "task") this.refreshChatView();
-        else if (this.activeRunnerTab === "context") {
-          this.updateRegexPreview();
-          this.updateAutoOptionPreview();
-        }
-      })
-    );
-    this.unsubscribers.push(
-      this.host.onHostEvent("MESSAGE_SENT", () => {
-        if (!this.isOpen) return;
-        if (this.activeRunnerTab === "task") this.refreshChatView();
-        else this.updateRegexPreview();
-      })
-    );
-    this.applyEnabledState();
-    this.refreshApiCatalogs();
-    this.syncSettingsToForm();
-    this.refreshChatView();
-    this.updateRegexPreview();
-    void this.refreshWorldbookCatalogAndSelection();
+    if (this.root) return;
+    this.mountFloatingRoot();
+    this.mountSTExtensionConfig();
+    this.bindHostEvents();
+    this.unsubRunner = this.runner.subscribe((snap) => this.renderRunnerSnapshot(snap));
+    this.unsubLogs = this.runner.subscribeLogs((logs) => this.renderLogs(logs));
+    this.syncAllUiFromState();
+    void this.refreshWorldbookDropdown(true);
+    this.updateVisibilityFromEnabled();
   }
   unmount() {
-    if (this.timerInterval) {
-      clearInterval(this.timerInterval);
-      this.timerInterval = null;
+    this.stopTimerLoop();
+    if (this.previewDebounceTimer !== null) {
+      window.clearTimeout(this.previewDebounceTimer);
+      this.previewDebounceTimer = null;
     }
-    for (const off of this.unsubscribers) {
-      try {
-        off();
-      } catch {
-      }
-    }
-    this.unsubscribers = [];
-    document.getElementById(ROOT_ID)?.remove();
-    document.getElementById(ST_SETTINGS_ID)?.remove();
+    this.unsubRunner?.();
+    this.unsubRunner = null;
+    this.unsubLogs?.();
+    this.unsubLogs = null;
+    for (const off of this.unsubEvents) off();
+    this.unsubEvents = [];
+    this.root?.remove();
     this.root = null;
-    this.launcher = null;
-    this.panel = null;
+    this.configContainer?.remove();
+    this.configContainer = null;
   }
   open(tab) {
-    if (!this.globalSettings.enabled) {
-      notifyToast("YamadaCoop \u5F53\u524D\u5DF2\u5173\u95ED\uFF0C\u8BF7\u5148\u5728\u6269\u5C55\u9762\u677F\u4E2D\u5F00\u542F\u603B\u5F00\u5173\u3002", "info");
-      this.openConfig("api");
-      return;
-    }
     if (tab) this.switchRunnerTab(tab);
     this.isOpen = true;
-    this.panel?.classList.remove("yc-hidden");
-    this.chatState = this.host.readChatState();
-    this.globalSettings = this.host.readGlobalSettings();
-    this.syncSettingsToForm();
-    this.refreshChatView();
-    this.updateRegexPreview();
-    if (this.activeRunnerTab === "context") {
-      void this.refreshWorldbookCatalogAndSelection();
-    }
+    this.panelEl?.classList.remove("yc-hidden");
+    this.refreshContextHeader();
+    this.refreshOptionAndRegexPreviews();
   }
   close() {
     this.isOpen = false;
-    this.panel?.classList.add("yc-hidden");
+    this.panelEl?.classList.add("yc-hidden");
   }
-  toggle() {
-    if (this.isOpen) this.close();
-    else this.open();
+  openConfig(tab) {
+    if (tab) this.switchConfigTab(tab);
+    const extToggle = document.querySelector("#extensions-settings-button .drawer-toggle") ?? document.getElementById("extensions-settings-button");
+    const extDrawer = document.getElementById("extensions_settings");
+    if (extToggle && extDrawer && !extDrawer.classList.contains("openDrawer")) {
+      extToggle.click();
+    }
+    const toggle = this.configContainer?.querySelector(".inline-drawer-toggle");
+    const content = this.configContainer?.querySelector(".inline-drawer-content");
+    if (toggle && content && window.getComputedStyle(content).display === "none") {
+      toggle.click();
+    }
+    this.configContainer?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  openLargeEditor(opts) {
+    this.activeEditorSave = opts.onSave;
+    this.editorTitleEl.textContent = opts.title;
+    this.editorDescEl.textContent = opts.description ?? "";
+    this.editorDescEl.classList.toggle("yc-hidden", !opts.description);
+    this.editorTextareaEl.value = opts.value;
+    this.editorTextareaEl.placeholder = opts.placeholder ?? "";
+    this.editorTextareaEl.classList.toggle("yc-mono", Boolean(opts.monospace));
+    const chips = opts.chips ?? [];
+    if (chips.length > 0) {
+      this.editorToolbarEl.classList.remove("yc-hidden");
+      this.editorToolbarEl.innerHTML = `<span class="yc-modal-toolbar-label">\u63D2\u5165\u53D8\u91CF\uFF1A</span>` + chips.map((c) => `<button type="button" class="yc-chip" data-insert="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join("");
+    } else {
+      this.editorToolbarEl.classList.add("yc-hidden");
+      this.editorToolbarEl.innerHTML = "";
+    }
+    this.updateEditorStats();
+    this.editorModalEl.classList.remove("yc-hidden");
+    window.setTimeout(() => {
+      this.editorTextareaEl.focus();
+      this.editorTextareaEl.scrollTop = 0;
+      this.editorTextareaEl.setSelectionRange(0, 0);
+    }, 0);
+  }
+  closeLargeEditor(commit) {
+    if (commit && this.activeEditorSave) {
+      this.activeEditorSave(this.editorTextareaEl.value);
+    }
+    this.activeEditorSave = null;
+    this.editorModalEl.classList.add("yc-hidden");
+  }
+  updateEditorStats() {
+    const val = this.editorTextareaEl.value;
+    const lines = val ? val.split("\n").length : 0;
+    this.editorStatsEl.textContent = `${val.length} \u5B57\u7B26 \xB7 ${lines} \u884C \xB7 ~${estimateTokensRough(val)} tokens`;
+  }
+  insertAtEditorCursor(snippet) {
+    const el = this.editorTextareaEl;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? el.value.length;
+    el.value = el.value.slice(0, start) + snippet + el.value.slice(end);
+    const nextPos = start + snippet.length;
+    el.focus();
+    el.setSelectionRange(nextPos, nextPos);
+    this.updateEditorStats();
+  }
+  // ==================== Mount Floating Panel & Modal ====================
+  mountFloatingRoot() {
+    const root = document.createElement("div");
+    root.id = "yc-root";
+    root.innerHTML = `
+      <button id="yc-launcher" type="button" title="\u6253\u5F00 YamadaCoop \u81EA\u52A8\u4EE3\u73A9\u9762\u677F" data-busy="false">
+        <span class="yc-dot"></span>
+        <span>YamadaCoop</span>
+      </button>
+
+      <div id="yc-panel" class="yc-hidden" role="dialog" aria-label="YamadaCoop">
+        <div class="yc-header">
+          <div class="yc-brand">
+            <div class="yc-title-row">
+              <span class="yc-title">YamadaCoop</span>
+              <span id="yc-mode-badge" class="yc-mode-badge" data-mode="ai">AI</span>
+              <span id="yc-status-badge" class="yc-badge" data-state="idle">\u5C31\u7EEA</span>
+              <span id="yc-timer" class="yc-timer yc-hidden">00:00</span>
+            </div>
+            <div id="yc-subtitle" class="yc-subtitle">\u672A\u6253\u5F00\u89D2\u8272\u804A\u5929</div>
+          </div>
+          <div class="yc-row-gap">
+            <button id="yc-open-global-btn" class="yc-btn yc-btn-sm" type="button" title="\u524D\u5F80\u9152\u9986\u6269\u5C55\u680F\u914D\u7F6E\u5168\u5C40 API \u4E0E\u9AA8\u67B6\u6A21\u677F">\u2699 \u5168\u5C40</button>
+            <button id="yc-close-btn" class="yc-icon-btn" type="button" title="\u6536\u8D77\u9762\u677F">\xD7</button>
+          </div>
+        </div>
+
+        <div class="yc-tabs" style="padding: 0 14px;">
+          <button class="yc-tab yc-active" type="button" data-yc-rtab="run">\u8FD0\u884C</button>
+          <button class="yc-tab" type="button" data-yc-rtab="action">\u884C\u52A8\u914D\u7F6E</button>
+          <button class="yc-tab" type="button" data-yc-rtab="logs">\u65E5\u5FD7</button>
+        </div>
+
+        <div class="yc-body">
+          <!-- Tab 1: \u8FD0\u884C -->
+          <div class="yc-runner-pane yc-runner-pane-run" data-yc-rpane="run">
+            <div class="yc-run-scroll">
+              <!-- \u6D4B\u8BD5\u65B9\u6848\u680F -->
+              <div class="yc-row-gap">
+                <select id="yc-profile-select" class="yc-select" style="flex:1; height:28px; font-size:12px;" title="\u5207\u6362\u672C\u804A\u5929\u7684\u6D4B\u8BD5\u65B9\u6848\uFF08\u4E0D\u5F71\u54CD\u5168\u5C40 API\uFF09">
+                  <option value="">\uFF08\u5F53\u524D\u804A\u5929\u81EA\u5B9A\u4E49\u914D\u7F6E\uFF09</option>
+                </select>
+                <button id="yc-profile-save-btn" class="yc-btn yc-btn-sm" type="button" title="\u4FDD\u5B58\u5F53\u524D\u804A\u5929\u7684\u5168\u90E8\u6D4B\u8BD5\u914D\u7F6E\u4E3A\u65B9\u6848">\u4FDD\u5B58</button>
+                <button id="yc-profile-del-btn" class="yc-btn yc-btn-sm yc-btn-danger" type="button" title="\u5220\u9664\u9009\u4E2D\u7684\u6D4B\u8BD5\u65B9\u6848" disabled>\u5220</button>
+              </div>
+
+              <!-- \u9876\u7EA7\u884C\u52A8\u65B9\u5F0F\u5207\u6362 -->
+              <div class="yc-segmented" role="tablist" aria-label="\u884C\u52A8\u65B9\u5F0F">
+                <button id="yc-seg-ai" class="yc-seg-btn yc-active" type="button" data-action-mode="ai">AI \u751F\u6210</button>
+                <button id="yc-seg-option" class="yc-seg-btn" type="button" data-action-mode="option">\u9009\u9879\u76F4\u9009</button>
+              </div>
+
+              <!-- AI \u6A21\u5F0F\u4E3B\u533A -->
+              <div id="yc-run-ai-block" class="yc-field">
+                <label class="yc-label" for="yc-task-input">
+                  <span>\u672C\u6B21\u4EFB\u52A1\u76EE\u6807</span>
+                  <span class="yc-label-actions">
+                    <button type="button" class="yc-expand-btn" data-expand="task">\u2922 \u653E\u5927\u7F16\u8F91</button>
+                  </span>
+                </label>
+                <textarea id="yc-task-input" class="yc-textarea" rows="4" placeholder="\u4F8B\u5982\uFF1A\u6D4B\u8BD5\u96FE\u4EBA\u7684\u65B0\u5973\u738B\u5206\u652F\uFF0C\u59CB\u7EC8\u9009\u62E9\u5584\u610F\u4E14\u63A8\u52A8\u8C03\u67E5\u7684\u884C\u52A8\uFF0C\u76F4\u5230\u771F\u76F8\u63ED\u6653\u2026"></textarea>
+              </div>
+
+              <!-- \u9009\u9879\u76F4\u9009\u6A21\u5F0F\u4E3B\u533A -->
+              <div id="yc-run-option-block" class="yc-field yc-hidden" style="gap: 8px;">
+                <div class="yc-option-card">
+                  <div class="yc-option-card-head">
+                    <span class="yc-option-card-title">\u6B63\u5219\u9009\u9879\u76F4\u9009\uFF08\u8DF3\u8FC7 AI \u89C4\u5212\uFF09</span>
+                    <button id="yc-jump-option-cfg" class="yc-btn yc-btn-sm" type="button">\u914D\u7F6E\u89C4\u5219 \u2192</button>
+                  </div>
+                  <div id="yc-option-summary-meta" class="yc-option-card-meta">\u7B56\u7565\uFF1A\u968F\u673A\u9009\u62E9 \xB7 \u6B63\u5728\u68C0\u6D4B\u6700\u65B0\u56DE\u590D\u2026</div>
+                </div>
+                <label class="yc-check">
+                  <input id="yc-run-fallback-check" type="checkbox" />
+                  <span>\u672A\u547D\u4E2D\u9009\u9879\u65F6\u56DE\u9000\u81F3 AI \u751F\u6210\uFF08\u4E0D\u52FE\u9009\u5219\u76F4\u63A5\u6682\u505C\uFF09</span>
+                </label>
+                <div id="yc-run-fallback-task-wrap" class="yc-field yc-hidden">
+                  <label class="yc-label" for="yc-fallback-task-input">
+                    <span>\u56DE\u9000 AI \u4EFB\u52A1\u76EE\u6807</span>
+                    <span class="yc-label-actions">
+                      <button type="button" class="yc-expand-btn" data-expand="task">\u2922 \u653E\u5927\u7F16\u8F91</button>
+                    </span>
+                  </label>
+                  <textarea id="yc-fallback-task-input" class="yc-textarea" rows="3" placeholder="\u4EC5\u5F53\u672C\u8F6E\u672A\u5339\u914D\u5230\u4EFB\u4F55\u9009\u9879\u65F6\uFF0C\u7531 AI \u6309\u6B64\u76EE\u6807\u751F\u6210\u73A9\u5BB6\u884C\u52A8\u2026"></textarea>
+                </div>
+              </div>
+
+              <!-- \u8F6E\u6570\u63A7\u5236 -->
+              <div class="yc-action-row">
+                <label class="yc-rounds-wrap" for="yc-rounds-input">
+                  <span>\u8BA1\u5212\u8F6E\u6570</span>
+                  <input id="yc-rounds-input" class="yc-input yc-rounds-input" type="number" min="1" max="500" value="10" />
+                </label>
+                <div class="yc-chips">
+                  <button class="yc-chip" type="button" data-yc-rounds="10">10\u8F6E</button>
+                  <button class="yc-chip" type="button" data-yc-rounds="30">30\u8F6E</button>
+                  <button class="yc-chip" type="button" data-yc-rounds="100">100\u8F6E</button>
+                </div>
+              </div>
+
+              <!-- \u7EDF\u4E00\u505C\u6B62\u5B88\u536B -->
+              <details id="yc-stop-guard-details" class="yc-collapse">
+                <summary>
+                  <span class="yc-collapse-title">\u505C\u6B62\u5B88\u536B</span>
+                  <span id="yc-stop-guard-summary" class="yc-collapse-summary">AI\u81EA\u505C</span>
+                </summary>
+                <div class="yc-collapse-body">
+                  <label id="yc-enable-ai-stop-row" class="yc-check">
+                    <input id="yc-enable-ai-stop-check" type="checkbox" checked />
+                    <span>\u5141\u8BB8 AI \u4E3B\u52A8\u5224\u5B9A\u505C\u6B62\uFF08\u8F93\u51FA [YAMADA_STOP: \u539F\u56E0]\uFF09</span>
+                  </label>
+                  <div class="yc-field">
+                    <label class="yc-label" for="yc-stop-regex-input">\u56DE\u590D\u505C\u6B62\u6B63\u5219\uFF08\u5339\u914D\u89D2\u8272\u56DE\u590D\u5373\u505C\uFF09</label>
+                    <input id="yc-stop-regex-input" class="yc-input" type="text" placeholder="\u4F8B\u5982\uFF1A\u7ED3\u5C40\u8FBE\u6210|\u4EFB\u52A1\u5B8C\u6210|THE END" />
+                  </div>
+                  <div class="yc-grid-2">
+                    <div class="yc-field">
+                      <label class="yc-label" for="yc-var-stop-input">MVU \u53D8\u91CF\u505C\u6B62\u8868\u8FBE\u5F0F</label>
+                      <input id="yc-var-stop-input" class="yc-input" type="text" placeholder="\u5982\uFF1A\u597D\u611F\u5EA6 >= 80" />
+                    </div>
+                    <div class="yc-field">
+                      <label class="yc-label" for="yc-stall-limit-input">\u53D8\u91CF\u65E0\u53D8\u5316\u6682\u505C\u8F6E\u6570</label>
+                      <input id="yc-stall-limit-input" class="yc-input" type="number" min="0" max="50" value="0" title="0 \u8868\u793A\u5173\u95ED" />
+                    </div>
+                  </div>
+                  <div id="yc-pure-opt-varpath-wrap" class="yc-field yc-hidden">
+                    <label class="yc-label" for="yc-pure-opt-varpath-input">\u505C\u6EDE\u68C0\u6D4B\u53D8\u91CF\u8DEF\u5F84\uFF08\u9017\u53F7\u6216\u6362\u884C\u5206\u9694\uFF09</label>
+                    <input id="yc-pure-opt-varpath-input" class="yc-input" type="text" placeholder="\u4F8B\u5982\uFF1A\u5F53\u524D\u9636\u6BB5, \u4EFB\u52A1\u8FDB\u5EA6" />
+                  </div>
+                </div>
+              </details>
+
+              <!-- \u624B\u52A8\u5355\u8F6E\u53D1\u9001 -->
+              <div class="yc-row-gap">
+                <input id="yc-manual-input" class="yc-input" type="text" style="flex:1; height:30px;" placeholder="\u624B\u52A8\u5355\u8F6E\u884C\u52A8\uFF08Ctrl+Enter \u76F4\u63A5\u53D1\u9001\uFF09\u2026" />
+                <button id="yc-manual-send-btn" class="yc-btn" type="button" style="height:30px;">\u53D1\u9001</button>
+              </div>
+            </div>
+
+            <!-- \u5E95\u90E8\u56FA\u5B9A\u64CD\u4F5C\u680F -->
+            <div class="yc-run-footer">
+              <div id="yc-status-bar" class="yc-status-bar" data-error="false">\u5C31\u7EEA</div>
+              <div class="yc-action-row">
+                <button id="yc-dryrun-btn" class="yc-btn" type="button" title="\u9884\u89C8\u5C06\u53D1\u9001\u7ED9 AI \u7684\u5B8C\u6574 Prompt">\u9884\u89C8 Prompt</button>
+                <div class="yc-btn-group">
+                  <button id="yc-stop-btn" class="yc-btn yc-btn-danger" type="button" disabled>\u505C\u6B62</button>
+                  <button id="yc-start-btn" class="yc-btn yc-btn-primary" type="button">\u5F00\u59CB\u4EFB\u52A1</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: \u884C\u52A8\u914D\u7F6E -->
+          <div class="yc-runner-pane yc-hidden" data-yc-rpane="action">
+            <!-- \u5206\u533A A\uFF1A\u9009\u9879\u76F4\u9009\u89C4\u5219\u4E0E\u5B9E\u65F6\u9884\u89C8\uFF08\u4EC5\u5728 option \u6A21\u5F0F\u663E\u793A\uFF09 -->
+            <div id="yc-action-option-section" class="yc-section yc-hidden" style="padding-top: 2px;">
+              <div class="yc-section-head">
+                <h4 class="yc-section-title">\u9009\u9879\u76F4\u9009\u89C4\u5219\u4E0E\u5B9E\u65F6\u9884\u89C8</h4>
+                <span id="yc-opt-preview-badge" class="yc-badge">\u672A\u68C0\u6D4B</span>
+              </div>
+              <div class="yc-field">
+                <label class="yc-label" for="yc-opt-block-input">\u5757\u5B9A\u4F4D\u6B63\u5219\uFF08\u6709\u6355\u83B7\u7EC4\u53D6\u7B2C 1 \u7EC4\uFF09</label>
+                <input id="yc-opt-block-input" class="yc-input" type="text" placeholder="<options>([\\s\\S]*?)</options>" />
+              </div>
+              <div class="yc-field">
+                <label class="yc-label" for="yc-opt-item-input">\u9009\u9879\u884C\u6B63\u5219\uFF08\u9010\u9879\u63D0\u53D6\u6587\u672C\uFF09</label>
+                <input id="yc-opt-item-input" class="yc-input" type="text" placeholder="^\\s*\\d+[\\.\u3001\\)]\\s*(.+)$" />
+              </div>
+              <div class="yc-grid-2">
+                <div class="yc-field">
+                  <label class="yc-label" for="yc-opt-mode-select">\u9009\u62E9\u7B56\u7565</label>
+                  <select id="yc-opt-mode-select" class="yc-select">
+                    <option value="random">\u968F\u673A\u9009\u62E9</option>
+                    <option value="fixed">\u56FA\u5B9A\u9009\u62E9\u7B2C N \u9879</option>
+                    <option value="cycle">\u4F9D\u6B21\u8F6E\u6362\uFF081\u21922\u2192\u2026\uFF09</option>
+                  </select>
+                </div>
+                <div id="yc-opt-fixed-wrap" class="yc-field yc-hidden">
+                  <label class="yc-label" for="yc-opt-fixed-input">\u56FA\u5B9A\u5E8F\u53F7\uFF08\u4ECE 1 \u5F00\u59CB\uFF09</label>
+                  <input id="yc-opt-fixed-input" class="yc-input" type="number" min="1" max="50" value="1" />
+                </div>
+              </div>
+              <label class="yc-check">
+                <input id="yc-action-fallback-check" type="checkbox" />
+                <span>\u672A\u547D\u4E2D\u9009\u9879\u65F6\u56DE\u9000\u81F3 AI \u751F\u6210</span>
+              </label>
+              <div class="yc-regex-preview-box">
+                <div class="yc-box-head">
+                  <span>\u6700\u65B0\u89D2\u8272\u56DE\u590D\u89E3\u6790\u7ED3\u679C</span>
+                  <button id="yc-opt-refresh-btn" class="yc-btn yc-btn-sm" type="button">\u5237\u65B0</button>
+                </div>
+                <div id="yc-opt-preview-list" class="yc-regex-preview-list"></div>
+              </div>
+            </div>
+
+            <!-- \u5206\u533A B\uFF1AAI \u51B3\u7B56\u4E0A\u4E0B\u6587\u4E0E\u8D44\u6599\uFF08AI \u6A21\u5F0F\u76F4\u63A5\u5C55\u5F00\uFF1B\u6DF7\u5408\u6A21\u5F0F\u6298\u53E0\uFF1B\u7EAF\u76F4\u9009\u6A21\u5F0F\u9690\u85CF\uFF09 -->
+            <div id="yc-action-ai-wrapper">
+              <div id="yc-action-ai-direct"></div>
+              <details id="yc-action-ai-collapse" class="yc-collapse yc-hidden">
+                <summary>
+                  <span class="yc-collapse-title">\u56DE\u9000 AI \u51B3\u7B56\u4E0A\u4E0B\u6587\u4E0E\u8D44\u6599</span>
+                  <span class="yc-collapse-summary">\u4EC5\u672A\u547D\u4E2D\u9009\u9879\u65F6\u4F7F\u7528</span>
+                </summary>
+                <div id="yc-action-ai-collapse-body" class="yc-collapse-body"></div>
+              </details>
+
+              <div id="yc-action-ai-content">
+                <!-- B1: \u626E\u6F14\u6307\u5357\u4E0E\u4EBA\u8BBE -->
+                <div class="yc-section">
+                  <div class="yc-section-head">
+                    <h4 class="yc-section-title">\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u4EBA\u8BBE\u6CE8\u5165</h4>
+                    <button id="yc-edit-skeleton-btn" class="yc-btn yc-btn-sm" type="button" title="\u524D\u5F80\u9152\u9986\u6269\u5C55\u680F\u7F16\u8F91\u5168\u5C40 Prompt \u9AA8\u67B6">\u9AA8\u67B6\u6A21\u677F \u2192</button>
+                  </div>
+                  <div class="yc-field">
+                    <label class="yc-label" for="yc-global-rules-input">
+                      <span>\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\uFF08\u957F\u671F\u98CE\u683C\u3001\u5B57\u6570\u9650\u5236\u7B49\uFF09</span>
+                      <span class="yc-label-actions">
+                        <button type="button" class="yc-expand-btn" data-expand="globalRules">\u2922 \u653E\u5927\u7F16\u8F91</button>
+                      </span>
+                    </label>
+                    <textarea id="yc-global-rules-input" class="yc-textarea" rows="3" placeholder="\u4F8B\u5982\uFF1A\u59CB\u7EC8\u4EE5\u51B7\u9759\u514B\u5236\u7684\u53E3\u543B\u884C\u52A8\uFF1B\u6BCF\u6B21\u56DE\u590D\u63A7\u5236\u5728 80 \u5B57\u4EE5\u5185\uFF1B\u4E0D\u4EE3\u66FF NPC \u53D1\u8A00\u2026"></textarea>
+                  </div>
+                  <label class="yc-check">
+                    <input id="yc-include-persona-check" type="checkbox" checked />
+                    <span>\u6CE8\u5165\u73A9\u5BB6\u89D2\u8272\u8BBE\u5B9A\uFF08\u9152\u9986\u7B11\u8138 Persona\uFF09</span>
+                  </label>
+                  <label class="yc-check">
+                    <input id="yc-include-char-check" type="checkbox" checked />
+                    <span>\u6CE8\u5165\u5F53\u524D\u89D2\u8272\u5361\u8BBE\u5B9A\uFF08\u63CF\u8FF0 / \u6027\u683C / \u573A\u666F\uFF09</span>
+                  </label>
+                </div>
+
+                <!-- B2: \u5386\u53F2\u8303\u56F4\u4E0E\u6B63\u6587\u6B63\u5219\u63D0\u53D6 -->
+                <div class="yc-section">
+                  <div class="yc-section-head">
+                    <h4 class="yc-section-title">\u5386\u53F2\u8303\u56F4\u4E0E\u6B63\u6587\u6B63\u5219\u63D0\u53D6</h4>
+                    <span id="yc-regex-preview-badge" class="yc-badge">\u672A\u542F\u7528\u6B63\u5219</span>
+                  </div>
+                  <div class="yc-grid-2">
+                    <div class="yc-field">
+                      <label class="yc-label" for="yc-history-window">\u5386\u53F2\u6D88\u606F\u6761\u6570</label>
+                      <input id="yc-history-window" class="yc-input" type="number" min="1" max="200" value="20" />
+                    </div>
+                    <div class="yc-field">
+                      <label class="yc-label" for="yc-max-chars">\u5355\u6761\u5B57\u7B26\u4E0A\u9650\uFF080\u4E0D\u9650\uFF09</label>
+                      <input id="yc-max-chars" class="yc-input" type="number" min="0" max="50000" value="0" />
+                    </div>
+                  </div>
+                  <div class="yc-field">
+                    <label class="yc-label" for="yc-role-filter">\u6D88\u606F\u89D2\u8272\u8FC7\u6EE4</label>
+                    <select id="yc-role-filter" class="yc-select">
+                      <option value="all">\u5168\u90E8\u6D88\u606F\uFF08\u542B\u7CFB\u7EDF\uFF09</option>
+                      <option value="dialog">\u4EC5\u5BF9\u8BDD\uFF08\u73A9\u5BB6 + \u89D2\u8272\uFF09</option>
+                      <option value="assistant_only">\u4EC5\u89D2\u8272\u56DE\u590D</option>
+                    </select>
+                  </div>
+                  <label class="yc-check">
+                    <input id="yc-regex-enabled" type="checkbox" />
+                    <span>\u542F\u7528\u6B63\u5219\u63D0\u53D6\u6B63\u6587\uFF08\u5265\u79BB\u72B6\u6001\u680F/\u601D\u7EF4\u94FE\u7B49\u5E72\u6270\u5185\u5BB9\uFF09</span>
+                  </label>
+                  <div id="yc-regex-detail-wrap" class="yc-field yc-hidden" style="gap: 8px;">
+                    <div class="yc-grid-2">
+                      <div class="yc-field">
+                        <label class="yc-label" for="yc-regex-scope">\u4F5C\u7528\u8303\u56F4</label>
+                        <select id="yc-regex-scope" class="yc-select">
+                          <option value="assistant_only">\u4EC5\u89D2\u8272\u56DE\u590D\uFF08\u63A8\u8350\uFF09</option>
+                          <option value="all">\u5168\u90E8\u6D88\u606F</option>
+                        </select>
+                      </div>
+                      <div class="yc-field">
+                        <label class="yc-label" for="yc-regex-mode">\u63D0\u53D6\u65B9\u5F0F</label>
+                        <select id="yc-regex-mode" class="yc-select">
+                          <option value="group1">\u4F18\u5148\u7B2C 1 \u6355\u83B7\u7EC4</option>
+                          <option value="full_match">\u5B8C\u6574\u5339\u914D\u6587\u672C</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="yc-field">
+                      <label class="yc-label" for="yc-regex-pattern">\u63D0\u53D6\u6B63\u5219</label>
+                      <input id="yc-regex-pattern" class="yc-input" type="text" placeholder="\u4F8B\u5982\uFF1A<content>([\\s\\S]*?)</content>" />
+                    </div>
+                    <div class="yc-grid-2">
+                      <div class="yc-field">
+                        <label class="yc-label" for="yc-regex-flags">Flags</label>
+                        <input id="yc-regex-flags" class="yc-input" type="text" value="gs" />
+                      </div>
+                      <div class="yc-field">
+                        <label class="yc-label" for="yc-regex-nomatch">\u672A\u547D\u4E2D\u65F6</label>
+                        <select id="yc-regex-nomatch" class="yc-select">
+                          <option value="fallback_original">\u4FDD\u7559\u539F\u6587</option>
+                          <option value="skip_message">\u8DF3\u8FC7\u8BE5\u6761\u6D88\u606F</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="yc-regex-preview-box">
+                      <div class="yc-box-head">
+                        <span>\u6700\u8FD1\u6D88\u606F\u63D0\u53D6\u9884\u89C8</span>
+                        <button id="yc-regex-refresh-btn" class="yc-btn yc-btn-sm" type="button">\u5237\u65B0</button>
+                      </div>
+                      <div id="yc-regex-preview-list" class="yc-regex-preview-list"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- B3: \u53EF\u89C1\u4E16\u754C\u4E66\u6761\u76EE -->
+                <div class="yc-section">
+                  <div class="yc-section-head">
+                    <h4 class="yc-section-title">\u53EF\u89C1\u4E16\u754C\u4E66\u6761\u76EE</h4>
+                    <span id="yc-wb-summary" class="yc-badge">\u5DF2\u9009 0 \u6761</span>
+                  </div>
+                  <p class="yc-hint">\u52FE\u9009\u6761\u76EE\u4EC5\u5BF9\u5F53\u524D\u804A\u5929\u751F\u6548\uFF1BAI \u5C06\u76F4\u63A5\u770B\u5230\u52FE\u9009\u7684\u6761\u76EE\u5185\u5BB9\u3002</p>
+                  <div class="yc-row-gap">
+                    <select id="yc-wb-select" class="yc-select" style="flex:1;">
+                      <option value="">\uFF08\u9009\u62E9\u4E16\u754C\u4E66\uFF09</option>
+                    </select>
+                    <button id="yc-wb-refresh-btn" class="yc-btn yc-btn-sm" type="button">\u5237\u65B0</button>
+                  </div>
+                  <div class="yc-row-gap">
+                    <input id="yc-wb-search" class="yc-input" type="text" style="flex:1; height:28px;" placeholder="\u641C\u7D22\u6761\u76EE\u540D\u79F0\u6216\u5173\u952E\u8BCD\u2026" />
+                    <button id="yc-wb-select-all" class="yc-btn yc-btn-sm" type="button">\u5168\u9009</button>
+                    <button id="yc-wb-clear-book" class="yc-btn yc-btn-sm" type="button">\u6E05\u672C\u4E66</button>
+                    <button id="yc-wb-clear-all" class="yc-btn yc-btn-sm" type="button">\u6E05\u5168\u90E8</button>
+                  </div>
+                  <div id="yc-wb-list" class="yc-entry-list">
+                    <div class="yc-empty">\u8BF7\u5148\u5728\u4E0A\u65B9\u9009\u62E9\u4E00\u672C\u4E16\u754C\u4E66</div>
+                  </div>
+                  <div class="yc-field">
+                    <label class="yc-label" for="yc-lore-budget">\u4E16\u754C\u4E66\u6CE8\u5165\u5B57\u7B26\u4E0A\u9650</label>
+                    <input id="yc-lore-budget" class="yc-input" type="number" min="500" max="100000" value="12000" />
+                  </div>
+                </div>
+
+                <!-- B4: MVU \u53D8\u91CF\u6CE8\u5165 -->
+                <div class="yc-section">
+                  <div class="yc-section-head">
+                    <h4 class="yc-section-title">MVU \u53D8\u91CF\u6CE8\u5165\u4E0E\u76D1\u6D4B</h4>
+                  </div>
+                  <div class="yc-field">
+                    <label class="yc-label" for="yc-var-paths">\u53D8\u91CF\u8DEF\u5F84\uFF08\u6BCF\u884C\u4E00\u6761\u6216\u9017\u53F7\u5206\u9694\uFF0C\u652F\u6301\u70B9\u8DEF\u5F84\uFF09</label>
+                    <textarea id="yc-var-paths" class="yc-textarea" rows="2" placeholder="\u4F8B\u5982\uFF1A
+\u4E16\u754C.\u5F53\u524D\u65F6\u95F4
+\u597D\u611F\u5EA6.\u96FE\u4EBA\u5973\u738B"></textarea>
+                  </div>
+                  <div id="yc-var-preview-hint" class="yc-hint">\u672A\u914D\u7F6E\u53D8\u91CF\u8DEF\u5F84</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 3: \u65E5\u5FD7 -->
+          <div class="yc-runner-pane yc-hidden" data-yc-rpane="logs" style="overflow: hidden;">
+            <div class="yc-row-between">
+              <span id="yc-log-count" class="yc-badge">0 \u6761\u8BB0\u5F55</span>
+              <div class="yc-row-gap">
+                <button id="yc-log-copy-btn" class="yc-btn yc-btn-sm" type="button">\u590D\u5236\u65E5\u5FD7</button>
+                <button id="yc-log-clear-btn" class="yc-btn yc-btn-sm" type="button">\u6E05\u7A7A</button>
+              </div>
+            </div>
+            <div id="yc-log-list" class="yc-log-list">
+              <div class="yc-empty">\u6682\u65E0\u8FD0\u884C\u65E5\u5FD7</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Dry-Run \u9884\u89C8\u6D6E\u5C42 -->
+        <div id="yc-dryrun-overlay" class="yc-dryrun-overlay yc-hidden">
+          <div class="yc-header">
+            <span class="yc-title">Prompt Dry-Run \u9884\u89C8</span>
+            <button id="yc-dryrun-close-btn" class="yc-btn yc-btn-sm" type="button">\u5173\u95ED</button>
+          </div>
+          <div id="yc-dryrun-stats" class="yc-dryrun-stats"></div>
+          <div id="yc-dryrun-list" class="yc-dryrun-list"></div>
+        </div>
+      </div>
+
+      <!-- \u5C45\u4E2D\u5927\u7A97\u53E3\u7F16\u8F91\u5668 Modal -->
+      <div id="yc-editor-modal" class="yc-hidden" role="dialog" aria-modal="true" aria-label="\u5927\u7A97\u53E3\u6587\u672C\u7F16\u8F91\u5668">
+        <div class="yc-modal-dialog">
+          <div class="yc-modal-head">
+            <div class="yc-modal-title-wrap">
+              <div id="yc-editor-title" class="yc-modal-title">\u7F16\u8F91\u5185\u5BB9</div>
+              <div id="yc-editor-desc" class="yc-modal-desc yc-hidden"></div>
+            </div>
+            <button id="yc-editor-close-x" class="yc-icon-btn" type="button" title="\u53D6\u6D88\u5E76\u5173\u95ED (Esc)">\xD7</button>
+          </div>
+          <div id="yc-editor-toolbar" class="yc-modal-toolbar yc-hidden"></div>
+          <div class="yc-modal-body">
+            <textarea id="yc-editor-textarea" class="yc-textarea yc-modal-textarea"></textarea>
+          </div>
+          <div class="yc-modal-footer">
+            <span id="yc-editor-stats" class="yc-modal-stats">0 \u5B57\u7B26 \xB7 0 \u884C \xB7 ~0 tokens</span>
+            <div class="yc-btn-group">
+              <button id="yc-editor-cancel-btn" class="yc-btn" type="button">\u53D6\u6D88 (Esc)</button>
+              <button id="yc-editor-save-btn" class="yc-btn yc-btn-primary" type="button">\u4FDD\u5B58\u5E76\u5173\u95ED (Ctrl+Enter)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(root);
+    this.root = root;
+    this.bindFloatingRefs(root);
+    this.bindFloatingListeners(root);
+  }
+  bindFloatingRefs(root) {
+    const q = (sel) => root.querySelector(sel);
+    this.launcherBtn = q("#yc-launcher");
+    this.panelEl = q("#yc-panel");
+    this.modeBadgeEl = q("#yc-mode-badge");
+    this.badgeEl = q("#yc-status-badge");
+    this.timerEl = q("#yc-timer");
+    this.subtitleEl = q("#yc-subtitle");
+    this.statusBarEl = q("#yc-status-bar");
+    this.profileSelect = q("#yc-profile-select");
+    this.saveProfileBtn = q("#yc-profile-save-btn");
+    this.deleteProfileBtn = q("#yc-profile-del-btn");
+    this.segAiBtn = q("#yc-seg-ai");
+    this.segOptionBtn = q("#yc-seg-option");
+    this.runAiBlock = q("#yc-run-ai-block");
+    this.taskInput = q("#yc-task-input");
+    this.runOptionBlock = q("#yc-run-option-block");
+    this.optionSummaryMetaEl = q("#yc-option-summary-meta");
+    this.runFallbackCheck = q("#yc-run-fallback-check");
+    this.runFallbackTaskWrap = q("#yc-run-fallback-task-wrap");
+    this.fallbackTaskInput = q("#yc-fallback-task-input");
+    this.roundsInput = q("#yc-rounds-input");
+    this.stopGuardSummaryEl = q("#yc-stop-guard-summary");
+    this.enableAiStopRow = q("#yc-enable-ai-stop-row");
+    this.enableAiStopCheck = q("#yc-enable-ai-stop-check");
+    this.stopRegexInput = q("#yc-stop-regex-input");
+    this.varStopExprInput = q("#yc-var-stop-input");
+    this.stallLimitInput = q("#yc-stall-limit-input");
+    this.pureOptionVarPathWrap = q("#yc-pure-opt-varpath-wrap");
+    this.pureOptionVarPathInput = q("#yc-pure-opt-varpath-input");
+    this.manualInput = q("#yc-manual-input");
+    this.manualSendBtn = q("#yc-manual-send-btn");
+    this.dryRunBtn = q("#yc-dryrun-btn");
+    this.startBtn = q("#yc-start-btn");
+    this.stopBtn = q("#yc-stop-btn");
+    this.actionOptionSection = q("#yc-action-option-section");
+    this.optBlockPatternInput = q("#yc-opt-block-input");
+    this.optItemPatternInput = q("#yc-opt-item-input");
+    this.optSelectModeSelect = q("#yc-opt-mode-select");
+    this.optFixedIndexWrap = q("#yc-opt-fixed-wrap");
+    this.optFixedIndexInput = q("#yc-opt-fixed-input");
+    this.actionFallbackCheck = q("#yc-action-fallback-check");
+    this.optPreviewBadgeEl = q("#yc-opt-preview-badge");
+    this.optPreviewListEl = q("#yc-opt-preview-list");
+    this.actionAiWrapper = q("#yc-action-ai-wrapper");
+    this.actionAiCollapse = q("#yc-action-ai-collapse");
+    this.actionAiDirectHost = q("#yc-action-ai-direct");
+    this.actionAiCollapseBody = q("#yc-action-ai-collapse-body");
+    this.actionAiContent = q("#yc-action-ai-content");
+    this.globalRulesInput = q("#yc-global-rules-input");
+    this.includePersonaCheck = q("#yc-include-persona-check");
+    this.includeCharCardCheck = q("#yc-include-char-check");
+    this.historyWindowInput = q("#yc-history-window");
+    this.maxCharsInput = q("#yc-max-chars");
+    this.roleFilterSelect = q("#yc-role-filter");
+    this.regexEnabledCheck = q("#yc-regex-enabled");
+    this.regexDetailWrap = q("#yc-regex-detail-wrap");
+    this.regexScopeSelect = q("#yc-regex-scope");
+    this.regexModeSelect = q("#yc-regex-mode");
+    this.regexPatternInput = q("#yc-regex-pattern");
+    this.regexFlagsInput = q("#yc-regex-flags");
+    this.regexNoMatchSelect = q("#yc-regex-nomatch");
+    this.regexPreviewBadgeEl = q("#yc-regex-preview-badge");
+    this.regexPreviewListEl = q("#yc-regex-preview-list");
+    this.wbSelect = q("#yc-wb-select");
+    this.wbSearchInput = q("#yc-wb-search");
+    this.wbListEl = q("#yc-wb-list");
+    this.wbSummaryEl = q("#yc-wb-summary");
+    this.loreBudgetInput = q("#yc-lore-budget");
+    this.varPathsInput = q("#yc-var-paths");
+    this.varPreviewHintEl = q("#yc-var-preview-hint");
+    this.logCountBadgeEl = q("#yc-log-count");
+    this.logListEl = q("#yc-log-list");
+    this.dryRunOverlayEl = q("#yc-dryrun-overlay");
+    this.dryRunStatsEl = q("#yc-dryrun-stats");
+    this.dryRunListEl = q("#yc-dryrun-list");
+    this.editorModalEl = q("#yc-editor-modal");
+    this.editorTitleEl = q("#yc-editor-title");
+    this.editorDescEl = q("#yc-editor-desc");
+    this.editorToolbarEl = q("#yc-editor-toolbar");
+    this.editorTextareaEl = q("#yc-editor-textarea");
+    this.editorStatsEl = q("#yc-editor-stats");
+  }
+  bindFloatingListeners(root) {
+    this.launcherBtn.addEventListener("click", () => {
+      if (this.isOpen) this.close();
+      else this.open();
+    });
+    root.querySelector("#yc-close-btn").addEventListener("click", () => this.close());
+    root.querySelector("#yc-open-global-btn").addEventListener("click", () => this.openConfig("engine"));
+    root.querySelectorAll("[data-yc-rtab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tab = btn.dataset.ycRtab;
+        this.switchRunnerTab(tab);
+      });
+    });
+    this.profileSelect.addEventListener("change", () => {
+      const id = this.profileSelect.value;
+      if (!id) {
+        this.updateChatState({ activeProfileId: "" });
+        this.deleteProfileBtn.disabled = true;
+        return;
+      }
+      const prof = this.globalSettings.savedProfiles.find((p) => p.id === id);
+      if (prof) {
+        this.applySavedProfile(prof);
+      }
+    });
+    this.saveProfileBtn.addEventListener("click", () => this.handleSaveProfile());
+    this.deleteProfileBtn.addEventListener("click", () => this.handleDeleteProfile());
+    const setActionMode = (mode) => {
+      if (this.chatState.actionMode === mode) return;
+      this.updateChatState({ actionMode: mode });
+      this.syncActionModeLayout();
+      this.refreshOptionAndRegexPreviews();
+    };
+    this.segAiBtn.addEventListener("click", () => setActionMode("ai"));
+    this.segOptionBtn.addEventListener("click", () => setActionMode("option"));
+    root.querySelector("#yc-jump-option-cfg").addEventListener("click", () => {
+      this.switchRunnerTab("action");
+    });
+    const onTaskEdit = (val) => {
+      this.taskInput.value = val;
+      this.fallbackTaskInput.value = val;
+      this.updateChatState({ task: val });
+    };
+    this.taskInput.addEventListener("input", () => onTaskEdit(this.taskInput.value));
+    this.fallbackTaskInput.addEventListener("input", () => onTaskEdit(this.fallbackTaskInput.value));
+    const onFallbackChange = (checked) => {
+      this.runFallbackCheck.checked = checked;
+      this.actionFallbackCheck.checked = checked;
+      this.updateChatState({
+        autoOption: { ...this.chatState.autoOption, fallbackToAi: checked }
+      });
+      this.syncActionModeLayout();
+      this.renderStopGuardSummary();
+    };
+    this.runFallbackCheck.addEventListener("change", () => onFallbackChange(this.runFallbackCheck.checked));
+    this.actionFallbackCheck.addEventListener("change", () => onFallbackChange(this.actionFallbackCheck.checked));
+    this.roundsInput.addEventListener("change", () => {
+      this.updateChatState({ rounds: Number(this.roundsInput.value) || 1 });
+      this.roundsInput.value = String(this.chatState.rounds);
+    });
+    root.querySelectorAll("[data-yc-rounds]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const n = Number(chip.dataset.ycRounds) || 10;
+        this.updateChatState({ rounds: n });
+        this.roundsInput.value = String(this.chatState.rounds);
+      });
+    });
+    this.enableAiStopCheck.addEventListener("change", () => {
+      this.updateChatState({
+        stopRules: { ...this.chatState.stopRules, enableAiStop: this.enableAiStopCheck.checked }
+      });
+      this.renderStopGuardSummary();
+    });
+    this.stopRegexInput.addEventListener("input", () => {
+      this.updateChatState({
+        stopRules: { ...this.chatState.stopRules, stopRegex: this.stopRegexInput.value }
+      });
+      this.renderStopGuardSummary();
+    });
+    this.varStopExprInput.addEventListener("input", () => {
+      this.updateChatState({
+        stopRules: { ...this.chatState.stopRules, variableStopExpr: this.varStopExprInput.value }
+      });
+      this.renderStopGuardSummary();
+    });
+    this.stallLimitInput.addEventListener("change", () => {
+      this.updateChatState({
+        stopRules: { ...this.chatState.stopRules, stallLimitRounds: Number(this.stallLimitInput.value) || 0 }
+      });
+      this.stallLimitInput.value = String(this.chatState.stopRules.stallLimitRounds);
+      this.syncPureOptionVarPathVisibility();
+      this.renderStopGuardSummary();
+    });
+    this.pureOptionVarPathInput.addEventListener("input", () => {
+      const val = this.pureOptionVarPathInput.value;
+      this.varPathsInput.value = val;
+      this.updateChatState({
+        aiContext: { ...this.chatState.aiContext, variablePaths: val }
+      });
+      this.renderVariablePreviewHint();
+    });
+    const sendManual = () => {
+      const text = this.manualInput.value.trim();
+      if (!text || this.runner.getSnapshot().busy) return;
+      this.manualInput.value = "";
+      void this.startRun(text);
+    };
+    this.manualSendBtn.addEventListener("click", sendManual);
+    this.manualInput.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        sendManual();
+      }
+    });
+    this.startBtn.addEventListener("click", () => void this.startRun());
+    this.stopBtn.addEventListener("click", () => this.runner.stop());
+    this.dryRunBtn.addEventListener("click", () => void this.handlePreviewClick());
+    this.optBlockPatternInput.addEventListener("input", () => {
+      this.updateChatState({
+        autoOption: { ...this.chatState.autoOption, blockPattern: this.optBlockPatternInput.value }
+      });
+      this.schedulePreviewRefresh();
+    });
+    this.optItemPatternInput.addEventListener("input", () => {
+      this.updateChatState({
+        autoOption: { ...this.chatState.autoOption, itemPattern: this.optItemPatternInput.value }
+      });
+      this.schedulePreviewRefresh();
+    });
+    this.optSelectModeSelect.addEventListener("change", () => {
+      const mode = this.optSelectModeSelect.value;
+      this.updateChatState({
+        autoOption: { ...this.chatState.autoOption, selectMode: mode }
+      });
+      this.optFixedIndexWrap.classList.toggle("yc-hidden", mode !== "fixed");
+      this.renderOptionLivePreview();
+    });
+    this.optFixedIndexInput.addEventListener("change", () => {
+      this.updateChatState({
+        autoOption: { ...this.chatState.autoOption, fixedIndex: Number(this.optFixedIndexInput.value) || 1 }
+      });
+      this.optFixedIndexInput.value = String(this.chatState.autoOption.fixedIndex);
+      this.renderOptionLivePreview();
+    });
+    root.querySelector("#yc-opt-refresh-btn").addEventListener("click", () => this.renderOptionLivePreview());
+    root.querySelector("#yc-edit-skeleton-btn").addEventListener("click", () => this.openConfig("skeleton"));
+    this.globalRulesInput.addEventListener("input", () => {
+      this.updateChatState({
+        aiContext: { ...this.chatState.aiContext, globalRules: this.globalRulesInput.value }
+      });
+    });
+    this.includePersonaCheck.addEventListener("change", () => {
+      this.updateChatState({
+        aiContext: { ...this.chatState.aiContext, includePersona: this.includePersonaCheck.checked }
+      });
+    });
+    this.includeCharCardCheck.addEventListener("change", () => {
+      this.updateChatState({
+        aiContext: { ...this.chatState.aiContext, includeCharCard: this.includeCharCardCheck.checked }
+      });
+    });
+    const updateFilter = (patch) => {
+      this.updateChatState({
+        aiContext: {
+          ...this.chatState.aiContext,
+          contextFilter: { ...this.chatState.aiContext.contextFilter, ...patch }
+        }
+      });
+      this.schedulePreviewRefresh();
+    };
+    this.historyWindowInput.addEventListener("change", () => {
+      updateFilter({ historyWindow: Number(this.historyWindowInput.value) || 20 });
+      this.historyWindowInput.value = String(this.chatState.aiContext.contextFilter.historyWindow);
+    });
+    this.maxCharsInput.addEventListener("change", () => {
+      updateFilter({ maxCharsPerMessage: Number(this.maxCharsInput.value) || 0 });
+      this.maxCharsInput.value = String(this.chatState.aiContext.contextFilter.maxCharsPerMessage);
+    });
+    this.roleFilterSelect.addEventListener("change", () => {
+      updateFilter({ roleFilter: this.roleFilterSelect.value });
+    });
+    this.regexEnabledCheck.addEventListener("change", () => {
+      const enabled = this.regexEnabledCheck.checked;
+      this.regexDetailWrap.classList.toggle("yc-hidden", !enabled);
+      updateFilter({ regexEnabled: enabled });
+    });
+    this.regexScopeSelect.addEventListener("change", () => {
+      updateFilter({ regexApplyScope: this.regexScopeSelect.value });
+    });
+    this.regexModeSelect.addEventListener("change", () => {
+      updateFilter({ regexMode: this.regexModeSelect.value });
+    });
+    this.regexPatternInput.addEventListener("input", () => {
+      updateFilter({ regexPattern: this.regexPatternInput.value });
+    });
+    this.regexFlagsInput.addEventListener("input", () => {
+      updateFilter({ regexFlags: this.regexFlagsInput.value });
+    });
+    this.regexNoMatchSelect.addEventListener("change", () => {
+      updateFilter({ regexNoMatch: this.regexNoMatchSelect.value });
+    });
+    root.querySelector("#yc-regex-refresh-btn").addEventListener("click", () => this.renderRegexLivePreview());
+    this.wbSelect.addEventListener("change", () => void this.loadSelectedWorldbook(this.wbSelect.value));
+    root.querySelector("#yc-wb-refresh-btn").addEventListener("click", () => void this.refreshWorldbookDropdown(true));
+    this.wbSearchInput.addEventListener("input", () => {
+      this.worldbookSearch = this.wbSearchInput.value.trim().toLowerCase();
+      this.renderWorldbookEntries();
+    });
+    root.querySelector("#yc-wb-select-all").addEventListener("click", () => this.selectAllFilteredEntries());
+    root.querySelector("#yc-wb-clear-book").addEventListener("click", () => this.clearCurrentBookEntries());
+    root.querySelector("#yc-wb-clear-all").addEventListener("click", () => {
+      this.updateChatState({ aiContext: { ...this.chatState.aiContext, selectedEntries: {} } });
+      this.renderWorldbookEntries();
+      this.renderWorldbookSummary();
+    });
+    this.loreBudgetInput.addEventListener("change", () => {
+      this.updateChatState({
+        aiContext: { ...this.chatState.aiContext, loreBudgetChars: Number(this.loreBudgetInput.value) || 12e3 }
+      });
+      this.loreBudgetInput.value = String(this.chatState.aiContext.loreBudgetChars);
+    });
+    this.varPathsInput.addEventListener("input", () => {
+      const val = this.varPathsInput.value;
+      this.pureOptionVarPathInput.value = val;
+      this.updateChatState({
+        aiContext: { ...this.chatState.aiContext, variablePaths: val }
+      });
+      this.renderVariablePreviewHint();
+    });
+    root.querySelector("#yc-log-clear-btn").addEventListener("click", () => this.runner.clearLogs());
+    root.querySelector("#yc-log-copy-btn").addEventListener("click", () => {
+      const lines = this.runner.getLogs().map((l) => `[${formatClock(l.timestamp)}] [R${l.round}] [${l.level.toUpperCase()}] ${l.message}`);
+      void navigator.clipboard?.writeText(lines.join("\n"));
+    });
+    root.querySelector("#yc-dryrun-close-btn").addEventListener("click", () => {
+      this.dryRunOverlayEl.classList.add("yc-hidden");
+    });
+    root.querySelectorAll("[data-expand]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.expand;
+        if (key === "task") {
+          this.openLargeEditor({
+            title: "\u672C\u6B21\u4EFB\u52A1\u76EE\u6807",
+            description: "\u6307\u5BFC AI \u5728\u672C\u6B21\u6D4B\u8BD5\u4E2D\u91C7\u53D6\u7684\u7B56\u7565\u3001\u5206\u652F\u9009\u62E9\u503E\u5411\u6216\u9636\u6BB5\u76EE\u6807\u3002",
+            value: this.chatState.task,
+            placeholder: this.taskInput.placeholder,
+            onSave: (next) => {
+              this.taskInput.value = next;
+              this.fallbackTaskInput.value = next;
+              this.updateChatState({ task: next });
+            }
+          });
+        } else if (key === "globalRules") {
+          this.openLargeEditor({
+            title: "\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F",
+            description: "\u957F\u671F\u9002\u7528\u7684\u626E\u6F14\u98CE\u683C\u3001\u5B57\u6570\u9650\u5236\u3001\u683C\u5F0F\u8981\u6C42\u6216\u884C\u4E3A\u8FB9\u754C\u3002",
+            value: this.chatState.aiContext.globalRules,
+            placeholder: this.globalRulesInput.placeholder,
+            onSave: (next) => {
+              this.globalRulesInput.value = next;
+              this.updateChatState({
+                aiContext: { ...this.chatState.aiContext, globalRules: next }
+              });
+            }
+          });
+        }
+      });
+    });
+    this.editorTextareaEl.addEventListener("input", () => this.updateEditorStats());
+    this.editorTextareaEl.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        this.closeLargeEditor(true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        this.closeLargeEditor(false);
+      }
+    });
+    this.editorToolbarEl.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-insert]");
+      if (btn?.dataset.insert) {
+        this.insertAtEditorCursor(btn.dataset.insert);
+      }
+    });
+    root.querySelector("#yc-editor-save-btn").addEventListener("click", () => this.closeLargeEditor(true));
+    root.querySelector("#yc-editor-cancel-btn").addEventListener("click", () => this.closeLargeEditor(false));
+    root.querySelector("#yc-editor-close-x").addEventListener("click", () => this.closeLargeEditor(false));
+    this.editorModalEl.addEventListener("click", (e) => {
+      if (e.target === this.editorModalEl) {
+        this.closeLargeEditor(false);
+      }
+    });
+  }
+  // ==================== Mount Native ST Extensions Drawer ====================
+  mountSTExtensionConfig() {
+    const parent = document.getElementById("extensions_settings2") ?? document.getElementById("extensions_settings");
+    if (!parent) return;
+    document.getElementById(EXTENSION_DRAWER_ID)?.remove();
+    const wrapper = document.createElement("div");
+    wrapper.id = EXTENSION_DRAWER_ID;
+    wrapper.className = "extension_container";
+    wrapper.innerHTML = `
+      <div class="inline-drawer">
+        <div class="inline-drawer-toggle inline-drawer-header">
+          <b>YamadaCoop \xB7 AI \u81EA\u52A8\u4EE3\u73A9</b>
+          <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+        </div>
+        <div class="inline-drawer-content">
+          <div class="yc-st-config">
+            <div class="yc-st-topbar">
+              <div class="yc-row-gap" style="flex-wrap:wrap; gap:10px;">
+                <label class="yc-check">
+                  <input id="yc-st-enabled" type="checkbox" checked />
+                  <span>\u542F\u7528 YamadaCoop</span>
+                </label>
+                <label class="yc-check">
+                  <input id="yc-st-show-ball" type="checkbox" checked />
+                  <span>\u663E\u793A\u60AC\u6D6E\u7403</span>
+                </label>
+              </div>
+              <div class="yc-row-gap">
+                <button id="yc-st-update-btn" class="yc-btn yc-btn-sm" type="button" title="\u62C9\u53D6 GitHub \u6700\u65B0\u7248\u672C">\u66F4\u65B0</button>
+                <button id="yc-st-open-panel-btn" class="yc-btn yc-btn-sm yc-btn-primary" type="button">\u6253\u5F00\u9762\u677F</button>
+              </div>
+            </div>
+            <div id="yc-st-update-hint" class="yc-hint yc-hidden"></div>
+
+            <div class="yc-tabs">
+              <button class="yc-tab yc-active" type="button" data-yc-ctab="engine">\u5F15\u64CE\u4E0E\u8FD0\u884C</button>
+              <button class="yc-tab" type="button" data-yc-ctab="skeleton">Prompt \u9AA8\u67B6</button>
+            </div>
+
+            <!-- Config Tab 1: \u5F15\u64CE\u4E0E\u8FD0\u884C -->
+            <div class="yc-config-pane" data-yc-cpane="engine">
+              <div class="yc-section">
+                <div class="yc-section-head">
+                  <h4 class="yc-section-title">\u73A9\u5BB6\u56DE\u590D API\uFF08Planner\uFF09</h4>
+                </div>
+                <p class="yc-hint">\u4EC5\u7528\u4E8E\u751F\u6210\u300C\u73A9\u5BB6\u884C\u52A8\u300D\uFF1B\u89D2\u8272\u56DE\u590D\u59CB\u7EC8\u4F7F\u7528\u9152\u9986\u5F53\u524D\u8FDE\u63A5\u4E0E\u9884\u8BBE\uFF08\u88AB\u6D4B\u5BF9\u8C61\u4E0D\u88AB\u4FEE\u6539\uFF09\u3002</p>
+                <div class="yc-field">
+                  <label class="yc-label" for="yc-api-mode">API \u6765\u6E90</label>
+                  <select id="yc-api-mode" class="yc-select">
+                    <option value="tavern">\u590D\u7528\u9152\u9986\u5F53\u524D\u8FDE\u63A5\uFF08generateRaw\uFF09</option>
+                    <option value="profile">\u9152\u9986 Connection Profile</option>
+                    <option value="custom">\u72EC\u7ACB OpenAI \u517C\u5BB9 API</option>
+                  </select>
+                </div>
+
+                <div id="yc-profile-section" class="yc-field yc-hidden">
+                  <label class="yc-label" for="yc-conn-profile">Connection Profile</label>
+                  <div class="yc-row-gap">
+                    <select id="yc-conn-profile" class="yc-select" style="flex:1;"></select>
+                    <button id="yc-refresh-profiles" class="yc-btn yc-btn-sm" type="button">\u5237\u65B0</button>
+                  </div>
+                </div>
+
+                <div id="yc-custom-api-section" class="yc-field yc-hidden" style="gap: 8px;">
+                  <div class="yc-field">
+                    <label class="yc-label" for="yc-custom-url">API Base URL</label>
+                    <input id="yc-custom-url" class="yc-input" type="text" placeholder="https://api.openai.com/v1" />
+                  </div>
+                  <div class="yc-grid-2">
+                    <div class="yc-field">
+                      <label class="yc-label" for="yc-custom-key">API Key</label>
+                      <input id="yc-custom-key" class="yc-input" type="password" placeholder="sk-..." />
+                    </div>
+                    <div class="yc-field">
+                      <label class="yc-label" for="yc-custom-model">\u6A21\u578B\u540D\u79F0</label>
+                      <input id="yc-custom-model" class="yc-input" type="text" placeholder="gpt-4o-mini / deepseek-chat" />
+                    </div>
+                  </div>
+                </div>
+
+                <div id="yc-planner-preset-wrap" class="yc-field yc-hidden" style="gap: 8px;">
+                  <div id="yc-planner-preset-mode-row" class="yc-field">
+                    <label class="yc-label" for="yc-planner-preset-mode">\u73A9\u5BB6\u56DE\u590D\u9884\u8BBE\u6A21\u5F0F</label>
+                    <select id="yc-planner-preset-mode" class="yc-select">
+                      <option value="minimal">\u6781\u7B80\u7A7A\u767D\u9884\u8BBE\uFF08\u63A8\u8350\uFF0C\u4E0D\u5E26\u89D2\u8272\u7834\u9650\u8BCD\uFF09</option>
+                      <option value="existing">\u590D\u7528\u9152\u9986\u5DF2\u6709\u9884\u8BBE</option>
+                    </select>
+                  </div>
+                  <div id="yc-planner-preset-existing" class="yc-field yc-hidden">
+                    <label class="yc-label" for="yc-planner-preset-name">\u9009\u62E9\u9152\u9986\u9884\u8BBE</label>
+                    <select id="yc-planner-preset-name" class="yc-select"></select>
+                  </div>
+                  <div id="yc-planner-sampling-wrap" class="yc-grid-2">
+                    <div class="yc-field">
+                      <label class="yc-label" for="yc-samp-maxtokens">Max Tokens</label>
+                      <input id="yc-samp-maxtokens" class="yc-input" type="number" min="64" max="32768" value="2048" />
+                    </div>
+                    <div class="yc-field">
+                      <label class="yc-label" for="yc-samp-temp">Temperature</label>
+                      <input id="yc-samp-temp" class="yc-input" type="number" step="0.05" min="0" max="2" placeholder="\u9ED8\u8BA4" />
+                    </div>
+                    <div class="yc-field">
+                      <label class="yc-label" for="yc-samp-topp">Top P\uFF08\u7559\u7A7A\u4E0D\u4F20\uFF09</label>
+                      <input id="yc-samp-topp" class="yc-input" type="number" step="0.05" min="0" max="1" placeholder="\u7559\u7A7A" />
+                    </div>
+                    <div class="yc-field">
+                      <label class="yc-label" for="yc-samp-freq">Frequency Penalty</label>
+                      <input id="yc-samp-freq" class="yc-input" type="number" step="0.05" min="-2" max="2" placeholder="\u7559\u7A7A" />
+                    </div>
+                    <div class="yc-field">
+                      <label class="yc-label" for="yc-samp-pres">Presence Penalty</label>
+                      <input id="yc-samp-pres" class="yc-input" type="number" step="0.05" min="-2" max="2" placeholder="\u7559\u7A7A" />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="yc-row-gap">
+                  <button id="yc-test-conn-btn" class="yc-btn yc-btn-sm" type="button">\u6D4B\u8BD5\u8FDE\u63A5</button>
+                  <span id="yc-test-conn-hint" class="yc-hint"></span>
+                </div>
+              </div>
+
+              <div class="yc-section">
+                <div class="yc-section-head">
+                  <h4 class="yc-section-title">\u6267\u884C\u4E0E\u5BB9\u9519\u7B56\u7565</h4>
+                </div>
+                <div class="yc-grid-2">
+                  <div class="yc-field">
+                    <label class="yc-label" for="yc-round-delay">\u6BCF\u8F6E\u95F4\u9694\uFF08\u79D2\uFF09</label>
+                    <input id="yc-round-delay" class="yc-input" type="number" step="0.5" min="0" max="60" value="0" />
+                  </div>
+                  <div class="yc-field">
+                    <label class="yc-label" for="yc-mvu-timeout">MVU \u7B49\u5F85\u8D85\u65F6\uFF08\u79D2\uFF09</label>
+                    <input id="yc-mvu-timeout" class="yc-input" type="number" min="5" max="180" value="45" />
+                  </div>
+                  <div class="yc-field">
+                    <label class="yc-label" for="yc-max-retries">\u5931\u8D25\u81EA\u52A8\u91CD\u8BD5\u6B21\u6570\uFF080-10\uFF09</label>
+                    <input id="yc-max-retries" class="yc-input" type="number" min="0" max="10" value="2" />
+                  </div>
+                  <div class="yc-field">
+                    <label class="yc-label" for="yc-retry-delay">\u91CD\u8BD5\u95F4\u9694\uFF08\u79D2\uFF09</label>
+                    <input id="yc-retry-delay" class="yc-input" type="number" min="1" max="60" value="3" />
+                  </div>
+                </div>
+                <label class="yc-check">
+                  <input id="yc-wait-mvu" type="checkbox" checked />
+                  <span>\u7B49\u5F85\u5F02\u6B65 MVU \u53D8\u91CF\u66F4\u65B0\u5B8C\u6210\u540E\u518D\u5F00\u59CB\u4E0B\u4E00\u8F6E</span>
+                </label>
+              </div>
+
+              <div class="yc-section">
+                <div class="yc-section-head">
+                  <h4 class="yc-section-title">\u6D4B\u8BD5\u65B9\u6848\u5BFC\u5165 / \u5BFC\u51FA</h4>
+                  <span id="yc-profiles-count" class="yc-badge">0 \u4E2A\u65B9\u6848</span>
+                </div>
+                <div class="yc-row-gap">
+                  <button id="yc-export-profiles-btn" class="yc-btn yc-btn-sm" type="button">\u5BFC\u51FA JSON</button>
+                  <button id="yc-import-profiles-btn" class="yc-btn yc-btn-sm" type="button">\u5BFC\u5165 JSON</button>
+                  <input id="yc-import-file-input" type="file" accept=".json,application/json" class="yc-hidden" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Config Tab 2: Prompt \u9AA8\u67B6 -->
+            <div class="yc-config-pane yc-hidden" data-yc-cpane="skeleton">
+              <div class="yc-section">
+                <div class="yc-section-head">
+                  <h4 class="yc-section-title">\u5168\u5C40 Prompt \u9AA8\u67B6\u6A21\u677F</h4>
+                  <button id="yc-reset-skeleton-btn" class="yc-btn yc-btn-sm" type="button">\u6062\u590D\u9ED8\u8BA4</button>
+                </div>
+                <p class="yc-hint">\u6240\u6709\u804A\u5929\u5171\u4EAB\u7684 Prompt \u7ED3\u6784\uFF1B\u5355\u4E2A\u804A\u5929\u7684\u300C\u626E\u6F14\u6307\u5357\u300D\u548C\u300C\u4EFB\u52A1\u76EE\u6807\u300D\u8BF7\u5728\u60AC\u6D6E\u9762\u677F\u4E2D\u7F16\u8F91\u3002</p>
+                <div class="yc-field">
+                  <label class="yc-label" for="yc-sys-template">
+                    <span>System Prompt \u9AA8\u67B6</span>
+                    <span class="yc-label-actions">
+                      <button type="button" class="yc-expand-btn" data-st-expand="systemTemplate">\u2922 \u653E\u5927\u7F16\u8F91</button>
+                    </span>
+                  </label>
+                  <textarea id="yc-sys-template" class="yc-textarea yc-code-textarea" rows="8"></textarea>
+                </div>
+                <div class="yc-field">
+                  <label class="yc-label" for="yc-turn-template">
+                    <span>\u6BCF\u8F6E\u7528\u6237\u6307\u4EE4\u9AA8\u67B6</span>
+                    <span class="yc-label-actions">
+                      <button type="button" class="yc-expand-btn" data-st-expand="turnTemplate">\u2922 \u653E\u5927\u7F16\u8F91</button>
+                    </span>
+                  </label>
+                  <textarea id="yc-turn-template" class="yc-textarea yc-code-textarea" rows="3"></textarea>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    parent.appendChild(wrapper);
+    this.configContainer = wrapper;
+    this.bindConfigRefs(wrapper);
+    this.bindConfigListeners(wrapper);
+  }
+  bindConfigRefs(w) {
+    const q = (sel) => w.querySelector(sel);
+    this.stEnabledCheck = q("#yc-st-enabled");
+    this.stShowBallCheck = q("#yc-st-show-ball");
+    this.stUpdateBtn = q("#yc-st-update-btn");
+    this.stUpdateHint = q("#yc-st-update-hint");
+    this.apiModeSelect = q("#yc-api-mode");
+    this.profileSectionEl = q("#yc-profile-section");
+    this.connProfileSelect = q("#yc-conn-profile");
+    this.customApiSectionEl = q("#yc-custom-api-section");
+    this.customUrlInput = q("#yc-custom-url");
+    this.customKeyInput = q("#yc-custom-key");
+    this.customModelInput = q("#yc-custom-model");
+    this.plannerPresetWrapEl = q("#yc-planner-preset-wrap");
+    this.plannerPresetModeRowEl = q("#yc-planner-preset-mode-row");
+    this.plannerPresetModeSelect = q("#yc-planner-preset-mode");
+    this.plannerPresetExistingWrap = q("#yc-planner-preset-existing");
+    this.plannerPresetNameSelect = q("#yc-planner-preset-name");
+    this.plannerSamplingWrap = q("#yc-planner-sampling-wrap");
+    this.samplingMaxTokensInput = q("#yc-samp-maxtokens");
+    this.samplingTempInput = q("#yc-samp-temp");
+    this.samplingTopPInput = q("#yc-samp-topp");
+    this.samplingFreqPenInput = q("#yc-samp-freq");
+    this.samplingPresPenInput = q("#yc-samp-pres");
+    this.testConnBtn = q("#yc-test-conn-btn");
+    this.testConnHint = q("#yc-test-conn-hint");
+    this.roundDelayInput = q("#yc-round-delay");
+    this.maxRetriesInput = q("#yc-max-retries");
+    this.retryDelayInput = q("#yc-retry-delay");
+    this.waitMvuCheck = q("#yc-wait-mvu");
+    this.mvuTimeoutInput = q("#yc-mvu-timeout");
+    this.profilesCountHint = q("#yc-profiles-count");
+    this.importFileInput = q("#yc-import-file-input");
+    this.sysTemplateInput = q("#yc-sys-template");
+    this.turnTemplateInput = q("#yc-turn-template");
+  }
+  bindConfigListeners(w) {
+    this.stEnabledCheck?.addEventListener("change", () => {
+      this.updateGlobalSettings({ enabled: Boolean(this.stEnabledCheck?.checked) });
+      this.updateVisibilityFromEnabled();
+    });
+    this.stShowBallCheck?.addEventListener("change", () => {
+      this.updateGlobalSettings({ showFloatingBall: Boolean(this.stShowBallCheck?.checked) });
+      this.updateVisibilityFromEnabled();
+    });
+    w.querySelector("#yc-st-open-panel-btn")?.addEventListener("click", () => this.open("run"));
+    this.stUpdateBtn?.addEventListener("click", () => void this.handleSelfUpdate());
+    w.querySelectorAll("[data-yc-ctab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.switchConfigTab(btn.dataset.ycCtab);
+      });
+    });
+    this.apiModeSelect?.addEventListener("change", () => {
+      const mode = this.apiModeSelect.value;
+      this.updateGlobalSettings({ plannerApiMode: mode });
+      this.toggleApiModeSections();
+    });
+    w.querySelector("#yc-refresh-profiles")?.addEventListener("click", () => this.populateConnectionProfiles());
+    this.connProfileSelect?.addEventListener("change", () => {
+      this.updateGlobalSettings({ connectionProfileId: this.connProfileSelect.value });
+    });
+    const updateCustom = () => {
+      this.updateGlobalSettings({
+        customApi: {
+          apiUrl: this.customUrlInput?.value.trim() ?? "",
+          apiKey: this.customKeyInput?.value ?? "",
+          model: this.customModelInput?.value.trim() ?? ""
+        }
+      });
+    };
+    this.customUrlInput?.addEventListener("change", updateCustom);
+    this.customKeyInput?.addEventListener("change", updateCustom);
+    this.customModelInput?.addEventListener("change", updateCustom);
+    this.plannerPresetModeSelect?.addEventListener("change", () => {
+      this.updateGlobalSettings({
+        plannerPresetMode: this.plannerPresetModeSelect.value
+      });
+      this.toggleApiModeSections();
+    });
+    this.plannerPresetNameSelect?.addEventListener("change", () => {
+      this.updateGlobalSettings({ plannerPresetName: this.plannerPresetNameSelect.value });
+    });
+    const parseOptNum = (el) => {
+      const raw = el?.value.trim() ?? "";
+      if (!raw) return null;
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : null;
+    };
+    const updateSampling = () => {
+      this.updateGlobalSettings({
+        plannerSampling: {
+          maxTokens: Number(this.samplingMaxTokensInput?.value) || 2048,
+          temperature: parseOptNum(this.samplingTempInput),
+          topP: parseOptNum(this.samplingTopPInput),
+          frequencyPenalty: parseOptNum(this.samplingFreqPenInput),
+          presencePenalty: parseOptNum(this.samplingPresPenInput)
+        }
+      });
+    };
+    this.samplingMaxTokensInput?.addEventListener("change", updateSampling);
+    this.samplingTempInput?.addEventListener("change", updateSampling);
+    this.samplingTopPInput?.addEventListener("change", updateSampling);
+    this.samplingFreqPenInput?.addEventListener("change", updateSampling);
+    this.samplingPresPenInput?.addEventListener("change", updateSampling);
+    this.testConnBtn?.addEventListener("click", () => void this.handleTestConnection());
+    this.roundDelayInput?.addEventListener("change", () => {
+      this.updateGlobalSettings({ roundDelaySec: Number(this.roundDelayInput.value) || 0 });
+      this.roundDelayInput.value = String(this.globalSettings.roundDelaySec);
+    });
+    this.maxRetriesInput?.addEventListener("change", () => {
+      this.updateGlobalSettings({ maxRetries: Number(this.maxRetriesInput.value) || 0 });
+      this.maxRetriesInput.value = String(this.globalSettings.maxRetries);
+    });
+    this.retryDelayInput?.addEventListener("change", () => {
+      this.updateGlobalSettings({ retryDelaySec: Number(this.retryDelayInput.value) || 3 });
+      this.retryDelayInput.value = String(this.globalSettings.retryDelaySec);
+    });
+    this.waitMvuCheck?.addEventListener("change", () => {
+      this.updateGlobalSettings({ waitForMvu: Boolean(this.waitMvuCheck?.checked) });
+    });
+    this.mvuTimeoutInput?.addEventListener("change", () => {
+      this.updateGlobalSettings({ mvuWaitTimeoutSec: Number(this.mvuTimeoutInput.value) || 45 });
+      this.mvuTimeoutInput.value = String(this.globalSettings.mvuWaitTimeoutSec);
+    });
+    w.querySelector("#yc-export-profiles-btn")?.addEventListener("click", () => this.handleExportProfiles());
+    w.querySelector("#yc-import-profiles-btn")?.addEventListener("click", () => this.importFileInput?.click());
+    this.importFileInput?.addEventListener("change", () => void this.handleImportProfiles());
+    this.sysTemplateInput?.addEventListener("input", () => {
+      this.updateGlobalSettings({
+        promptSkeleton: { ...this.globalSettings.promptSkeleton, systemTemplate: this.sysTemplateInput.value }
+      });
+    });
+    this.turnTemplateInput?.addEventListener("input", () => {
+      this.updateGlobalSettings({
+        promptSkeleton: { ...this.globalSettings.promptSkeleton, turnTemplate: this.turnTemplateInput.value }
+      });
+    });
+    w.querySelector("#yc-reset-skeleton-btn")?.addEventListener("click", () => {
+      this.updateGlobalSettings({ promptSkeleton: { ...DEFAULT_PROMPT_SKELETON } });
+      if (this.sysTemplateInput) this.sysTemplateInput.value = this.globalSettings.promptSkeleton.systemTemplate;
+      if (this.turnTemplateInput) this.turnTemplateInput.value = this.globalSettings.promptSkeleton.turnTemplate;
+    });
+    w.querySelectorAll("[data-st-expand]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.stExpand;
+        if (key === "systemTemplate") {
+          this.openLargeEditor({
+            title: "System Prompt \u9AA8\u67B6",
+            description: "\u652F\u6301 {{#if \u53D8\u91CF}}...{{/if}} \u6761\u4EF6\u5757\u4E0E {{\u53D8\u91CF}} \u66FF\u6362\u3002",
+            value: this.globalSettings.promptSkeleton.systemTemplate,
+            monospace: true,
+            chips: [
+              "{{user}}",
+              "{{char}}",
+              "{{rules}}",
+              "{{ai_stop_rule}}",
+              "{{persona}}",
+              "{{task}}",
+              "{{char_card}}",
+              "{{worldbook}}",
+              "{{variables}}"
+            ],
+            onSave: (next) => {
+              this.updateGlobalSettings({
+                promptSkeleton: { ...this.globalSettings.promptSkeleton, systemTemplate: next }
+              });
+              if (this.sysTemplateInput) {
+                this.sysTemplateInput.value = this.globalSettings.promptSkeleton.systemTemplate;
+              }
+            }
+          });
+        } else if (key === "turnTemplate") {
+          this.openLargeEditor({
+            title: "\u6BCF\u8F6E\u7528\u6237\u6307\u4EE4\u9AA8\u67B6",
+            description: "\u9644\u5728\u5BF9\u8BDD\u5386\u53F2\u672B\u5C3E\u3001\u89E6\u53D1 AI \u751F\u6210\u73A9\u5BB6\u884C\u52A8\u7684\u6700\u7EC8\u6307\u4EE4\u3002",
+            value: this.globalSettings.promptSkeleton.turnTemplate,
+            monospace: true,
+            chips: ["{{user}}", "{{char}}", "{{round}}", "{{total_rounds}}"],
+            onSave: (next) => {
+              this.updateGlobalSettings({
+                promptSkeleton: { ...this.globalSettings.promptSkeleton, turnTemplate: next }
+              });
+              if (this.turnTemplateInput) {
+                this.turnTemplateInput.value = this.globalSettings.promptSkeleton.turnTemplate;
+              }
+            }
+          });
+        }
+      });
+    });
+  }
+  // ==================== State Sync & Dynamic Layout ====================
+  updateGlobalSettings(patch) {
+    this.globalSettings = this.host.writeGlobalSettings(
+      normalizeGlobalSettings({ ...this.globalSettings, ...patch })
+    );
+  }
+  updateChatState(patch) {
+    this.chatState = this.host.writeChatState(normalizeChatState({ ...this.chatState, ...patch }));
+  }
+  syncAllUiFromState() {
+    this.syncConfigDrawerFromState();
+    this.syncFloatingFromState();
+  }
+  syncConfigDrawerFromState() {
+    const g = this.globalSettings;
+    if (this.stEnabledCheck) this.stEnabledCheck.checked = g.enabled;
+    if (this.stShowBallCheck) this.stShowBallCheck.checked = g.showFloatingBall;
+    if (this.apiModeSelect) this.apiModeSelect.value = g.plannerApiMode;
+    this.populateConnectionProfiles();
+    this.populatePresets();
+    if (this.customUrlInput) this.customUrlInput.value = g.customApi.apiUrl;
+    if (this.customKeyInput) this.customKeyInput.value = g.customApi.apiKey;
+    if (this.customModelInput) this.customModelInput.value = g.customApi.model;
+    if (this.plannerPresetModeSelect) this.plannerPresetModeSelect.value = g.plannerPresetMode;
+    if (this.plannerPresetNameSelect) this.plannerPresetNameSelect.value = g.plannerPresetName;
+    if (this.samplingMaxTokensInput) this.samplingMaxTokensInput.value = String(g.plannerSampling.maxTokens);
+    if (this.samplingTempInput) this.samplingTempInput.value = g.plannerSampling.temperature ?? "";
+    if (this.samplingTopPInput) this.samplingTopPInput.value = g.plannerSampling.topP ?? "";
+    if (this.samplingFreqPenInput) this.samplingFreqPenInput.value = g.plannerSampling.frequencyPenalty ?? "";
+    if (this.samplingPresPenInput) this.samplingPresPenInput.value = g.plannerSampling.presencePenalty ?? "";
+    if (this.roundDelayInput) this.roundDelayInput.value = String(g.roundDelaySec);
+    if (this.maxRetriesInput) this.maxRetriesInput.value = String(g.maxRetries);
+    if (this.retryDelayInput) this.retryDelayInput.value = String(g.retryDelaySec);
+    if (this.waitMvuCheck) this.waitMvuCheck.checked = g.waitForMvu;
+    if (this.mvuTimeoutInput) this.mvuTimeoutInput.value = String(g.mvuWaitTimeoutSec);
+    if (this.profilesCountHint) this.profilesCountHint.textContent = `${g.savedProfiles.length} \u4E2A\u65B9\u6848`;
+    if (this.sysTemplateInput) this.sysTemplateInput.value = g.promptSkeleton.systemTemplate;
+    if (this.turnTemplateInput) this.turnTemplateInput.value = g.promptSkeleton.turnTemplate;
+    this.toggleApiModeSections();
+  }
+  syncFloatingFromState() {
+    const c = this.chatState;
+    this.renderSavedProfileDropdown();
+    this.taskInput.value = c.task;
+    this.fallbackTaskInput.value = c.task;
+    this.roundsInput.value = String(c.rounds);
+    this.runFallbackCheck.checked = c.autoOption.fallbackToAi;
+    this.actionFallbackCheck.checked = c.autoOption.fallbackToAi;
+    this.enableAiStopCheck.checked = c.stopRules.enableAiStop;
+    this.stopRegexInput.value = c.stopRules.stopRegex;
+    this.varStopExprInput.value = c.stopRules.variableStopExpr;
+    this.stallLimitInput.value = String(c.stopRules.stallLimitRounds);
+    this.optBlockPatternInput.value = c.autoOption.blockPattern;
+    this.optItemPatternInput.value = c.autoOption.itemPattern;
+    this.optSelectModeSelect.value = c.autoOption.selectMode;
+    this.optFixedIndexInput.value = String(c.autoOption.fixedIndex);
+    this.optFixedIndexWrap.classList.toggle("yc-hidden", c.autoOption.selectMode !== "fixed");
+    this.globalRulesInput.value = c.aiContext.globalRules;
+    this.includePersonaCheck.checked = c.aiContext.includePersona;
+    this.includeCharCardCheck.checked = c.aiContext.includeCharCard;
+    const cf = c.aiContext.contextFilter;
+    this.historyWindowInput.value = String(cf.historyWindow);
+    this.maxCharsInput.value = String(cf.maxCharsPerMessage);
+    this.roleFilterSelect.value = cf.roleFilter;
+    this.regexEnabledCheck.checked = cf.regexEnabled;
+    this.regexDetailWrap.classList.toggle("yc-hidden", !cf.regexEnabled);
+    this.regexScopeSelect.value = cf.regexApplyScope;
+    this.regexModeSelect.value = cf.regexMode;
+    this.regexPatternInput.value = cf.regexPattern;
+    this.regexFlagsInput.value = cf.regexFlags;
+    this.regexNoMatchSelect.value = cf.regexNoMatch;
+    this.loreBudgetInput.value = String(c.aiContext.loreBudgetChars);
+    this.varPathsInput.value = c.aiContext.variablePaths;
+    this.pureOptionVarPathInput.value = c.aiContext.variablePaths;
+    this.syncActionModeLayout();
+    this.renderStopGuardSummary();
+    this.renderWorldbookEntries();
+    this.renderWorldbookSummary();
+    this.renderVariablePreviewHint();
+    this.refreshContextHeader();
+    this.refreshOptionAndRegexPreviews();
+  }
+  syncActionModeLayout() {
+    const mode = this.chatState.actionMode;
+    const fallback = this.chatState.autoOption.fallbackToAi;
+    const isPureOption = mode === "option" && !fallback;
+    if (mode === "ai") {
+      this.modeBadgeEl.dataset.mode = "ai";
+      this.modeBadgeEl.textContent = "AI";
+    } else if (fallback) {
+      this.modeBadgeEl.dataset.mode = "hybrid";
+      this.modeBadgeEl.textContent = "\u76F4\u9009\u2192AI";
+    } else {
+      this.modeBadgeEl.dataset.mode = "option";
+      this.modeBadgeEl.textContent = "\u76F4\u9009";
+    }
+    this.segAiBtn.classList.toggle("yc-active", mode === "ai");
+    this.segOptionBtn.classList.toggle("yc-active", mode === "option");
+    this.runAiBlock.classList.toggle("yc-hidden", mode !== "ai");
+    this.runOptionBlock.classList.toggle("yc-hidden", mode !== "option");
+    this.runFallbackTaskWrap.classList.toggle("yc-hidden", !(mode === "option" && fallback));
+    this.enableAiStopRow.classList.toggle("yc-hidden", isPureOption);
+    this.syncPureOptionVarPathVisibility();
+    this.renderStopGuardSummary();
+    this.dryRunBtn.textContent = isPureOption ? "\u67E5\u770B\u9009\u9879\u89E3\u6790" : "\u9884\u89C8 Prompt";
+    this.actionOptionSection.classList.toggle("yc-hidden", mode !== "option");
+    if (mode === "ai") {
+      this.actionAiWrapper.classList.remove("yc-hidden");
+      this.actionAiCollapse.classList.add("yc-hidden");
+      if (this.actionAiContent.parentElement !== this.actionAiDirectHost) {
+        this.actionAiDirectHost.appendChild(this.actionAiContent);
+      }
+    } else if (fallback) {
+      this.actionAiWrapper.classList.remove("yc-hidden");
+      this.actionAiCollapse.classList.remove("yc-hidden");
+      if (this.actionAiContent.parentElement !== this.actionAiCollapseBody) {
+        this.actionAiCollapseBody.appendChild(this.actionAiContent);
+      }
+    } else {
+      this.actionAiWrapper.classList.add("yc-hidden");
+    }
+  }
+  syncPureOptionVarPathVisibility() {
+    const isPureOption = this.chatState.actionMode === "option" && !this.chatState.autoOption.fallbackToAi;
+    const show = isPureOption && this.chatState.stopRules.stallLimitRounds > 0;
+    this.pureOptionVarPathWrap.classList.toggle("yc-hidden", !show);
+  }
+  renderStopGuardSummary() {
+    const sr = this.chatState.stopRules;
+    const isPureOption = this.chatState.actionMode === "option" && !this.chatState.autoOption.fallbackToAi;
+    const parts = [];
+    if (!isPureOption && sr.enableAiStop) parts.push("AI\u81EA\u505C");
+    if (sr.stopRegex.trim()) parts.push("\u6B63\u5219");
+    if (sr.variableStopExpr.trim()) parts.push("\u53D8\u91CF");
+    if (sr.stallLimitRounds > 0) parts.push(`\u505C\u6EDE${sr.stallLimitRounds}\u8F6E`);
+    this.stopGuardSummaryEl.textContent = parts.length > 0 ? parts.join(" \xB7 ") : "\u672A\u542F\u7528";
+  }
+  /**
+   * Fixes the v0.8.0 bug:
+   * - tavern: hide planner preset/sampling wrapper completely (generateRaw uses ST active preset)
+   * - profile: show preset mode selector (minimal vs existing) + conditional preset/sampling
+   * - custom: hide preset mode selector & ST preset picker, ALWAYS show minimal sampling params
+   */
+  toggleApiModeSections() {
+    const mode = this.globalSettings.plannerApiMode;
+    const presetMode = this.globalSettings.plannerPresetMode;
+    this.profileSectionEl?.classList.toggle("yc-hidden", mode !== "profile");
+    this.customApiSectionEl?.classList.toggle("yc-hidden", mode !== "custom");
+    if (mode === "tavern") {
+      this.plannerPresetWrapEl?.classList.add("yc-hidden");
+    } else if (mode === "profile") {
+      this.plannerPresetWrapEl?.classList.remove("yc-hidden");
+      this.plannerPresetModeRowEl?.classList.remove("yc-hidden");
+      this.plannerPresetExistingWrap?.classList.toggle("yc-hidden", presetMode !== "existing");
+      this.plannerSamplingWrap?.classList.toggle("yc-hidden", presetMode === "existing");
+    } else {
+      this.plannerPresetWrapEl?.classList.remove("yc-hidden");
+      this.plannerPresetModeRowEl?.classList.add("yc-hidden");
+      this.plannerPresetExistingWrap?.classList.add("yc-hidden");
+      this.plannerSamplingWrap?.classList.remove("yc-hidden");
+    }
+  }
+  updateVisibilityFromEnabled() {
+    const showBall = this.globalSettings.enabled && this.globalSettings.showFloatingBall;
+    this.launcherBtn?.classList.toggle("yc-hidden", !showBall);
+    if (!this.globalSettings.enabled && this.isOpen) {
+      this.close();
+    }
   }
   switchRunnerTab(tab) {
     this.activeRunnerTab = tab;
-    this.runnerTabTaskBtn?.classList.toggle("yc-active", tab === "task");
-    this.runnerTabContextBtn?.classList.toggle("yc-active", tab === "context");
-    this.runnerTabLogsBtn?.classList.toggle("yc-active", tab === "logs");
-    this.runnerPaneTask?.classList.toggle("yc-hidden", tab !== "task");
-    this.runnerPaneContext?.classList.toggle("yc-hidden", tab !== "context");
-    this.runnerPaneLogs?.classList.toggle("yc-hidden", tab !== "logs");
-    if (tab === "context") {
-      this.updateRegexPreview();
-      this.updateAutoOptionPreview();
-      void this.refreshWorldbookCatalogAndSelection();
-    } else if (tab === "logs") {
-      this.renderLogs();
-    } else {
-      this.refreshChatView();
+    this.root?.querySelectorAll("[data-yc-rtab]").forEach((btn) => {
+      btn.classList.toggle("yc-active", btn.dataset.ycRtab === tab);
+    });
+    this.root?.querySelectorAll("[data-yc-rpane]").forEach((pane) => {
+      pane.classList.toggle("yc-hidden", pane.dataset.ycRpane !== tab);
+    });
+    if (tab === "action") {
+      this.refreshOptionAndRegexPreviews();
+      this.renderVariablePreviewHint();
     }
-  }
-  openConfig(tab = "api") {
-    this.switchConfigTab(tab);
-    this.refreshApiCatalogs();
-    this.syncSettingsToForm();
-    const extDrawer = document.getElementById("rm_extensions_block");
-    const isExtOpen = extDrawer?.classList.contains("openDrawer");
-    if (!isExtOpen) {
-      document.querySelector("#extensions-settings-button .drawer-toggle")?.click();
-    }
-    setTimeout(() => {
-      const root = document.getElementById(ST_SETTINGS_ID);
-      if (!root) return;
-      const content = root.querySelector(".inline-drawer-content");
-      const isExpanded = content && getComputedStyle(content).display !== "none";
-      if (!isExpanded) {
-        root.querySelector(".inline-drawer-toggle")?.click();
-      }
-      root.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 150);
   }
   switchConfigTab(tab) {
     this.activeConfigTab = tab;
-    this.cfgTabApiBtn?.classList.toggle("yc-active", tab === "api");
-    this.cfgTabPromptBtn?.classList.toggle("yc-active", tab === "prompt");
-    this.cfgPaneApi?.classList.toggle("yc-hidden", tab !== "api");
-    this.cfgPanePrompt?.classList.toggle("yc-hidden", tab !== "prompt");
-    if (tab === "api") {
-      this.refreshApiCatalogs();
-      this.syncSettingsToForm();
+    this.configContainer?.querySelectorAll("[data-yc-ctab]").forEach((btn) => {
+      btn.classList.toggle("yc-active", btn.dataset.ycCtab === tab);
+    });
+    this.configContainer?.querySelectorAll("[data-yc-cpane]").forEach((pane) => {
+      pane.classList.toggle("yc-hidden", pane.dataset.ycCpane !== tab);
+    });
+  }
+  // ==================== Profiles (1:1 with ChatCoopState) ====================
+  renderSavedProfileDropdown() {
+    const list = this.globalSettings.savedProfiles;
+    const currentId = this.chatState.activeProfileId;
+    this.profileSelect.innerHTML = `<option value="">\uFF08\u5F53\u524D\u804A\u5929\u81EA\u5B9A\u4E49\u914D\u7F6E\uFF09</option>` + list.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
+    const matched = list.some((p) => p.id === currentId);
+    this.profileSelect.value = matched ? currentId : "";
+    this.deleteProfileBtn.disabled = !matched;
+    if (this.profilesCountHint) {
+      this.profilesCountHint.textContent = `${list.length} \u4E2A\u65B9\u6848`;
     }
   }
-  // ==================== Native SillyTavern Extensions Config (Master Toggle + API + Prompt) ====================
-  mountSTExtensionsConfig() {
-    const container = document.getElementById("extensions_settings2") ?? document.getElementById("extensions_settings");
-    if (!container) return;
-    document.getElementById(ST_SETTINGS_ID)?.remove();
-    const wrapper = el("div", { id: ST_SETTINGS_ID, class: "inline-drawer" });
-    const header = el("div", { class: "inline-drawer-toggle inline-drawer-header" });
-    header.append(
-      el("b", void 0, "YamadaCoop v0.8.0 \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
-      el("div", { class: "inline-drawer-icon fa-solid fa-circle-chevron-down down" })
+  applySavedProfile(prof) {
+    this.chatState = this.host.writeChatState(
+      normalizeChatState({
+        activeProfileId: prof.id,
+        actionMode: prof.actionMode,
+        autoOption: prof.autoOption,
+        task: prof.task,
+        rounds: prof.rounds,
+        stopRules: prof.stopRules,
+        aiContext: prof.aiContext
+      })
     );
-    const drawerContent = el("div", { class: "inline-drawer-content" });
-    const cfg = el("div", { class: "yc-st-config" });
-    const topbar = el("div", { class: "yc-st-topbar" });
-    const masterToggle = el("label", { class: "yc-check" });
-    this.enabledMasterCheck = el("input", { type: "checkbox" });
-    this.enabledMasterCheck.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.applyEnabledState();
-    });
-    masterToggle.append(this.enabledMasterCheck, el("strong", void 0, "\u542F\u7528 YamadaCoop"));
-    const topBtns = el("div", { class: "yc-row-gap" });
-    const updateBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button", title: "\u4ECE GitHub \u62C9\u53D6\u6700\u65B0\u7248\u672C" }, "\u66F4\u65B0");
-    updateBtn.addEventListener("click", () => void this.handleSelfUpdate(updateBtn));
-    const refreshApiBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0\u5217\u8868");
-    refreshApiBtn.addEventListener("click", () => {
-      this.refreshApiCatalogs();
-      this.syncSettingsToForm();
-    });
-    const openRunnerBtn = el("button", { class: "yc-btn yc-btn-primary yc-btn-sm", type: "button" }, "\u6253\u5F00\u4EFB\u52A1/\u4E0A\u4E0B\u6587\u9762\u677F");
-    openRunnerBtn.addEventListener("click", () => this.open("task"));
-    topBtns.append(updateBtn, refreshApiBtn, openRunnerBtn);
-    topbar.append(masterToggle, topBtns);
-    const nav = el("div", { class: "yc-tabs" });
-    this.cfgTabApiBtn = el("button", { class: "yc-tab yc-active", type: "button" }, "API \u4E0E\u8FD0\u884C");
-    this.cfgTabPromptBtn = el("button", { class: "yc-tab", type: "button" }, "Prompt \u6A21\u677F");
-    this.cfgTabApiBtn.addEventListener("click", () => this.switchConfigTab("api"));
-    this.cfgTabPromptBtn.addEventListener("click", () => this.switchConfigTab("prompt"));
-    nav.append(this.cfgTabApiBtn, this.cfgTabPromptBtn);
-    this.cfgPaneApi = this.buildConfigApiPane();
-    this.cfgPanePrompt = this.buildConfigPromptPane();
-    cfg.append(
-      topbar,
-      el("p", { class: "yc-hint" }, "\u63D0\u793A\uFF1A\u6613\u53D8\u7684\u4EFB\u52A1\u76EE\u6807\u3001\u6B63\u5219\u63D0\u53D6\u9884\u89C8\u4E0E\u4E16\u754C\u4E66\u6761\u76EE\u52FE\u9009\u5DF2\u653E\u5728\u53F3\u4E0B\u89D2\u60AC\u6D6E\u9762\u677F\u4E2D\uFF0C\u65B9\u4FBF\u968F\u65F6\u5FAE\u8C03\u3002"),
-      nav,
-      this.cfgPaneApi,
-      this.cfgPanePrompt
-    );
-    drawerContent.append(cfg);
-    wrapper.append(header, drawerContent);
-    container.append(wrapper);
+    this.syncFloatingFromState();
   }
-  buildConfigApiPane() {
-    const pane = el("div", { class: "yc-config-pane" });
-    const secApi = el("section", { class: "yc-section" });
-    secApi.append(el("h3", { class: "yc-section-title" }, "API \u5207\u6362\u4E0E\u8FDE\u63A5\u8BBE\u7F6E"));
-    const modeField = el("label", { class: "yc-field" });
-    modeField.append(el("span", { class: "yc-label" }, "\u4EE3\u73A9 / \u6D4B\u8BD5 AI \u8FDE\u63A5\u65B9\u5F0F"));
-    this.apiModeSelect = el("select", { class: "yc-select" });
-    this.apiModeSelect.append(
-      el("option", { value: "tavern" }, "\u590D\u7528\u9152\u9986\u5F53\u524D\u8FDE\u63A5"),
-      el("option", { value: "profile" }, "\u9152\u9986 Connection Profile\uFF08\u4E00\u952E\u5207\u6362\uFF0C\u514D\u91CD\u586B Key\uFF09"),
-      el("option", { value: "custom" }, "\u81EA\u5B9A\u4E49 OpenAI \u517C\u5BB9 API")
-    );
-    this.apiModeSelect.addEventListener("change", () => this.saveGlobalFromForm());
-    modeField.append(this.apiModeSelect);
-    secApi.append(modeField);
-    this.profileWrap = el("label", { class: "yc-field yc-hidden" });
-    this.profileWrap.append(el("span", { class: "yc-label" }, "\u9009\u62E9 Connection Profile"));
-    this.profileSelect = el("select", { class: "yc-select" });
-    this.profileSelect.addEventListener("change", () => this.saveGlobalFromForm());
-    this.profileWrap.append(this.profileSelect);
-    secApi.append(this.profileWrap);
-    this.customApiWrap = el("div", { class: "yc-field yc-hidden", style: "gap:8px;" });
-    this.apiUrlInput = el("input", { class: "yc-input", type: "url", placeholder: "https://api.openai.com/v1" });
-    this.apiKeyInput = el("input", { class: "yc-input", type: "password", placeholder: "sk-...", autocomplete: "off" });
-    this.apiModelInput = el("input", { class: "yc-input", type: "text", placeholder: "gpt-4o-mini / deepseek-chat" });
-    for (const inp of [this.apiUrlInput, this.apiKeyInput, this.apiModelInput]) {
-      inp.addEventListener("change", () => this.saveGlobalFromForm());
-    }
-    const urlField = el("label", { class: "yc-field" });
-    urlField.append(el("span", { class: "yc-label" }, "API \u5730\u5740\uFF08OpenAI \u517C\u5BB9\uFF0C\u9700\u652F\u6301 CORS\uFF09"), this.apiUrlInput);
-    const keyField = el("label", { class: "yc-field" });
-    keyField.append(el("span", { class: "yc-label" }, "API Key"), this.apiKeyInput);
-    const modelField = el("label", { class: "yc-field" });
-    modelField.append(el("span", { class: "yc-label" }, "\u6A21\u578B\u540D\u79F0"), this.apiModelInput);
-    this.customApiWrap.append(urlField, keyField, modelField);
-    secApi.append(this.customApiWrap);
-    const pPresetModeField = el("label", { class: "yc-field" });
-    pPresetModeField.append(el("span", { class: "yc-label" }, "\u73A9\u5BB6\u56DE\u590D\u751F\u6210\u9884\u8BBE\uFF08\u4EC5\u4F5C\u7528\u4E8E\u4EE3\u73A9 AI\uFF0C\u4E0D\u52A8\u9152\u9986\u89D2\u8272\u9884\u8BBE\uFF09"));
-    this.plannerPresetModeSelect = el("select", { class: "yc-select" });
-    this.plannerPresetModeSelect.append(
-      el("option", { value: "minimal" }, "\u7A7A\u767D\u6781\u7B80\u9884\u8BBE\uFF08\u53EF\u7F16\u8F91\u91C7\u6837\u53C2\u6570\uFF0C\u7559\u7A7A\u8D70\u9ED8\u8BA4\uFF09"),
-      el("option", { value: "existing" }, "\u590D\u7528\u9152\u9986\u5DF2\u6709\u9884\u8BBE")
-    );
-    this.plannerPresetModeSelect.addEventListener("change", () => this.saveGlobalFromForm());
-    pPresetModeField.append(this.plannerPresetModeSelect);
-    secApi.append(pPresetModeField);
-    this.plannerMinimalWrap = el("div", { class: "yc-field", style: "gap:6px;" });
-    this.apiMaxTokensInput = el("input", { class: "yc-input", type: "number", min: "64", max: "32768", step: "128" });
-    this.apiTempInput = el("input", { class: "yc-input", type: "number", min: "0", max: "2", step: "0.1", placeholder: "\u7559\u7A7A\u4E0D\u4F20" });
-    this.apiTopPInput = el("input", { class: "yc-input", type: "number", min: "0", max: "1", step: "0.05", placeholder: "\u7559\u7A7A\u4E0D\u4F20" });
-    this.apiFreqPenInput = el("input", { class: "yc-input", type: "number", min: "-2", max: "2", step: "0.1", placeholder: "\u7559\u7A7A\u4E0D\u4F20" });
-    this.apiPresPenInput = el("input", { class: "yc-input", type: "number", min: "-2", max: "2", step: "0.1", placeholder: "\u7559\u7A7A\u4E0D\u4F20" });
-    for (const inp of [
-      this.apiMaxTokensInput,
-      this.apiTempInput,
-      this.apiTopPInput,
-      this.apiFreqPenInput,
-      this.apiPresPenInput
-    ]) {
-      inp.addEventListener("change", () => this.saveGlobalFromForm());
-    }
-    const row1 = el("div", { class: "yc-grid-2" });
-    const fTok = el("label", { class: "yc-field" });
-    fTok.append(el("span", { class: "yc-label" }, "Max Tokens"), this.apiMaxTokensInput);
-    const fTemp = el("label", { class: "yc-field" });
-    fTemp.append(el("span", { class: "yc-label" }, "Temperature"), this.apiTempInput);
-    row1.append(fTok, fTemp);
-    const row2 = el("div", { class: "yc-grid-2" });
-    const fTopP = el("label", { class: "yc-field" });
-    fTopP.append(el("span", { class: "yc-label" }, "Top P"), this.apiTopPInput);
-    const fFreq = el("label", { class: "yc-field" });
-    fFreq.append(el("span", { class: "yc-label" }, "Frequency Penalty"), this.apiFreqPenInput);
-    row2.append(fTopP, fFreq);
-    const fPres = el("label", { class: "yc-field" });
-    fPres.append(el("span", { class: "yc-label" }, "Presence Penalty\uFF08\u53EF\u9009\uFF0C\u7559\u7A7A\u5747\u4F7F\u7528\u63A5\u53E3\u9ED8\u8BA4\uFF09"), this.apiPresPenInput);
-    this.plannerMinimalWrap.append(row1, row2, fPres);
-    secApi.append(this.plannerMinimalWrap);
-    this.plannerExistingWrap = el("label", { class: "yc-field yc-hidden" });
-    this.plannerExistingWrap.append(el("span", { class: "yc-label" }, "\u9009\u62E9\u5DF2\u6709\u9884\u8BBE"));
-    this.plannerPresetSelect = el("select", { class: "yc-select" });
-    this.plannerPresetSelect.addEventListener("change", () => this.saveGlobalFromForm());
-    this.plannerExistingWrap.append(this.plannerPresetSelect);
-    secApi.append(this.plannerExistingWrap);
-    const testRow = el("div", { class: "yc-field", style: "gap:4px;" });
-    const testBtnRow = el("div", { class: "yc-row-gap" });
-    this.testApiBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6D4B\u8BD5\u5F53\u524D\u8FDE\u63A5");
-    this.testApiBtn.addEventListener("click", () => void this.handleTestApi());
-    testBtnRow.append(this.testApiBtn);
-    this.testApiResult = el("div", { class: "yc-hint", style: "white-space:normal;word-break:break-word;" }, "");
-    testRow.append(testBtnRow, this.testApiResult);
-    secApi.append(testRow);
-    const secRun = el("section", { class: "yc-section" });
-    secRun.append(el("h3", { class: "yc-section-title" }, "\u8FD0\u884C\u7B56\u7565\u4E0E\u5F02\u6B65 MVU"));
-    const delayField = el("label", { class: "yc-field" });
-    delayField.append(el("span", { class: "yc-label" }, "\u8F6E\u95F4\u5EF6\u8FDF\uFF08\u79D2\uFF09"));
-    this.roundDelayInput = el("input", { class: "yc-input", type: "number", min: "0", max: "60", step: "0.5" });
-    this.roundDelayInput.addEventListener("change", () => this.saveGlobalFromForm());
-    delayField.append(this.roundDelayInput);
-    secRun.append(delayField);
-    const mvuToggle = el("label", { class: "yc-check" });
-    this.waitForMvuCheck = el("input", { type: "checkbox" });
-    this.waitForMvuCheck.addEventListener("change", () => this.saveGlobalFromForm());
-    mvuToggle.append(this.waitForMvuCheck, "\u7B49\u5F85\u5F02\u6B65 MVU \u53D8\u91CF\u66F4\u65B0\uFF08\u542B\u989D\u5916\u6A21\u578B\u89E3\u6790\uFF09\u5B8C\u6210\u540E\u518D\u5F00\u4E0B\u4E00\u8F6E");
-    secRun.append(mvuToggle);
-    const mvuGrid = el("div", { class: "yc-grid-2" });
-    const mvuTimeoutField = el("label", { class: "yc-field" });
-    mvuTimeoutField.append(el("span", { class: "yc-label" }, "MVU \u7B49\u5F85\u4E0A\u9650\uFF08\u79D2\uFF09"));
-    this.mvuTimeoutInput = el("input", { class: "yc-input", type: "number", min: "5", max: "180" });
-    this.mvuTimeoutInput.addEventListener("change", () => this.saveGlobalFromForm());
-    mvuTimeoutField.append(this.mvuTimeoutInput);
-    const retryField = el("label", { class: "yc-field" });
-    retryField.append(el("span", { class: "yc-label" }, "\u5931\u8D25\u81EA\u52A8\u91CD\u8BD5\u6B21\u6570 (0-10)"));
-    this.maxRetriesInput = el("input", { class: "yc-input", type: "number", min: "0", max: "10" });
-    this.maxRetriesInput.addEventListener("change", () => this.saveGlobalFromForm());
-    retryField.append(this.maxRetriesInput);
-    mvuGrid.append(mvuTimeoutField, retryField);
-    secRun.append(mvuGrid);
-    const retryDelayField = el("label", { class: "yc-field" });
-    retryDelayField.append(el("span", { class: "yc-label" }, "\u5931\u8D25\u91CD\u8BD5\u7B49\u5F85\u95F4\u9694\uFF08\u79D2\uFF0C\u4F5C\u7528\u4E8E\u73A9\u5BB6\u4E0E\u89D2\u8272\u751F\u6210\uFF09"));
-    this.retryDelayInput = el("input", { class: "yc-input", type: "number", min: "1", max: "60" });
-    this.retryDelayInput.addEventListener("change", () => this.saveGlobalFromForm());
-    retryDelayField.append(this.retryDelayInput);
-    secRun.append(retryDelayField);
-    const showBallLabel = el("label", { class: "yc-check" });
-    this.showBallCheck = el("input", { type: "checkbox" });
-    this.showBallCheck.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.applyEnabledState();
-    });
-    showBallLabel.append(this.showBallCheck, "\u663E\u793A\u53F3\u4E0B\u89D2\u60AC\u6D6E\u6309\u94AE");
-    secRun.append(showBallLabel);
-    const ioRow = el("div", { class: "yc-row-gap", style: "margin-top:4px;" });
-    const exportBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5BFC\u51FA\u5168\u90E8\u65B9\u6848 JSON");
-    exportBtn.addEventListener("click", () => this.handleExportProfiles());
-    const importBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5BFC\u5165\u65B9\u6848 JSON");
-    importBtn.addEventListener("click", () => this.handleImportProfiles());
-    ioRow.append(exportBtn, importBtn);
-    secRun.append(ioRow);
-    pane.append(secApi, secRun);
-    return pane;
-  }
-  buildConfigPromptPane() {
-    const pane = el("div", { class: "yc-config-pane yc-hidden" });
-    const secPrompt = el("section", { class: "yc-section" });
-    const promptHead = el("div", { class: "yc-section-head" });
-    promptHead.append(el("h3", { class: "yc-section-title" }, "Prompt \u6A21\u677F\u914D\u7F6E"));
-    const resetPromptBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6062\u590D\u9ED8\u8BA4");
-    resetPromptBtn.addEventListener("click", () => {
-      this.systemPromptInput.value = DEFAULT_SYSTEM_TEMPLATE;
-      this.turnPromptInput.value = DEFAULT_TURN_TEMPLATE;
-      this.saveGlobalFromForm();
-      notifyToast("\u5DF2\u6062\u590D\u9ED8\u8BA4 Prompt \u6A21\u677F", "info");
-    });
-    promptHead.append(resetPromptBtn);
-    secPrompt.append(promptHead);
-    const cardToggle = el("label", { class: "yc-check" });
-    this.includeCharCardCheck = el("input", { type: "checkbox" });
-    this.includeCharCardCheck.addEventListener("change", () => this.saveGlobalFromForm());
-    cardToggle.append(this.includeCharCardCheck, "\u5728 {{char_card}} \u4E2D\u6CE8\u5165\u89D2\u8272\u5361\u63CF\u8FF0\u4E0E\u573A\u666F");
-    secPrompt.append(cardToggle);
-    const sysField = el("label", { class: "yc-field" });
-    sysField.append(el("span", { class: "yc-label" }, "System Prompt \u6A21\u677F"));
-    this.systemPromptInput = el("textarea", { class: "yc-textarea yc-code-textarea" });
-    this.systemPromptInput.addEventListener("change", () => this.saveGlobalFromForm());
-    sysField.append(this.systemPromptInput);
-    const turnField = el("label", { class: "yc-field" });
-    turnField.append(el("span", { class: "yc-label" }, "\u6BCF\u8F6E\u672B\u6761\u6307\u4EE4\u6A21\u677F"));
-    this.turnPromptInput = el("textarea", { class: "yc-textarea yc-code-textarea", style: "min-height: 54px;" });
-    this.turnPromptInput.addEventListener("change", () => this.saveGlobalFromForm());
-    turnField.append(this.turnPromptInput);
-    secPrompt.append(
-      sysField,
-      turnField,
-      el(
-        "p",
-        { class: "yc-hint" },
-        "\u53EF\u7528\u53D8\u91CF\uFF1A{{user}} {{char}} {{persona}} {{rules}} {{task}} {{worldbook}} {{variables}} {{ai_stop_rule}} {{char_card}} {{char_description}} {{char_personality}} {{scenario}} {{round}} {{total_rounds}}\uFF0C\u652F\u6301 {{#if \u53D8\u91CF}}...{{/if}}\u3002"
-      )
-    );
-    const secDef = el("section", { class: "yc-section" });
-    secDef.append(el("h3", { class: "yc-section-title" }, "\u5168\u5C40\u9ED8\u8BA4\u4EFB\u52A1"));
-    const defTaskField = el("label", { class: "yc-field" });
-    defTaskField.append(el("span", { class: "yc-label" }, "\u672C\u804A\u5929\u672A\u586B\u4EFB\u52A1\u65F6\u751F\u6548"));
-    this.defaultTaskInput = el("textarea", {
-      class: "yc-textarea",
-      placeholder: "\u4F8B\u5982\uFF1A\u4FDD\u6301\u5408\u7406\u4EBA\u8BBE\u81EA\u7136\u63A8\u8FDB\u5267\u60C5\uFF0C\u9047\u5230\u9009\u9879\u4F18\u5148\u63A2\u7D22\u65B0\u5206\u652F"
-    });
-    this.defaultTaskInput.addEventListener("change", () => this.saveGlobalFromForm());
-    defTaskField.append(this.defaultTaskInput);
-    secDef.append(defTaskField);
-    pane.append(secPrompt, secDef);
-    return pane;
-  }
-  // ==================== Floating Panel (High-Frequency: Task + Context/Regex/Worldbooks) ====================
-  buildRunnerHeader() {
-    const header = el("header", { class: "yc-header" });
-    const brand = el("div", { class: "yc-brand" });
-    const titleRow = el("div", { class: "yc-title-row" });
-    const title = el("span", { class: "yc-title" }, "YamadaCoop");
-    this.badgeEl = el("span", { class: "yc-badge", "data-state": "idle" }, "\u5C31\u7EEA");
-    this.timerEl = el("span", { class: "yc-timer yc-hidden", title: "\u672C\u6B21\u8FD0\u884C\u8BA1\u65F6" }, "00:00");
-    titleRow.append(title, this.badgeEl, this.timerEl);
-    this.subtitleEl = el("div", { class: "yc-subtitle" }, "\u672A\u9009\u62E9\u89D2\u8272");
-    brand.append(titleRow, this.subtitleEl);
-    const headerActions = el("div", { class: "yc-row-gap" });
-    const configBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button", title: "\u5728\u9152\u9986\u6269\u5C55\u9762\u677F\u4E2D\u914D\u7F6E API \u4E0E Prompt" }, "\u2699 \u5168\u5C40\u8BBE\u7F6E");
-    configBtn.addEventListener("click", () => this.openConfig("api"));
-    const closeBtn = el(
-      "button",
-      { class: "yc-icon-btn", type: "button", title: "\u5173\u95ED\u9762\u677F (Esc)", "aria-label": "\u5173\u95ED\u9762\u677F" },
-      "\xD7"
-    );
-    closeBtn.addEventListener("click", () => this.close());
-    headerActions.append(configBtn, closeBtn);
-    header.append(brand, headerActions);
-    return header;
-  }
-  buildRunnerTabs() {
-    const nav = el("nav", { class: "yc-tabs", style: "padding: 0 14px;" });
-    this.runnerTabTaskBtn = el("button", { class: "yc-tab yc-active", type: "button" }, "\u4EFB\u52A1");
-    this.runnerTabContextBtn = el("button", { class: "yc-tab", type: "button" }, "\u4E0A\u4E0B\u6587 / \u4E16\u754C\u4E66");
-    this.runnerTabLogsBtn = el("button", { class: "yc-tab", type: "button" }, "\u65E5\u5FD7");
-    this.runnerTabTaskBtn.addEventListener("click", () => this.switchRunnerTab("task"));
-    this.runnerTabContextBtn.addEventListener("click", () => this.switchRunnerTab("context"));
-    this.runnerTabLogsBtn.addEventListener("click", () => this.switchRunnerTab("logs"));
-    nav.append(this.runnerTabTaskBtn, this.runnerTabContextBtn, this.runnerTabLogsBtn);
-    return nav;
-  }
-  buildRunnerBody() {
-    const body = el("div", { class: "yc-body" });
-    this.runnerPaneTask = this.buildRunnerTaskPane();
-    this.runnerPaneContext = this.buildRunnerContextPane();
-    this.runnerPaneLogs = this.buildRunnerLogsPane();
-    body.append(this.runnerPaneTask, this.runnerPaneContext, this.runnerPaneLogs);
-    return body;
-  }
-  buildRunnerLogsPane() {
-    const pane = el("div", { class: "yc-runner-pane yc-runner-pane-task yc-hidden" });
-    const head = el("div", { class: "yc-row-between", style: "flex-shrink:0;" });
-    this.logSummaryEl = el("span", { class: "yc-hint" }, "\u6682\u65E0\u8FD0\u884C\u65E5\u5FD7");
-    const btns = el("div", { class: "yc-row-gap" });
-    const copyBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u590D\u5236\u65E5\u5FD7");
-    copyBtn.addEventListener("click", () => {
-      const text = this.cachedLogs.map((item) => {
-        const ts = new Date(item.timestamp).toTimeString().slice(0, 8);
-        const dur = item.durationMs !== void 0 ? ` (${(item.durationMs / 1e3).toFixed(1)}s)` : "";
-        return `[${ts}][R${item.round}][${item.level.toUpperCase()}] ${item.message}${dur}`;
-      }).join("\n");
-      if (!text) return;
-      void navigator.clipboard?.writeText(text).then(
-        () => notifyToast("\u5DF2\u590D\u5236\u8FD0\u884C\u65E5\u5FD7", "success"),
-        () => notifyToast("\u590D\u5236\u5931\u8D25", "error")
-      );
-    });
-    const clearBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6E05\u7A7A");
-    clearBtn.addEventListener("click", () => this.runner.clearLogs());
-    btns.append(copyBtn, clearBtn);
-    head.append(this.logSummaryEl, btns);
-    this.logListEl = el("div", { class: "yc-log-list" });
-    pane.append(head, this.logListEl);
-    return pane;
-  }
-  buildRunnerTaskPane() {
-    const pane = el("div", { class: "yc-runner-pane yc-runner-pane-task" });
-    const profileBar = el("div", { class: "yc-row-gap", style: "flex-shrink:0;" });
-    this.savedProfileSelect = el("select", { class: "yc-select", style: "flex:1;min-width:0;height:28px;font-size:12px;" });
-    this.savedProfileSelect.addEventListener("change", () => {
-      const id = this.savedProfileSelect.value;
-      if (id) this.applySavedProfile(id);
-    });
-    const saveProfBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button", title: "\u5C06\u5F53\u524D\u4EFB\u52A1\u3001\u6B63\u5219\u3001\u4E16\u754C\u4E66\u3001Prompt \u4E0E API \u4FDD\u5B58\u4E3A\u547D\u540D\u65B9\u6848" }, "\u4FDD\u5B58\u65B9\u6848");
-    saveProfBtn.addEventListener("click", () => this.handleSaveProfile());
-    const delProfBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button", title: "\u5220\u9664\u5F53\u524D\u9009\u4E2D\u7684\u65B9\u6848" }, "\u5220");
-    delProfBtn.addEventListener("click", () => this.handleDeleteProfile());
-    profileBar.append(this.savedProfileSelect, saveProfBtn, delProfBtn);
-    const ctxBox = el("div", { class: "yc-context-box" });
-    const boxHead = el("div", { class: "yc-box-head" });
-    boxHead.append(el("span", void 0, "\u6700\u8FD1\u5BF9\u8BDD\u901F\u89C8"));
-    const refreshBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0");
-    refreshBtn.addEventListener("click", () => this.refreshChatView());
-    boxHead.append(refreshBtn);
-    this.historyEl = el("div", { class: "yc-history" });
-    ctxBox.append(boxHead, this.historyEl);
-    const controls = el("div", { class: "yc-play-controls" });
-    const taskField = el("label", { class: "yc-field" });
-    taskField.append(el("span", { class: "yc-label" }, "\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\uFF08\u6309\u804A\u5929\u4FDD\u5B58\uFF0C\u7559\u7A7A\u7528\u5168\u5C40\u9ED8\u8BA4\uFF09"));
-    this.taskInput = el("textarea", {
-      class: "yc-textarea",
-      style: "min-height: 54px;",
-      placeholder: "\u4F8B\u5982\uFF1A\u4FDD\u6301\u5584\u826F\u9009\u9879\uFF0C\u4E3B\u52A8\u524D\u5F80\u7070\u96FE\u8C37\u63A8\u8FDB\u300A\u96FE\u4EBA\u7684\u65B0\u5973\u738B\u300B\u8D70\u5411\u300C\u7ACB\u738B\u300D\u7ED3\u5C40"
-    });
-    this.taskInput.addEventListener("change", () => this.saveChatFromForm());
-    taskField.append(this.taskInput);
-    const taskMetaRow = el("div", { class: "yc-row-between" });
-    const roundsWrap = el("label", { class: "yc-rounds-wrap" });
-    this.roundsInput = el("input", {
-      class: "yc-input yc-rounds-input",
-      type: "number",
-      min: "1",
-      max: "500",
-      value: String(this.globalSettings.defaultRounds)
-    });
-    this.roundsInput.addEventListener("change", () => {
-      const val = Math.max(1, Math.min(500, Math.round(Number(this.roundsInput.value) || 1)));
-      this.roundsInput.value = String(val);
-      this.chatState = this.host.writeChatState({ ...this.chatState, rounds: val });
-    });
-    roundsWrap.append("\u8FD0\u884C", this.roundsInput, "\u8F6E");
-    const chips = el("div", { class: "yc-chips" });
-    for (const presetN of [10, 30, 100]) {
-      const chip = el("button", { class: "yc-chip", type: "button" }, `${presetN}\u8F6E`);
-      chip.addEventListener("click", () => {
-        this.roundsInput.value = String(presetN);
-        this.chatState = this.host.writeChatState({ ...this.chatState, rounds: presetN });
-      });
-      chips.append(chip);
-    }
-    taskMetaRow.append(roundsWrap, chips);
-    const aiStopLabel = el("label", { class: "yc-check" });
-    this.enableAiStopCheck = el("input", { type: "checkbox" });
-    this.enableAiStopCheck.addEventListener("change", () => this.saveGlobalFromForm());
-    aiStopLabel.append(this.enableAiStopCheck, "\u5141\u8BB8 AI \u4E3B\u52A8\u5224\u5B9A\u505C\u6B62\uFF08\u8F93\u51FA [YAMADA_STOP: \u539F\u56E0]\uFF09");
-    const stopField = el("label", { class: "yc-field" });
-    this.stopRegexInput = el("input", {
-      class: "yc-input",
-      type: "text",
-      placeholder: "\u53EF\u9009\u786C\u505C\u6B62\u6B63\u5219\uFF08\u5339\u914D\u63D0\u53D6\u540E\u56DE\u590D\uFF0C\u5982\uFF1A\u5F80\u4E8B\u5F52\u6863|\u7EC8\u5C40\uFF09"
-    });
-    this.stopRegexInput.addEventListener("change", () => this.saveChatFromForm());
-    stopField.append(this.stopRegexInput);
-    this.manualInput = el("textarea", {
-      class: "yc-textarea",
-      style: "min-height: 44px;",
-      placeholder: "\u53EF\u9009\uFF1A\u624B\u52A8\u8F93\u5165\u4E00\u8F6E\u884C\u52A8\uFF08\u7559\u7A7A\u5219\u6309\u4E0A\u65B9\u4EFB\u52A1\u81EA\u52A8\u8DD1\uFF1BCtrl+Enter \u53D1\u9001\uFF09"
-    });
-    this.manualInput.addEventListener("input", () => this.updateRunButtonLabel());
-    this.manualInput.addEventListener("keydown", (ev) => {
-      if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
-        ev.preventDefault();
-        void this.handleRun();
+  handleSaveProfile() {
+    const current = this.globalSettings.savedProfiles.find((p) => p.id === this.chatState.activeProfileId);
+    const defaultName = current?.name ?? `\u65B9\u6848 ${this.globalSettings.savedProfiles.length + 1}`;
+    const name = window.prompt("\u4FDD\u5B58\u6D4B\u8BD5\u65B9\u6848\u540D\u79F0\uFF08\u540C\u540D\u5C06\u8986\u76D6\uFF09\uFF1A", defaultName)?.trim();
+    if (!name) return;
+    const existing = this.globalSettings.savedProfiles.find((p) => p.name === name);
+    const id = existing?.id ?? makeProfileId();
+    const saved = {
+      id,
+      name,
+      actionMode: this.chatState.actionMode,
+      autoOption: { ...this.chatState.autoOption },
+      task: this.chatState.task,
+      rounds: this.chatState.rounds,
+      stopRules: { ...this.chatState.stopRules },
+      aiContext: {
+        ...this.chatState.aiContext,
+        contextFilter: { ...this.chatState.aiContext.contextFilter },
+        selectedEntries: JSON.parse(JSON.stringify(this.chatState.aiContext.selectedEntries))
       }
-    });
-    const actionRow = el("div", { class: "yc-action-row" });
-    this.statusBar = el("div", { class: "yc-status-bar", style: "flex:1;min-width:0;", "data-error": "false" }, "\u5C31\u7EEA");
-    const btnGroup = el("div", { class: "yc-btn-group" });
-    this.dryRunBtn = el("button", { class: "yc-btn", type: "button", title: "\u4EC5\u9884\u89C8\u53D1\u7ED9\u6D4B\u8BD5 AI \u7684\u5B8C\u6574 Prompt\uFF0C\u4E0D\u53D1\u9001\u8BF7\u6C42" }, "\u9884\u89C8");
-    this.dryRunBtn.addEventListener("click", () => void this.handleDryRun());
-    this.stopBtn = el("button", { class: "yc-btn yc-btn-danger yc-hidden", type: "button" }, "\u505C\u6B62");
-    this.stopBtn.addEventListener("click", () => this.runner.stop());
-    this.runBtn = el("button", { class: "yc-btn yc-btn-primary", type: "button" }, "\u5F00\u59CB\u4EFB\u52A1");
-    this.runBtn.addEventListener("click", () => void this.handleRun());
-    btnGroup.append(this.dryRunBtn, this.stopBtn, this.runBtn);
-    actionRow.append(this.statusBar, btnGroup);
-    controls.append(taskField, taskMetaRow, aiStopLabel, stopField, this.manualInput, actionRow);
-    pane.append(profileBar, ctxBox, controls);
-    return pane;
-  }
-  buildRunnerContextPane() {
-    const pane = el("div", { class: "yc-runner-pane yc-hidden" });
-    const secRules = el("section", { class: "yc-section", style: "padding-top: 2px;" });
-    const rulesHead = el("div", { class: "yc-section-head" });
-    rulesHead.append(el("h3", { class: "yc-section-title" }, "\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8D44\u6599\u6765\u6E90"));
-    const editPromptBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button", title: "\u6253\u5F00\u5B8C\u6574 System / \u6BCF\u8F6E Prompt \u6A21\u677F" }, "\u5B8C\u6574 Prompt \u6A21\u677F");
-    editPromptBtn.addEventListener("click", () => this.openConfig("prompt"));
-    rulesHead.append(editPromptBtn);
-    secRules.append(rulesHead);
-    const rulesField = el("label", { class: "yc-field" });
-    rulesField.append(el("span", { class: "yc-label" }, "\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\uFF08\u6027\u683C\u3001\u89C6\u89D2\u3001\u5B57\u6570\u4E0A\u9650\u7B49\uFF0C\u4E0D\u5C5E\u4E8E\u4EFB\u52A1\u76EE\u6807\uFF09"));
-    this.globalRulesInput = el("textarea", {
-      class: "yc-textarea",
-      style: "min-height: 52px;",
-      placeholder: "\u4F8B\u5982\uFF1A\u6027\u683C\u51B7\u9759\u8C28\u614E\u3001\u5584\u7528\u89C2\u5BDF\u548C\u63D0\u95EE\uFF1B\u6BCF\u6B21\u8F93\u51FA\u63A7\u5236\u5728 100 \u5B57\u4EE5\u5185\uFF0C\u53EA\u5199\u5177\u4F53\u884C\u52A8\u4E0E\u5BF9\u8BDD\uFF0C\u4E0D\u8981\u5199\u5197\u957F\u5FC3\u7406\u72EC\u767D"
-    });
-    this.globalRulesInput.addEventListener("change", () => this.saveGlobalFromForm());
-    rulesField.append(this.globalRulesInput);
-    const personaToggle = el("label", { class: "yc-check" });
-    this.includePersonaCheck = el("input", { type: "checkbox" });
-    this.includePersonaCheck.addEventListener("change", () => this.saveGlobalFromForm());
-    personaToggle.append(this.includePersonaCheck, "\u6CE8\u5165\u73A9\u5BB6\u81EA\u5DF1\u7684\u89D2\u8272\u8BBE\u5B9A\uFF08\u9876\u90E8\u7B11\u8138 Persona\uFF09");
-    secRules.append(rulesField, personaToggle);
-    const secScope = el("section", { class: "yc-section" });
-    secScope.append(el("h3", { class: "yc-section-title" }, "\u4E0A\u4E0B\u6587\u53EF\u89C1\u8303\u56F4"));
-    const gridScope = el("div", { class: "yc-grid-2" });
-    const winField = el("label", { class: "yc-field" });
-    winField.append(el("span", { class: "yc-label" }, "\u53EF\u89C1\u6700\u8FD1\u697C\u6570 (1-200)"));
-    this.historyWindowInput = el("input", { class: "yc-input", type: "number", min: "1", max: "200" });
-    this.historyWindowInput.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    winField.append(this.historyWindowInput);
-    const maxField = el("label", { class: "yc-field" });
-    maxField.append(el("span", { class: "yc-label" }, "\u5355\u6761\u5B57\u6570\u4E0A\u9650 (0\u4E0D\u9650)"));
-    this.maxCharsInput = el("input", { class: "yc-input", type: "number", min: "0", max: "50000", step: "200" });
-    this.maxCharsInput.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    maxField.append(this.maxCharsInput);
-    gridScope.append(winField, maxField);
-    const roleField = el("label", { class: "yc-field" });
-    roleField.append(el("span", { class: "yc-label" }, "\u5305\u542B\u6D88\u606F\u89D2\u8272"));
-    this.roleFilterSelect = el("select", { class: "yc-select" });
-    this.roleFilterSelect.append(
-      el("option", { value: "all" }, "\u5168\u90E8\u6D88\u606F\uFF08\u7528\u6237 + \u89D2\u8272 + \u7CFB\u7EDF\uFF09"),
-      el("option", { value: "dialog" }, "\u4EC5\u5BF9\u8BDD\uFF08\u7528\u6237 + \u89D2\u8272\uFF09"),
-      el("option", { value: "assistant_only" }, "\u4EC5\u89D2\u8272\u56DE\u590D\uFF08assistant\uFF09")
-    );
-    this.roleFilterSelect.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    roleField.append(this.roleFilterSelect);
-    secScope.append(gridScope, roleField);
-    const secRegex = el("section", { class: "yc-section" });
-    secRegex.append(el("h3", { class: "yc-section-title" }, "\u6B63\u5219\u63D0\u53D6\u4E0E\u5B9E\u65F6\u9884\u89C8"));
-    const regexToggle = el("label", { class: "yc-check" });
-    this.regexEnabledCheck = el("input", { type: "checkbox" });
-    this.regexEnabledCheck.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    regexToggle.append(this.regexEnabledCheck, "\u542F\u7528\u6B63\u5219\u63D0\u53D6\uFF08\u5265\u79BB\u72B6\u6001\u680F / \u53D8\u91CF\u5757\uFF0C\u53EA\u4FDD\u7559\u6B63\u6587\uFF09");
-    secRegex.append(regexToggle);
-    this.regexFieldsWrap = el("div", { class: "yc-field yc-hidden", style: "gap:8px;" });
-    const scopeOnlyLabel = el("label", { class: "yc-check" });
-    this.regexAssistantOnlyCheck = el("input", { type: "checkbox" });
-    this.regexAssistantOnlyCheck.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    scopeOnlyLabel.append(this.regexAssistantOnlyCheck, "\u4EC5\u5BF9\u89D2\u8272\u56DE\u590D (assistant) \u5E94\u7528\u6B63\u5219\uFF08\u907F\u514D\u8BEF\u5220\u73A9\u5BB6\u53D1\u8A00\uFF09");
-    const patField = el("label", { class: "yc-field" });
-    patField.append(el("span", { class: "yc-label" }, "\u6B63\u5219\u8868\u8FBE\u5F0F\uFF08\u4F8B\u5982\uFF1A<content>([\\s\\S]*?)</content>\uFF09"));
-    this.regexPatternInput = el("input", {
-      class: "yc-input",
-      type: "text",
-      placeholder: "<content>([\\s\\S]*?)</content>"
-    });
-    const onRegexInputDebounced = () => {
-      if (this.regexDebounceTimer) clearTimeout(this.regexDebounceTimer);
-      this.regexDebounceTimer = setTimeout(() => {
-        this.saveGlobalFromForm();
-        this.updateRegexPreview();
-      }, 250);
     };
-    this.regexPatternInput.addEventListener("input", onRegexInputDebounced);
-    patField.append(this.regexPatternInput);
-    const regexGrid = el("div", { class: "yc-grid-2" });
-    const flagsField = el("label", { class: "yc-field" });
-    flagsField.append(el("span", { class: "yc-label" }, "Flags"));
-    this.regexFlagsInput = el("input", { class: "yc-input", type: "text", placeholder: "gs" });
-    this.regexFlagsInput.addEventListener("input", onRegexInputDebounced);
-    flagsField.append(this.regexFlagsInput);
-    const modeField = el("label", { class: "yc-field" });
-    modeField.append(el("span", { class: "yc-label" }, "\u63D0\u53D6\u5185\u5BB9"));
-    this.regexModeSelect = el("select", { class: "yc-select" });
-    this.regexModeSelect.append(
-      el("option", { value: "group1" }, "\u4F18\u5148\u7B2C 1 \u6355\u83B7\u7EC4"),
-      el("option", { value: "full_match" }, "\u6574\u6BB5\u5339\u914D\u7ED3\u679C")
-    );
-    this.regexModeSelect.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    modeField.append(this.regexModeSelect);
-    regexGrid.append(flagsField, modeField);
-    const noMatchField = el("label", { class: "yc-field" });
-    noMatchField.append(el("span", { class: "yc-label" }, "\u67D0\u6761\u6D88\u606F\u672A\u547D\u4E2D\u65F6"));
-    this.regexNoMatchSelect = el("select", { class: "yc-select" });
-    this.regexNoMatchSelect.append(
-      el("option", { value: "fallback_original" }, "\u4FDD\u7559\u8BE5\u6761\u539F\u6587"),
-      el("option", { value: "skip_message" }, "\u8DF3\u8FC7\u8BE5\u6761\u6D88\u606F")
-    );
-    this.regexNoMatchSelect.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    noMatchField.append(this.regexNoMatchSelect);
-    this.regexFieldsWrap.append(scopeOnlyLabel, patField, regexGrid, noMatchField);
-    secRegex.append(this.regexFieldsWrap);
-    const previewBox = el("div", { class: "yc-regex-preview-box" });
-    const previewHead = el("div", { class: "yc-box-head" });
-    this.regexStatusHint = el("span", { class: "yc-hint" }, "\u5B9E\u65F6\u63D0\u53D6\u9884\u89C8");
-    this.regexPreviewToggleBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u9884\u89C8\uFF1A\u63D0\u53D6\u540E");
-    this.regexPreviewToggleBtn.addEventListener("click", () => {
-      this.regexPreviewRaw = !this.regexPreviewRaw;
-      this.regexPreviewToggleBtn.textContent = this.regexPreviewRaw ? "\u9884\u89C8\uFF1A\u539F\u6587" : "\u9884\u89C8\uFF1A\u63D0\u53D6\u540E";
-      this.updateRegexPreview();
-    });
-    previewHead.append(this.regexStatusHint, this.regexPreviewToggleBtn);
-    this.regexPreviewListEl = el("div", { class: "yc-regex-preview-list" });
-    previewBox.append(previewHead, this.regexPreviewListEl);
-    secRegex.append(previewBox);
-    const secAutoOpt = el("section", { class: "yc-section" });
-    secAutoOpt.append(el("h3", { class: "yc-section-title" }, "\u9009\u9879\u76F4\u9009\uFF08\u547D\u4E2D\u5219\u8DF3\u8FC7\u73A9\u5BB6 AI \u76F4\u63A5\u53D1\u9001\uFF09"));
-    const autoOptToggle = el("label", { class: "yc-check" });
-    this.autoOptEnabledCheck = el("input", { type: "checkbox" });
-    this.autoOptEnabledCheck.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.updateAutoOptionPreview();
-    });
-    autoOptToggle.append(this.autoOptEnabledCheck, "\u542F\u7528\u9009\u9879\u76F4\u9009\uFF08\u672A\u547D\u4E2D\u65F6\u81EA\u52A8\u56DE\u9000\u81F3\u73A9\u5BB6 AI\uFF09");
-    secAutoOpt.append(autoOptToggle);
-    this.autoOptFieldsWrap = el("div", { class: "yc-field yc-hidden", style: "gap:8px;" });
-    const onAutoOptDebounced = () => {
-      if (this.regexDebounceTimer) clearTimeout(this.regexDebounceTimer);
-      this.regexDebounceTimer = setTimeout(() => {
-        this.saveGlobalFromForm();
-        this.updateAutoOptionPreview();
-      }, 250);
+    const nextList = existing ? this.globalSettings.savedProfiles.map((p) => p.id === id ? saved : p) : [...this.globalSettings.savedProfiles, saved];
+    this.updateGlobalSettings({ savedProfiles: nextList });
+    this.updateChatState({ activeProfileId: id });
+    this.renderSavedProfileDropdown();
+  }
+  handleDeleteProfile() {
+    const id = this.profileSelect.value;
+    if (!id) return;
+    const prof = this.globalSettings.savedProfiles.find((p) => p.id === id);
+    if (!prof) return;
+    if (!window.confirm(`\u786E\u5B9A\u5220\u9664\u6D4B\u8BD5\u65B9\u6848\u300C${prof.name}\u300D\u5417\uFF1F`)) return;
+    const nextList = this.globalSettings.savedProfiles.filter((p) => p.id !== id);
+    this.updateGlobalSettings({ savedProfiles: nextList });
+    if (this.chatState.activeProfileId === id) {
+      this.updateChatState({ activeProfileId: "" });
+    }
+    this.renderSavedProfileDropdown();
+  }
+  handleExportProfiles() {
+    const payload = {
+      version: "0.9.0",
+      exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      profiles: this.globalSettings.savedProfiles
     };
-    const blkField = el("label", { class: "yc-field" });
-    blkField.append(el("span", { class: "yc-label" }, "1. \u5B9A\u4F4D\u9009\u9879\u5757\u6B63\u5219\uFF08\u5982\uFF1A<options>([\\s\\S]*?)</options>\uFF09"));
-    this.autoOptBlockInput = el("input", {
-      class: "yc-input",
-      type: "text",
-      placeholder: "<options>([\\s\\S]*?)</options>"
-    });
-    this.autoOptBlockInput.addEventListener("input", onAutoOptDebounced);
-    blkField.append(this.autoOptBlockInput);
-    const itemField = el("label", { class: "yc-field" });
-    itemField.append(el("span", { class: "yc-label" }, "2. \u5B9A\u4F4D\u5355\u6761\u9009\u9879\u6B63\u5219\uFF08\u5982\uFF1A^\\s*\\d+[\\.\u3001\\)]\\s*(.+)$\uFF09"));
-    this.autoOptItemInput = el("input", {
-      class: "yc-input",
-      type: "text",
-      placeholder: "^\\s*\\d+[\\.\u3001\\)]\\s*(.+)$"
-    });
-    this.autoOptItemInput.addEventListener("input", onAutoOptDebounced);
-    itemField.append(this.autoOptItemInput);
-    const optModeGrid = el("div", { class: "yc-grid-2" });
-    const optModeField = el("label", { class: "yc-field" });
-    optModeField.append(el("span", { class: "yc-label" }, "3. \u9009\u62E9\u65B9\u5F0F"));
-    this.autoOptModeSelect = el("select", { class: "yc-select" });
-    this.autoOptModeSelect.append(
-      el("option", { value: "random" }, "\u968F\u673A\u9009\u62E9\u4E00\u4E2A\u9009\u9879"),
-      el("option", { value: "fixed" }, "\u56FA\u5B9A\u9009\u62E9\u7B2C N \u4E2A\u9009\u9879"),
-      el("option", { value: "cycle" }, "\u6309\u8F6E\u6B21\u987A\u5E8F\u8F6E\u9009 (1\u21922\u21923\u2026)")
-    );
-    this.autoOptModeSelect.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.autoOptFixedWrap.classList.toggle("yc-hidden", this.autoOptModeSelect.value !== "fixed");
-    });
-    optModeField.append(this.autoOptModeSelect);
-    this.autoOptFixedWrap = el("label", { class: "yc-field yc-hidden" });
-    this.autoOptFixedWrap.append(el("span", { class: "yc-label" }, "\u56FA\u5B9A\u5E8F\u53F7 (\u4ECE 1 \u5F00\u59CB)"));
-    this.autoOptFixedInput = el("input", { class: "yc-input", type: "number", min: "1", max: "50" });
-    this.autoOptFixedInput.addEventListener("change", () => this.saveGlobalFromForm());
-    this.autoOptFixedWrap.append(this.autoOptFixedInput);
-    optModeGrid.append(optModeField, this.autoOptFixedWrap);
-    const optPrevBox = el("div", { class: "yc-regex-preview-box" });
-    const optPrevHead = el("div", { class: "yc-box-head" });
-    this.autoOptPreviewStatus = el("span", { class: "yc-hint" }, "\u5B9E\u65F6\u9009\u9879\u89E3\u6790\u9884\u89C8");
-    const optRefreshBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0");
-    optRefreshBtn.addEventListener("click", () => this.updateAutoOptionPreview());
-    optPrevHead.append(this.autoOptPreviewStatus, optRefreshBtn);
-    this.autoOptPreviewList = el("div", { class: "yc-regex-preview-list" });
-    optPrevBox.append(optPrevHead, this.autoOptPreviewList);
-    this.autoOptFieldsWrap.append(blkField, itemField, optModeGrid, optPrevBox);
-    secAutoOpt.append(this.autoOptFieldsWrap);
-    const secEntries = el("section", { class: "yc-section" });
-    const entryHead = el("div", { class: "yc-section-head" });
-    entryHead.append(el("h3", { class: "yc-section-title" }, "\u53EF\u89C1\u4E16\u754C\u4E66\u6761\u76EE\uFF08\u4F18\u5148\u663E\u793A\u5F53\u524D\u7ED1\u5B9A\uFF09"));
-    const refreshBooksBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0");
-    refreshBooksBtn.addEventListener("click", () => {
-      this.entryCache.clear();
-      void this.refreshWorldbookCatalogAndSelection(true);
-    });
-    entryHead.append(refreshBooksBtn);
-    secEntries.append(entryHead);
-    const scopeToggle = el("label", { class: "yc-check" });
-    this.useChatEntriesCheck = el("input", { type: "checkbox" });
-    this.useChatEntriesCheck.addEventListener("change", () => {
-      this.saveChatFromForm();
-      this.renderEntryList();
-    });
-    scopeToggle.append(this.useChatEntriesCheck, "\u4EC5\u5BF9\u5F53\u524D\u804A\u5929\u5355\u72EC\u52FE\u9009\u4E16\u754C\u4E66\u6761\u76EE");
-    secEntries.append(scopeToggle);
-    const bookRow = el("div", { class: "yc-row-gap" });
-    this.bookSelect = el("select", { class: "yc-select", style: "flex:1;min-width:0;" });
-    this.bookSelect.addEventListener("change", () => {
-      this.activeBookName = this.bookSelect.value;
-      void this.ensureActiveBookLoaded();
-    });
-    const selectAllBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5168\u9009\u7B5B\u9009");
-    selectAllBtn.addEventListener("click", () => this.batchToggleFilteredEntries(true));
-    const clearBookBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6E05\u7A7A\u672C\u4E66");
-    clearBookBtn.addEventListener("click", () => this.batchToggleFilteredEntries(false));
-    const clearAllBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button", title: "\u6E05\u7A7A\u6240\u6709\u4E16\u754C\u4E66\u7684\u52FE\u9009\u6761\u76EE" }, "\u6E05\u7A7A\u5168\u90E8");
-    clearAllBtn.addEventListener("click", () => {
-      this.writeActiveEntriesMap({});
-      this.renderEntryList();
-    });
-    bookRow.append(this.bookSelect, selectAllBtn, clearBookBtn, clearAllBtn);
-    secEntries.append(bookRow);
-    this.entrySearchInput = el("input", {
-      class: "yc-input",
-      type: "search",
-      placeholder: "\u6309\u6761\u76EE\u540D\u6216\u5173\u952E\u8BCD\u641C\u7D22\uFF08\u5982\uFF1A\u96FE\u4EBA\u7684\u65B0\u5973\u738B\uFF09\u2026"
-    });
-    this.entrySearchInput.addEventListener("input", () => {
-      this.entrySearch = this.entrySearchInput.value.trim().toLowerCase();
-      this.renderEntryList();
-    });
-    secEntries.append(this.entrySearchInput);
-    this.entryListEl = el("div", { class: "yc-entry-list" });
-    this.entryCountHint = el("p", { class: "yc-hint" }, "\u5DF2\u52FE\u9009 0 \u6761");
-    const budgetField = el("label", { class: "yc-field" });
-    budgetField.append(el("span", { class: "yc-label" }, "\u53EF\u89C1\u4E16\u754C\u4E66\u603B\u5B57\u6570\u4E0A\u9650"));
-    this.loreBudgetInput = el("input", { class: "yc-input", type: "number", min: "500", max: "100000", step: "1000" });
-    this.loreBudgetInput.addEventListener("change", () => this.saveGlobalFromForm());
-    budgetField.append(this.loreBudgetInput);
-    secEntries.append(this.entryListEl, this.entryCountHint, budgetField);
-    const secVars = el("section", { class: "yc-section" });
-    secVars.append(el("h3", { class: "yc-section-title" }, "\u53EF\u9009\uFF1AMVU \u53D8\u91CF\u6CE8\u5165\u4E0E\u72B6\u6001\u5B88\u536B"));
-    const varPathField = el("label", { class: "yc-field" });
-    varPathField.append(el("span", { class: "yc-label" }, "\u989D\u5916\u6CE8\u5165\u53D8\u91CF\u8DEF\u5F84\uFF08\u6CE8\u5165\u5230 {{variables}}\uFF0C\u7559\u7A7A\u4E0D\u6CE8\u5165\uFF09"));
-    this.variablePathsInput = el("textarea", {
-      class: "yc-textarea",
-      style: "min-height: 44px;",
-      placeholder: "\u4F8B\u5982\uFF1Astat_data.\u4E8B\u4EF6.\u96FE\u4EBA\u65B0\u5973\u738B"
-    });
-    this.variablePathsInput.addEventListener("change", () => this.saveGlobalFromForm());
-    varPathField.append(this.variablePathsInput);
-    const varGuardGrid = el("div", { class: "yc-grid-2" });
-    const varStopField = el("label", { class: "yc-field" });
-    varStopField.append(el("span", { class: "yc-label" }, "\u53D8\u91CF\u505C\u6B62\u6761\u4EF6\uFF08\u53EF\u9009\uFF09"));
-    this.variableStopInput = el("input", {
-      class: "yc-input",
-      type: "text",
-      placeholder: "stat_data.\u4E8B\u4EF6.\u96FE\u4EBA\u65B0\u5973\u738B.\u9636\u6BB5 == \u7EC8\u5C40"
-    });
-    this.variableStopInput.addEventListener("change", () => this.saveGlobalFromForm());
-    varStopField.append(this.variableStopInput);
-    const stallField = el("label", { class: "yc-field" });
-    stallField.append(el("span", { class: "yc-label" }, "\u53D8\u91CF\u65E0\u53D8\u5316\u6682\u505C\u8F6E\u6570 (0\u5173)"));
-    this.stallLimitInput = el("input", { class: "yc-input", type: "number", min: "0", max: "50" });
-    this.stallLimitInput.addEventListener("change", () => this.saveGlobalFromForm());
-    stallField.append(this.stallLimitInput);
-    varGuardGrid.append(varStopField, stallField);
-    secVars.append(varPathField, varGuardGrid);
-    pane.append(secRules, secScope, secRegex, secAutoOpt, secEntries, secVars);
-    return pane;
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `yamadacoop-profiles-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
-  buildDryRunOverlay() {
-    const overlay = el("div", { class: "yc-dryrun-overlay yc-hidden" });
-    const header = el("header", { class: "yc-header" });
-    const title = el("span", { class: "yc-title" }, "Dry-Run Prompt \u9884\u89C8");
-    const actions = el("div", { class: "yc-row-gap" });
-    const copyBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u590D\u5236\u5168\u6587");
-    copyBtn.addEventListener("click", () => {
-      if (!this.lastDryRunText) return;
-      void navigator.clipboard?.writeText(this.lastDryRunText).then(
-        () => notifyToast("\u5DF2\u590D\u5236 Dry-Run Prompt", "success"),
-        () => notifyToast("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u4E2D\u590D\u5236", "error")
-      );
-    });
-    const closeBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u8FD4\u56DE");
-    closeBtn.addEventListener("click", () => overlay.classList.add("yc-hidden"));
-    actions.append(copyBtn, closeBtn);
-    header.append(title, actions);
-    this.dryRunStatsEl = el("div", { class: "yc-dryrun-stats" });
-    this.dryRunListEl = el("div", { class: "yc-dryrun-list" });
-    overlay.append(header, this.dryRunStatsEl, this.dryRunListEl);
-    this.dryRunOverlay = overlay;
-    return overlay;
-  }
-  // ==================== State Sync & Handlers ====================
-  applyEnabledState() {
-    const enabled = this.globalSettings.enabled;
-    if (!enabled) {
-      if (this.runner.getSnapshot().busy) {
-        this.runner.stop();
+  async handleImportProfiles() {
+    const file = this.importFileInput?.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const rawList = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.profiles) ? parsed.profiles : [];
+      const imported = normalizeSavedProfiles(rawList);
+      if (imported.length === 0) {
+        window.alert("\u672A\u5728 JSON \u6587\u4EF6\u4E2D\u627E\u5230\u6709\u6548\u7684\u6D4B\u8BD5\u65B9\u6848\u3002");
+        return;
       }
-      this.close();
-    }
-    if (this.launcher) {
-      this.launcher.classList.toggle("yc-hidden", !enabled || !this.globalSettings.showFloatingBall);
-      this.launcher.style.bottom = `${this.globalSettings.ballBottom}px`;
-      this.launcher.style.right = `${this.globalSettings.ballRight}px`;
+      const byName = new Map(this.globalSettings.savedProfiles.map((p) => [p.name, p]));
+      for (const p of imported) {
+        byName.set(p.name, p);
+      }
+      this.updateGlobalSettings({ savedProfiles: [...byName.values()] });
+      this.renderSavedProfileDropdown();
+      window.alert(`\u5DF2\u6210\u529F\u5BFC\u5165 ${imported.length} \u4E2A\u6D4B\u8BD5\u65B9\u6848\u3002`);
+    } catch (err) {
+      window.alert(`\u5BFC\u5165\u5931\u8D25\uFF1A${formatDetailedError(err)}`);
+    } finally {
+      if (this.importFileInput) this.importFileInput.value = "";
     }
   }
-  refreshApiCatalogs() {
-    this.presetNames = this.host.getPresetNames();
-    const profiles = this.host.getConnectionProfiles();
-    if (this.profileSelect) {
-      this.profileSelect.innerHTML = "";
-      if (profiles.length === 0) {
-        this.profileSelect.append(el("option", { value: "" }, "\u672A\u68C0\u6D4B\u5230\u53EF\u7528 Connection Profile"));
-      } else {
-        this.profileSelect.append(el("option", { value: "" }, "\u8BF7\u9009\u62E9 Connection Profile\u2026"));
-        for (const p of profiles) {
-          const label = p.model ? `${p.name} (${p.model})` : p.name;
-          this.profileSelect.append(el("option", { value: p.id }, label));
-        }
-      }
-    }
-    if (this.plannerPresetSelect) {
-      this.plannerPresetSelect.innerHTML = "";
-      this.plannerPresetSelect.append(el("option", { value: "profile_default" }, "\u4F7F\u7528 Profile \u7ED1\u5B9A\u9884\u8BBE"));
-      for (const name of this.presetNames) {
-        this.plannerPresetSelect.append(el("option", { value: name }, name));
-      }
-    }
-  }
-  async refreshWorldbookCatalogAndSelection(forceReload = false) {
-    this.worldbookNames = this.host.getWorldbookNames();
+  // ==================== Worldbook Picker ====================
+  async refreshWorldbookDropdown(autoSelectBound) {
+    const allNames = this.host.getWorldbookNames();
     this.boundWorldbooks = await this.host.getBoundWorldbooks();
-    if (!this.bookSelect) return;
-    this.bookSelect.innerHTML = "";
-    if (this.worldbookNames.length === 0 && this.boundWorldbooks.length === 0) {
-      this.bookSelect.append(el("option", { value: "" }, "\u5F53\u524D\u9152\u9986\u6CA1\u6709\u4E16\u754C\u4E66"));
-      this.activeBookName = "";
-      this.renderEntryList();
-      return;
-    }
-    const boundSet = new Set(this.boundWorldbooks.map((b) => b.name));
-    if (this.boundWorldbooks.length > 0) {
-      const boundGroup = el("optgroup", { label: "\u5F53\u524D\u7ED1\u5B9A\uFF08\u804A\u5929 / \u89D2\u8272 / \u5168\u5C40\uFF09" });
-      for (const b of this.boundWorldbooks) {
-        const tagText = b.tags.map((t) => BIND_TAG_LABELS[t]).join("\xB7");
-        boundGroup.append(el("option", { value: b.name }, `[${tagText}] ${b.name}`));
-      }
-      this.bookSelect.append(boundGroup);
-    }
-    const others = this.worldbookNames.filter((n) => !boundSet.has(n));
-    if (others.length > 0) {
-      const otherGroup = el("optgroup", { label: this.boundWorldbooks.length > 0 ? "\u5176\u4ED6\u5168\u90E8\u4E16\u754C\u4E66" : "\u5168\u90E8\u4E16\u754C\u4E66" });
-      for (const name of others) {
-        otherGroup.append(el("option", { value: name }, name));
-      }
-      this.bookSelect.append(otherGroup);
-    }
-    const allValid = /* @__PURE__ */ new Set([...boundSet, ...others]);
-    if (!this.activeBookName || !allValid.has(this.activeBookName)) {
-      this.activeBookName = this.boundWorldbooks[0]?.name ?? others[0] ?? "";
-    }
-    this.bookSelect.value = this.activeBookName;
-    await this.ensureActiveBookLoaded(forceReload);
-  }
-  syncSettingsToForm() {
-    const g = this.globalSettings;
-    const c = this.chatState;
-    const eff = resolveEffectiveRunConfig(g, c);
-    this.taskInput.value = c.task;
-    this.roundsInput.value = String(eff.rounds);
-    this.enableAiStopCheck.checked = g.enableAiStop;
-    this.stopRegexInput.value = c.stopRegex;
-    this.renderSavedProfilesSelect();
-    this.globalRulesInput.value = g.promptTemplates.globalRules;
-    this.includePersonaCheck.checked = g.promptTemplates.includePersona;
-    this.historyWindowInput.value = String(g.contextFilter.historyWindow);
-    this.roleFilterSelect.value = g.contextFilter.roleFilter;
-    this.maxCharsInput.value = String(g.contextFilter.maxCharsPerMessage);
-    this.regexEnabledCheck.checked = g.contextFilter.regexEnabled;
-    this.regexAssistantOnlyCheck.checked = g.contextFilter.regexApplyScope === "assistant_only";
-    this.regexPatternInput.value = g.contextFilter.regexPattern;
-    this.regexFlagsInput.value = g.contextFilter.regexFlags;
-    this.regexModeSelect.value = g.contextFilter.regexMode;
-    this.regexNoMatchSelect.value = g.contextFilter.regexNoMatch;
-    this.regexFieldsWrap.classList.toggle("yc-hidden", !g.contextFilter.regexEnabled);
-    this.autoOptEnabledCheck.checked = g.autoOption.enabled;
-    this.autoOptBlockInput.value = g.autoOption.blockPattern;
-    this.autoOptItemInput.value = g.autoOption.itemPattern;
-    this.autoOptModeSelect.value = g.autoOption.selectMode;
-    this.autoOptFixedInput.value = String(g.autoOption.fixedIndex);
-    this.autoOptFieldsWrap.classList.toggle("yc-hidden", !g.autoOption.enabled);
-    this.autoOptFixedWrap.classList.toggle("yc-hidden", g.autoOption.selectMode !== "fixed");
-    this.useChatEntriesCheck.checked = c.useCustomEntries;
-    this.loreBudgetInput.value = String(g.loreBudgetChars);
-    this.variablePathsInput.value = g.variablePaths;
-    this.variableStopInput.value = g.variableStopExpr;
-    this.stallLimitInput.value = String(g.stallLimitRounds);
-    if (this.enabledMasterCheck) {
-      this.enabledMasterCheck.checked = g.enabled;
-    }
-    if (this.apiModeSelect) {
-      this.apiModeSelect.value = g.plannerApiMode;
-      this.profileSelect.value = g.connectionProfileId;
-      this.apiUrlInput.value = g.customApi.apiUrl;
-      this.apiKeyInput.value = g.customApi.apiKey;
-      this.apiModelInput.value = g.customApi.model;
-      this.plannerPresetModeSelect.value = g.plannerPresetMode;
-      this.plannerPresetSelect.value = g.plannerPresetName === "profile_default" || this.presetNames.includes(g.plannerPresetName) ? g.plannerPresetName : "profile_default";
-      this.apiMaxTokensInput.value = String(g.plannerSampling.maxTokens);
-      this.apiTempInput.value = g.plannerSampling.temperature !== null ? String(g.plannerSampling.temperature) : "";
-      this.apiTopPInput.value = g.plannerSampling.topP !== null ? String(g.plannerSampling.topP) : "";
-      this.apiFreqPenInput.value = g.plannerSampling.frequencyPenalty !== null ? String(g.plannerSampling.frequencyPenalty) : "";
-      this.apiPresPenInput.value = g.plannerSampling.presencePenalty !== null ? String(g.plannerSampling.presencePenalty) : "";
-      this.roundDelayInput.value = String(g.roundDelaySec);
-      this.waitForMvuCheck.checked = g.waitForMvu;
-      this.mvuTimeoutInput.value = String(g.mvuWaitTimeoutSec);
-      this.maxRetriesInput.value = String(g.maxRetries);
-      this.retryDelayInput.value = String(g.retryDelaySec);
-      this.showBallCheck.checked = g.showFloatingBall;
-      this.toggleApiModeSections(g.plannerApiMode);
-      this.includeCharCardCheck.checked = g.promptTemplates.includeCharCard;
-      this.systemPromptInput.value = g.promptTemplates.systemTemplate;
-      this.turnPromptInput.value = g.promptTemplates.turnTemplate;
-      this.defaultTaskInput.value = g.defaultTask;
-    }
-    this.renderEntryList();
-  }
-  toggleApiModeSections(mode) {
-    this.profileWrap?.classList.toggle("yc-hidden", mode !== "profile");
-    this.customApiWrap?.classList.toggle("yc-hidden", mode !== "custom");
-    const pMode = this.plannerPresetModeSelect?.value || this.globalSettings.plannerPresetMode;
-    this.plannerMinimalWrap?.classList.toggle("yc-hidden", mode === "tavern" || pMode !== "minimal");
-    this.plannerExistingWrap?.classList.toggle("yc-hidden", mode === "tavern" || pMode !== "existing");
-  }
-  saveGlobalFromForm() {
-    const next = {
-      ...this.globalSettings,
-      enabled: this.enabledMasterCheck ? this.enabledMasterCheck.checked : this.globalSettings.enabled,
-      enableAiStop: this.enableAiStopCheck ? this.enableAiStopCheck.checked : this.globalSettings.enableAiStop,
-      loreBudgetChars: Number(this.loreBudgetInput.value) || 12e3,
-      variablePaths: this.variablePathsInput.value,
-      variableStopExpr: this.variableStopInput.value,
-      stallLimitRounds: Number(this.stallLimitInput.value) || 0,
-      contextFilter: {
-        historyWindow: Number(this.historyWindowInput.value) || 20,
-        roleFilter: this.roleFilterSelect.value,
-        maxCharsPerMessage: Number(this.maxCharsInput.value) || 0,
-        regexEnabled: this.regexEnabledCheck.checked,
-        regexApplyScope: this.regexAssistantOnlyCheck.checked ? "assistant_only" : "all",
-        regexPattern: this.regexPatternInput.value,
-        regexFlags: this.regexFlagsInput.value || "gs",
-        regexMode: this.regexModeSelect.value,
-        regexNoMatch: this.regexNoMatchSelect.value
-      },
-      autoOption: {
-        enabled: this.autoOptEnabledCheck.checked,
-        blockPattern: this.autoOptBlockInput.value,
-        itemPattern: this.autoOptItemInput.value,
-        selectMode: this.autoOptModeSelect.value,
-        fixedIndex: Number(this.autoOptFixedInput.value) || 1
-      },
-      promptTemplates: {
-        ...this.globalSettings.promptTemplates,
-        globalRules: this.globalRulesInput.value,
-        includePersona: this.includePersonaCheck.checked
-      }
-    };
-    if (this.apiModeSelect) {
-      const parseOpt = (v) => v.trim() === "" ? null : Number(v);
-      next.plannerApiMode = this.apiModeSelect.value;
-      next.connectionProfileId = this.profileSelect.value;
-      next.plannerPresetMode = this.plannerPresetModeSelect.value;
-      next.plannerPresetName = this.plannerPresetSelect.value || "profile_default";
-      next.plannerSampling = {
-        maxTokens: Number(this.apiMaxTokensInput.value) || 2048,
-        temperature: parseOpt(this.apiTempInput.value),
-        topP: parseOpt(this.apiTopPInput.value),
-        frequencyPenalty: parseOpt(this.apiFreqPenInput.value),
-        presencePenalty: parseOpt(this.apiPresPenInput.value)
-      };
-      next.customApi = {
-        apiUrl: this.apiUrlInput.value.trim(),
-        apiKey: this.apiKeyInput.value,
-        model: this.apiModelInput.value.trim(),
-        maxTokens: next.plannerSampling.maxTokens,
-        temperature: next.plannerSampling.temperature ?? 0.7
-      };
-      next.replyPreset = "in_use";
-      next.roundDelaySec = Number(this.roundDelayInput.value) || 0;
-      next.waitForMvu = this.waitForMvuCheck.checked;
-      next.mvuWaitTimeoutSec = Number(this.mvuTimeoutInput.value) || 45;
-      next.maxRetries = Number(this.maxRetriesInput.value);
-      next.retryDelaySec = Number(this.retryDelayInput.value) || 3;
-      next.showFloatingBall = this.showBallCheck.checked;
-      next.promptTemplates = {
-        ...next.promptTemplates,
-        includeCharCard: this.includeCharCardCheck.checked,
-        systemTemplate: this.systemPromptInput.value,
-        turnTemplate: this.turnPromptInput.value
-      };
-      next.defaultTask = this.defaultTaskInput.value;
-    }
-    this.globalSettings = this.host.writeGlobalSettings(next);
-    this.regexFieldsWrap.classList.toggle("yc-hidden", !this.globalSettings.contextFilter.regexEnabled);
-    this.autoOptFieldsWrap.classList.toggle("yc-hidden", !this.globalSettings.autoOption.enabled);
-    this.autoOptFixedWrap.classList.toggle("yc-hidden", this.globalSettings.autoOption.selectMode !== "fixed");
-    this.toggleApiModeSections(this.globalSettings.plannerApiMode);
-  }
-  saveChatFromForm() {
-    this.chatState = this.host.writeChatState({
-      ...this.chatState,
-      task: this.taskInput.value,
-      stopRegex: this.stopRegexInput.value.trim(),
-      useCustomEntries: this.useChatEntriesCheck ? this.useChatEntriesCheck.checked : this.chatState.useCustomEntries
-    });
-  }
-  updateRegexPreview() {
-    if (!this.regexPreviewListEl) return;
-    const raw = this.host.getRecentMessages(this.globalSettings.contextFilter.historyWindow);
-    const res = filterContextMessages(raw, this.globalSettings.contextFilter);
-    if (res.regexError) {
-      this.regexStatusHint.className = "yc-hint yc-hint-error";
-      this.regexStatusHint.textContent = `\u6B63\u5219\u8BED\u6CD5\u9519\u8BEF\uFF1A${res.regexError}`;
-      this.regexPreviewListEl.innerHTML = "";
-      this.regexPreviewListEl.append(el("div", { class: "yc-empty" }, "\u8BF7\u4FEE\u6B63\u6B63\u5219\u8868\u8FBE\u5F0F\u540E\u518D\u9884\u89C8"));
-      return;
-    }
-    this.regexStatusHint.className = "yc-hint";
-    this.regexStatusHint.textContent = `\u4FDD\u7559 ${res.keptCount} \u6761 / \u8DF3\u8FC7 ${res.skippedCount} \u6761 \xB7 ${res.totalChars} \u5B57`;
-    const displayList = this.regexPreviewRaw ? raw.filter((m) => !m.isHidden && m.message.trim()) : res.messages;
-    this.regexPreviewListEl.innerHTML = "";
-    if (displayList.length === 0) {
-      this.regexPreviewListEl.append(
-        el("div", { class: "yc-empty" }, this.regexPreviewRaw ? "\u6682\u65E0\u804A\u5929\u8BB0\u5F55" : "\u5F53\u524D\u6B63\u5219\u672A\u63D0\u53D6\u5230\u4EFB\u4F55\u5185\u5BB9")
-      );
-      return;
-    }
-    for (const msg of displayList) {
-      const card = el("article", { class: "yc-msg", "data-role": msg.role });
-      card.append(
-        el("div", { class: "yc-msg-name" }, `${msg.name} (${msg.message.length}\u5B57)`),
-        el("div", { class: "yc-msg-text" }, msg.message)
-      );
-      this.regexPreviewListEl.append(card);
-    }
-    this.regexPreviewListEl.scrollTop = this.regexPreviewListEl.scrollHeight;
-  }
-  updateAutoOptionPreview() {
-    if (!this.autoOptPreviewList || !this.globalSettings.autoOption.enabled) return;
-    const raw = this.host.getRecentMessages(6);
-    const lastAssistant = [...raw].reverse().find((m) => m.role === "assistant");
-    this.autoOptPreviewList.innerHTML = "";
-    if (!lastAssistant) {
-      this.autoOptPreviewStatus.className = "yc-hint";
-      this.autoOptPreviewStatus.textContent = "\u6682\u65E0\u89D2\u8272\u56DE\u590D\u53EF\u4F9B\u9884\u89C8";
-      this.autoOptPreviewList.append(el("div", { class: "yc-empty" }, "\u6682\u65E0\u89D2\u8272\u56DE\u590D"));
-      return;
-    }
-    const res = extractAutoOptions(lastAssistant.message, this.globalSettings.autoOption);
-    if (res.error) {
-      this.autoOptPreviewStatus.className = "yc-hint yc-hint-error";
-      this.autoOptPreviewStatus.textContent = res.error;
-      this.autoOptPreviewList.append(el("div", { class: "yc-empty" }, "\u8BF7\u4FEE\u6B63\u6B63\u5219\u8868\u8FBE\u5F0F"));
-      return;
-    }
-    this.autoOptPreviewStatus.className = "yc-hint";
-    if (!res.matchedBlock) {
-      this.autoOptPreviewStatus.textContent = "\u6700\u65B0\u56DE\u590D\u672A\u547D\u4E2D\u5B9A\u4F4D\u5757\uFF08\u5C06\u56DE\u9000\u73A9\u5BB6 AI\uFF09";
-      this.autoOptPreviewList.append(el("div", { class: "yc-empty" }, "\u672A\u547D\u4E2D\u9009\u9879\u5757"));
-      return;
-    }
-    if (res.options.length === 0) {
-      this.autoOptPreviewStatus.textContent = "\u5DF2\u547D\u4E2D\u9009\u9879\u5757\uFF0C\u4F46\u672A\u63D0\u53D6\u5230\u4EFB\u4F55\u9009\u9879";
-      this.autoOptPreviewList.append(el("div", { class: "yc-empty" }, "\u672A\u63D0\u53D6\u5230\u9009\u9879\uFF0C\u8BF7\u68C0\u67E5\u7B2C 2 \u6761\u6B63\u5219"));
-      return;
-    }
-    this.autoOptPreviewStatus.textContent = `\u5DF2\u89E3\u6790\u51FA ${res.options.length} \u4E2A\u9009\u9879\uFF08\u5C06\u8DF3\u8FC7\u73A9\u5BB6 AI\uFF09`;
-    res.options.forEach((opt, idx) => {
-      const card = el("article", { class: "yc-msg", "data-role": "user" });
-      card.append(
-        el("div", { class: "yc-msg-name" }, `\u9009\u9879 #${idx + 1}`),
-        el("div", { class: "yc-msg-text" }, opt)
-      );
-      this.autoOptPreviewList.append(card);
-    });
-  }
-  async ensureActiveBookLoaded(force = false) {
-    if (!this.entryListEl) return;
-    const bookName = this.activeBookName;
-    if (!bookName) {
-      this.renderEntryList();
-      return;
-    }
-    if (!force && this.entryCache.has(bookName)) {
-      this.renderEntryList();
-      return;
-    }
-    this.entryListEl.innerHTML = "";
-    this.entryListEl.append(el("div", { class: "yc-empty" }, "\u6B63\u5728\u52A0\u8F7D\u4E16\u754C\u4E66\u6761\u76EE\u2026"));
-    try {
-      const raw = await this.host.loadWorldbook(bookName);
-      this.entryCache.set(bookName, summarizeWorldbookEntries(raw ?? []));
-    } catch {
-      this.entryCache.set(bookName, []);
-    }
-    this.renderEntryList();
-  }
-  getActiveEntriesMap() {
-    return this.chatState.useCustomEntries ? this.chatState.selectedEntries : this.globalSettings.selectedEntries;
-  }
-  writeActiveEntriesMap(next) {
-    if (this.chatState.useCustomEntries) {
-      this.chatState = this.host.writeChatState({ ...this.chatState, selectedEntries: next });
-    } else {
-      this.globalSettings = this.host.writeGlobalSettings({ ...this.globalSettings, selectedEntries: next });
-    }
-  }
-  getFilteredBookEntries() {
-    const entries = this.entryCache.get(this.activeBookName) ?? [];
-    if (!this.entrySearch) return entries;
-    return entries.filter(
-      (e) => e.title.toLowerCase().includes(this.entrySearch) || e.keysPreview.toLowerCase().includes(this.entrySearch)
-    );
-  }
-  batchToggleFilteredEntries(select) {
-    if (!this.activeBookName) return;
-    const currentMap = { ...this.getActiveEntriesMap() };
-    const existing = new Set(currentMap[this.activeBookName] ?? []);
-    if (select) {
-      for (const item of this.getFilteredBookEntries()) {
-        existing.add(item.id);
-      }
-      currentMap[this.activeBookName] = [...existing];
-    } else {
-      delete currentMap[this.activeBookName];
-    }
-    this.writeActiveEntriesMap(currentMap);
-    this.renderEntryList();
-  }
-  renderEntryList() {
-    if (!this.entryListEl) return;
-    const map = this.getActiveEntriesMap();
-    const selectedSet = new Set(map[this.activeBookName] ?? []);
-    const entries = this.getFilteredBookEntries();
-    this.entryListEl.innerHTML = "";
-    if (!this.activeBookName) {
-      this.entryListEl.append(el("div", { class: "yc-empty" }, "\u672A\u9009\u62E9\u4E16\u754C\u4E66"));
-    } else if (entries.length === 0) {
-      this.entryListEl.append(el("div", { class: "yc-empty" }, "\u5F53\u524D\u4E16\u754C\u4E66\u6CA1\u6709\u5339\u914D\u6761\u76EE"));
-    } else {
-      for (const item of entries) {
-        const row = el("label", { class: "yc-entry-item yc-check" });
-        const cb = el("input", { type: "checkbox" });
-        cb.checked = selectedSet.has(item.id);
-        cb.addEventListener("change", () => {
-          const nextMap = { ...this.getActiveEntriesMap() };
-          const nextSet = new Set(nextMap[this.activeBookName] ?? []);
-          if (cb.checked) nextSet.add(item.id);
-          else nextSet.delete(item.id);
-          if (nextSet.size > 0) nextMap[this.activeBookName] = [...nextSet];
-          else delete nextMap[this.activeBookName];
-          this.writeActiveEntriesMap(nextMap);
-          this.renderEntryList();
-        });
-        const meta = el("div", { class: "yc-entry-meta" });
-        const titleRow = el("div", { class: "yc-entry-title-row" });
-        const badgePrefix = item.disabled ? "[\u7981] " : item.constant ? "[\u5E38] " : "";
-        titleRow.append(
-          el("span", { class: "yc-entry-title", title: item.title }, `${badgePrefix}${item.title}`),
-          el("span", { class: "yc-entry-size" }, `${item.charCount}\u5B57`)
-        );
-        meta.append(titleRow);
-        if (item.keysPreview) {
-          meta.append(el("span", { class: "yc-entry-keys", title: item.keysPreview }, `\u5173\u952E\u8BCD\uFF1A${item.keysPreview}`));
-        }
-        row.append(cb, meta);
-        this.entryListEl.append(row);
-      }
-    }
-    const totalSelected = countSelectedEntries(map);
-    const scope = this.chatState.useCustomEntries ? "\u672C\u804A\u5929\u72EC\u7ACB\u914D\u7F6E" : "\u5168\u5C40\u9ED8\u8BA4\u914D\u7F6E";
-    const breakdown = Object.entries(map).filter(([, ids]) => ids.length > 0).map(([book, ids]) => `${book}(${ids.length})`).join("\u3001");
-    this.entryCountHint.textContent = breakdown ? `\u5DF2\u52FE\u9009 ${totalSelected} \u6761\uFF08${scope}\uFF09\uFF1A${breakdown}` : `\u5DF2\u52FE\u9009 0 \u6761\uFF08${scope}\uFF09\uFF1B\u4EC5\u4F5C\u4E3A\u6D4B\u8BD5 AI \u53EF\u89C1\u8D44\u6599\uFF0C\u4E0D\u6539\u89D2\u8272\u5361\u7ED1\u5B9A\u3002`;
-  }
-  async handleSelfUpdate(btn) {
-    btn.disabled = true;
-    const origText = btn.textContent;
-    btn.textContent = "\u66F4\u65B0\u4E2D\u2026";
-    try {
-      const res = await this.host.updateSelfExtension();
-      if (res.isUpToDate) {
-        notifyToast("YamadaCoop \u5DF2\u662F\u6700\u65B0\u7248\u672C", "success");
+    const boundMap = new Map(this.boundWorldbooks.map((b) => [b.name, b.tags]));
+    const boundOptions = [];
+    const otherOptions = [];
+    for (const name of allNames) {
+      const tags = boundMap.get(name);
+      if (tags && tags.length > 0) {
+        const tagText = tags.map((t) => `[${BIND_TAG_LABELS[t]}]`).join("");
+        boundOptions.push(`<option value="${escapeHtml(name)}">${escapeHtml(`${tagText} ${name}`)}</option>`);
       } else {
-        const hash = res.shortCommitHash ? ` (${res.shortCommitHash})` : "";
-        notifyToast(`\u5DF2\u66F4\u65B0\u5230\u6700\u65B0\u7248${hash}\uFF0C\u8BF7\u5237\u65B0\u9875\u9762\u751F\u6548`, "success");
-        if (window.confirm(`YamadaCoop \u5DF2\u66F4\u65B0\u5230\u6700\u65B0\u7248${hash}\uFF0C\u662F\u5426\u7ACB\u5373\u5237\u65B0\u9875\u9762\u751F\u6548\uFF1F`)) {
-          window.location.reload();
-        }
+        otherOptions.push(`<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      notifyToast(`\u66F4\u65B0\u5931\u8D25\uFF1A${msg}`, "error");
-    } finally {
-      btn.disabled = false;
-      btn.textContent = origText;
     }
-  }
-  async handleTestApi() {
-    this.saveGlobalFromForm();
-    this.testApiBtn.disabled = true;
-    this.testApiResult.className = "yc-hint";
-    this.testApiResult.textContent = "\u6D4B\u8BD5\u4E2D\u2026";
-    this.testApiResult.title = "";
-    try {
-      const reply = await this.host.testPlannerConnection(this.globalSettings);
-      this.testApiResult.textContent = `\u6210\u529F\uFF1A${reply}`;
-      this.testApiResult.title = reply;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.testApiResult.className = "yc-hint yc-hint-error";
-      this.testApiResult.textContent = `\u5931\u8D25\uFF1A${msg}`;
-      this.testApiResult.title = msg;
-    } finally {
-      this.testApiBtn.disabled = false;
+    let html = `<option value="">\uFF08\u9009\u62E9\u4E16\u754C\u4E66\uFF09</option>`;
+    if (boundOptions.length > 0) {
+      html += `<optgroup label="\u5F53\u524D\u7ED1\u5B9A\u4E16\u754C\u4E66">${boundOptions.join("")}</optgroup>`;
     }
-  }
-  refreshChatView() {
-    const charCtx = this.host.getCharacterContext();
-    this.subtitleEl.textContent = charCtx ? `${charCtx.characterName} \xB7 \u73A9\u5BB6\uFF1A${charCtx.userName}` : "\u672A\u6253\u5F00\u89D2\u8272\u6216\u7FA4\u804A";
-    const raw = this.host.getRecentMessages(this.globalSettings.contextFilter.historyWindow);
-    const list = this.globalSettings.contextFilter.regexEnabled ? filterContextMessages(raw, this.globalSettings.contextFilter).messages : raw.filter((m) => !m.isHidden && m.message.trim());
-    this.renderMessages(list);
-  }
-  renderMessages(messages) {
-    this.historyEl.innerHTML = "";
-    if (messages.length === 0) {
-      this.historyEl.append(el("div", { class: "yc-empty" }, "\u6682\u65E0\u804A\u5929\u8BB0\u5F55"));
-      return;
+    if (otherOptions.length > 0) {
+      html += `<optgroup label="\u5168\u90E8\u4E16\u754C\u4E66">${otherOptions.join("")}</optgroup>`;
     }
-    for (const msg of messages) {
-      const card = el("article", { class: "yc-msg", "data-role": msg.role });
-      card.append(
-        el("div", { class: "yc-msg-name" }, msg.name),
-        el("div", { class: "yc-msg-text" }, msg.message)
-      );
-      this.historyEl.append(card);
+    this.wbSelect.innerHTML = html;
+    let target = this.currentWorldbook;
+    if ((!target || !allNames.includes(target)) && autoSelectBound) {
+      const firstSelectedBook = Object.keys(this.chatState.aiContext.selectedEntries)[0];
+      target = (firstSelectedBook && allNames.includes(firstSelectedBook) ? firstSelectedBook : "") || this.boundWorldbooks[0]?.name || "";
     }
-    this.historyEl.scrollTop = this.historyEl.scrollHeight;
-  }
-  updateRunButtonLabel() {
-    if (this.runner.getSnapshot().busy) {
-      this.runBtn.textContent = "\u8FD0\u884C\u4E2D\u2026";
-      return;
-    }
-    this.runBtn.textContent = this.manualInput.value.trim() ? "\u53D1\u9001\u4E00\u8F6E" : "\u5F00\u59CB\u4EFB\u52A1";
-  }
-  applyRunnerSnapshot(snap) {
-    if (this.launcher) {
-      this.launcher.setAttribute("data-busy", String(snap.busy));
-    }
-    this.runBtn.disabled = snap.busy;
-    this.roundsInput.disabled = snap.busy;
-    this.stopBtn.classList.toggle("yc-hidden", !snap.busy);
-    this.stopBtn.disabled = snap.phase === "stopping";
-    this.updateRunButtonLabel();
-    if (snap.busy) {
-      this.badgeEl.setAttribute("data-state", "busy");
-      this.badgeEl.textContent = snap.totalRounds > 0 ? `\u7B2C ${Math.max(1, snap.currentRound)}/${snap.totalRounds} \u8F6E` : "\u8FD0\u884C\u4E2D";
-    } else if (snap.phase === "error") {
-      this.badgeEl.setAttribute("data-state", "error");
-      this.badgeEl.textContent = "\u51FA\u9519";
+    this.wbSelect.value = target;
+    if (target) {
+      await this.loadSelectedWorldbook(target);
     } else {
-      this.badgeEl.setAttribute("data-state", "idle");
-      this.badgeEl.textContent = snap.matchedStopRegex ? "\u547D\u4E2D\u505C\u6B62" : "\u5C31\u7EEA";
-    }
-    this.statusBar.setAttribute("data-error", String(snap.phase === "error"));
-    this.statusBar.textContent = snap.statusText || "\u5C31\u7EEA";
-    this.statusBar.title = snap.statusText || "";
-    this.updateTimerDisplay(snap);
-    if (snap.busy && !this.timerInterval) {
-      this.timerInterval = setInterval(() => this.updateTimerDisplay(this.runner.getSnapshot()), 1e3);
-    } else if (!snap.busy && this.timerInterval) {
-      clearInterval(this.timerInterval);
-      this.timerInterval = null;
-    }
-    if (snap.phase === "waiting_reply" || snap.phase === "idle") {
-      this.refreshChatView();
+      this.currentWorldbook = "";
+      this.currentWorldbookEntries = [];
+      this.renderWorldbookEntries();
     }
   }
-  formatElapsed(ms) {
-    const totalSec = Math.max(0, Math.floor(ms / 1e3));
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor(totalSec % 3600 / 60);
-    const s = totalSec % 60;
-    const pad = (n) => String(n).padStart(2, "0");
-    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
-  }
-  updateTimerDisplay(snap) {
-    if (!this.timerEl) return;
-    if (!snap.startedAt) {
-      this.timerEl.classList.add("yc-hidden");
+  async loadSelectedWorldbook(name) {
+    this.currentWorldbook = name;
+    if (!name) {
+      this.currentWorldbookEntries = [];
+      this.renderWorldbookEntries();
       return;
     }
-    const end = snap.busy ? Date.now() : snap.finishedAt ?? Date.now();
-    const elapsedStr = this.formatElapsed(end - snap.startedAt);
-    const avgStr = snap.avgRoundMs ? ` \xB7 \u5747${(snap.avgRoundMs / 1e3).toFixed(1)}s` : "";
-    this.timerEl.textContent = `${elapsedStr}${avgStr}`;
-    this.timerEl.classList.remove("yc-hidden");
-  }
-  renderLogs() {
-    if (!this.logListEl) return;
-    const logs = this.cachedLogs;
-    if (this.runnerTabLogsBtn) {
-      this.runnerTabLogsBtn.textContent = logs.length > 0 ? `\u65E5\u5FD7 (${logs.length})` : "\u65E5\u5FD7";
+    this.wbListEl.innerHTML = `<div class="yc-empty">\u6B63\u5728\u52A0\u8F7D\u300C${escapeHtml(name)}\u300D\u2026</div>`;
+    try {
+      const raw = await this.host.loadWorldbook(name);
+      this.currentWorldbookEntries = raw ? summarizeWorldbookEntries(raw) : [];
+    } catch {
+      this.currentWorldbookEntries = [];
     }
-    const snap = this.runner.getSnapshot();
-    const avgHint = snap.avgRoundMs ? ` \xB7 \u5747 ${(snap.avgRoundMs / 1e3).toFixed(1)}s/\u8F6E` : "";
-    this.logSummaryEl.textContent = `\u5171 ${logs.length} \u6761\u8BB0\u5F55${avgHint}`;
-    this.logListEl.innerHTML = "";
-    if (logs.length === 0) {
-      this.logListEl.append(el("div", { class: "yc-empty" }, "\u6682\u65E0\u8FD0\u884C\u65E5\u5FD7\uFF0C\u5F00\u59CB\u4EFB\u52A1\u540E\u5C06\u81EA\u52A8\u8BB0\u5F55\u6BCF\u8F6E\u8017\u65F6\u4E0E\u4E8B\u4EF6"));
+    this.renderWorldbookEntries();
+  }
+  renderWorldbookEntries() {
+    if (!this.currentWorldbook) {
+      this.wbListEl.innerHTML = `<div class="yc-empty">\u8BF7\u5148\u5728\u4E0A\u65B9\u9009\u62E9\u4E00\u672C\u4E16\u754C\u4E66</div>`;
       return;
     }
-    for (const item of logs) {
-      const row = el("div", { class: "yc-log-item", "data-level": item.level });
-      const ts = new Date(item.timestamp).toTimeString().slice(0, 8);
-      const dur = item.durationMs !== void 0 ? `${(item.durationMs / 1e3).toFixed(1)}s` : "";
-      const meta = el("div", { class: "yc-log-meta" });
-      meta.append(
-        el("span", void 0, `${ts}${item.round > 0 ? ` \xB7 \u7B2C ${item.round} \u8F6E` : ""}`),
-        el("span", void 0, dur)
-      );
-      row.append(meta, el("div", void 0, item.message));
-      this.logListEl.append(row);
+    const q = this.worldbookSearch;
+    const filtered = q ? this.currentWorldbookEntries.filter(
+      (e) => e.title.toLowerCase().includes(q) || e.keysPreview.toLowerCase().includes(q)
+    ) : this.currentWorldbookEntries;
+    if (filtered.length === 0) {
+      this.wbListEl.innerHTML = `<div class="yc-empty">\u6CA1\u6709\u5339\u914D\u7684\u4E16\u754C\u4E66\u6761\u76EE</div>`;
+      return;
     }
-    this.logListEl.scrollTop = this.logListEl.scrollHeight;
-  }
-  async handleDryRun() {
-    this.saveChatFromForm();
-    const rounds = Math.max(1, Math.min(500, Math.round(Number(this.roundsInput.value) || 1)));
-    const result = await this.runner.buildDryRun({
-      rounds,
-      globalSettings: this.globalSettings,
-      chatState: this.chatState
+    const selectedIds = new Set(this.chatState.aiContext.selectedEntries[this.currentWorldbook] ?? []);
+    this.wbListEl.innerHTML = filtered.map(
+      (e) => `
+      <label class="yc-entry-item">
+        <input type="checkbox" data-wb-entry="${escapeHtml(e.id)}" ${selectedIds.has(e.id) ? "checked" : ""} />
+        <div class="yc-entry-meta">
+          <div class="yc-entry-title-row">
+            <span class="yc-entry-title">${escapeHtml(e.title)}${e.disabled ? "\uFF08\u5DF2\u7981\u7528\uFF09" : ""}</span>
+            <span class="yc-entry-size">${e.charCount} \u5B57</span>
+          </div>
+          ${e.keysPreview ? `<div class="yc-entry-keys">${escapeHtml(e.keysPreview)}</div>` : ""}
+        </div>
+      </label>
+    `
+    ).join("");
+    this.wbListEl.querySelectorAll("[data-wb-entry]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const id = cb.dataset.wbEntry;
+        const map = { ...this.chatState.aiContext.selectedEntries };
+        const set = new Set(map[this.currentWorldbook] ?? []);
+        if (cb.checked) set.add(id);
+        else set.delete(id);
+        if (set.size > 0) map[this.currentWorldbook] = [...set];
+        else delete map[this.currentWorldbook];
+        this.updateChatState({ aiContext: { ...this.chatState.aiContext, selectedEntries: map } });
+        this.renderWorldbookSummary();
+      });
     });
-    this.dryRunStatsEl.innerHTML = "";
-    const badges = [
-      `\u5171 ${result.messages.length} \u6761\u6D88\u606F`,
-      `${result.totalChars} \u5B57`,
-      `\u2248 ${result.estimatedTokens} tokens`,
-      `\u5386\u53F2\u4FDD\u7559 ${result.keptMessages} / \u8DF3\u8FC7 ${result.skippedMessages}`,
-      `\u4E16\u754C\u4E66 ${result.selectedEntriesCount} \u6761`,
-      `\u53D8\u91CF ${result.variablesFoundCount} \u9879`
-    ];
-    for (const b of badges) {
-      this.dryRunStatsEl.append(el("span", { class: "yc-badge" }, b));
-    }
-    if (result.regexError) {
-      this.dryRunStatsEl.append(
-        el("span", { class: "yc-badge", "data-state": "error" }, `\u6B63\u5219\u9519\u8BEF\uFF1A${result.regexError}`)
-      );
-    }
-    this.dryRunListEl.innerHTML = "";
-    const dumpParts = [];
-    result.messages.forEach((m, idx) => {
-      const card = el("div", { class: "yc-dryrun-msg", "data-role": m.role });
-      const head = el("div", { class: "yc-dryrun-msg-head" });
-      head.append(
-        el("span", void 0, `#${idx + 1} ${m.role.toUpperCase()}`),
-        el("span", void 0, `${m.content.length} \u5B57`)
-      );
-      card.append(head, el("pre", void 0, m.content));
-      this.dryRunListEl.append(card);
-      dumpParts.push(`=== #${idx + 1} [${m.role.toUpperCase()}] ===
-${m.content}`);
-    });
-    this.lastDryRunText = dumpParts.join("\n\n");
-    this.dryRunOverlay.classList.remove("yc-hidden");
   }
-  async handleRun() {
-    if (this.runner.getSnapshot().busy) return;
-    this.saveChatFromForm();
-    const manualText = this.manualInput.value.trim();
-    const rounds = Math.max(1, Math.min(500, Math.round(Number(this.roundsInput.value) || 1)));
-    if (manualText) {
-      this.manualInput.value = "";
-      this.updateRunButtonLabel();
+  selectAllFilteredEntries() {
+    if (!this.currentWorldbook) return;
+    const q = this.worldbookSearch;
+    const filtered = q ? this.currentWorldbookEntries.filter(
+      (e) => e.title.toLowerCase().includes(q) || e.keysPreview.toLowerCase().includes(q)
+    ) : this.currentWorldbookEntries;
+    const map = { ...this.chatState.aiContext.selectedEntries };
+    const set = new Set(map[this.currentWorldbook] ?? []);
+    for (const e of filtered) set.add(e.id);
+    if (set.size > 0) map[this.currentWorldbook] = [...set];
+    this.updateChatState({ aiContext: { ...this.chatState.aiContext, selectedEntries: map } });
+    this.renderWorldbookEntries();
+    this.renderWorldbookSummary();
+  }
+  clearCurrentBookEntries() {
+    if (!this.currentWorldbook) return;
+    const map = { ...this.chatState.aiContext.selectedEntries };
+    delete map[this.currentWorldbook];
+    this.updateChatState({ aiContext: { ...this.chatState.aiContext, selectedEntries: map } });
+    this.renderWorldbookEntries();
+    this.renderWorldbookSummary();
+  }
+  renderWorldbookSummary() {
+    const map = this.chatState.aiContext.selectedEntries;
+    const total = countSelectedEntries(map);
+    const books = Object.keys(map).length;
+    this.wbSummaryEl.textContent = books > 0 ? `\u5DF2\u9009 ${total} \u6761 / ${books} \u672C` : "\u5DF2\u9009 0 \u6761";
+  }
+  // ==================== Live Previews ====================
+  schedulePreviewRefresh() {
+    if (this.previewDebounceTimer !== null) {
+      window.clearTimeout(this.previewDebounceTimer);
     }
+    this.previewDebounceTimer = window.setTimeout(() => {
+      this.previewDebounceTimer = null;
+      this.refreshOptionAndRegexPreviews();
+    }, 250);
+  }
+  refreshOptionAndRegexPreviews() {
+    this.renderOptionLivePreview();
+    this.renderRegexLivePreview();
+  }
+  renderOptionLivePreview() {
+    const opt = this.chatState.autoOption;
+    const recent = this.host.getRecentMessages(8);
+    const lastAssistant = [...recent].reverse().find((m) => m.role === "assistant");
+    const strategyDesc = opt.selectMode === "fixed" ? `\u56FA\u5B9A\u7B2C ${opt.fixedIndex} \u9879` : SELECT_MODE_LABELS[opt.selectMode];
+    if (!lastAssistant) {
+      this.optPreviewBadgeEl.textContent = "\u65E0\u89D2\u8272\u56DE\u590D";
+      this.optPreviewListEl.innerHTML = `<div class="yc-empty">\u5F53\u524D\u804A\u5929\u6682\u65E0\u89D2\u8272\u56DE\u590D</div>`;
+      this.optionSummaryMetaEl.textContent = `\u7B56\u7565\uFF1A${strategyDesc} \xB7 \u5F53\u524D\u804A\u5929\u6682\u65E0\u89D2\u8272\u56DE\u590D`;
+      return;
+    }
+    const parsed = extractAutoOptions(lastAssistant.message, opt);
+    if (parsed.error) {
+      this.optPreviewBadgeEl.textContent = "\u6B63\u5219\u9519\u8BEF";
+      this.optPreviewBadgeEl.dataset.state = "error";
+      this.optPreviewListEl.innerHTML = `<div class="yc-hint yc-hint-error">${escapeHtml(parsed.error)}</div>`;
+      this.optionSummaryMetaEl.textContent = `\u7B56\u7565\uFF1A${strategyDesc} \xB7 \u6B63\u5219\u8BED\u6CD5\u9519\u8BEF`;
+      return;
+    }
+    this.optPreviewBadgeEl.dataset.state = parsed.options.length > 0 ? "busy" : "idle";
+    this.optPreviewBadgeEl.textContent = `\u547D\u4E2D ${parsed.options.length} \u9879`;
+    this.optionSummaryMetaEl.textContent = parsed.options.length > 0 ? `\u7B56\u7565\uFF1A${strategyDesc} \xB7 \u6700\u65B0\u56DE\u590D\u547D\u4E2D ${parsed.options.length} \u4E2A\u9009\u9879` : `\u7B56\u7565\uFF1A${strategyDesc} \xB7 \u6700\u65B0\u56DE\u590D\u672A\u547D\u4E2D\u9009\u9879`;
+    if (parsed.options.length === 0) {
+      this.optPreviewListEl.innerHTML = `<div class="yc-empty">\u672A\u4ECE\u6700\u65B0\u89D2\u8272\u56DE\u590D\u63D0\u53D6\u5230\u9009\u9879\uFF0C\u8BF7\u8C03\u6574\u5757\u6B63\u5219\u6216\u9009\u9879\u884C\u6B63\u5219</div>`;
+      return;
+    }
+    this.optPreviewListEl.innerHTML = parsed.options.map(
+      (text, idx) => `
+      <div class="yc-msg">
+        <div class="yc-msg-name">\u9009\u9879 #${idx + 1}</div>
+        <div class="yc-msg-text">${escapeHtml(text)}</div>
+      </div>
+    `
+    ).join("");
+  }
+  renderRegexLivePreview() {
+    const cf = this.chatState.aiContext.contextFilter;
+    if (!cf.regexEnabled) {
+      this.regexPreviewBadgeEl.textContent = "\u672A\u542F\u7528\u6B63\u5219";
+      this.regexPreviewBadgeEl.dataset.state = "idle";
+      return;
+    }
+    const raw = this.host.getRecentMessages(Math.min(cf.historyWindow, 6));
+    const filtered = filterContextMessages(raw, cf);
+    if (filtered.regexError) {
+      this.regexPreviewBadgeEl.textContent = "\u6B63\u5219\u9519\u8BEF";
+      this.regexPreviewBadgeEl.dataset.state = "error";
+      this.regexPreviewListEl.innerHTML = `<div class="yc-hint yc-hint-error">${escapeHtml(filtered.regexError)}</div>`;
+      return;
+    }
+    this.regexPreviewBadgeEl.dataset.state = "idle";
+    this.regexPreviewBadgeEl.textContent = `\u4FDD\u7559 ${filtered.keptCount} / \u8DF3\u8FC7 ${filtered.skippedCount}`;
+    const tail = filtered.messages.slice(-4);
+    if (tail.length === 0) {
+      this.regexPreviewListEl.innerHTML = `<div class="yc-empty">\u65E0\u5339\u914D\u6D88\u606F</div>`;
+      return;
+    }
+    this.regexPreviewListEl.innerHTML = tail.map(
+      (m) => `
+      <div class="yc-msg" data-role="${m.role}">
+        <div class="yc-msg-name">${escapeHtml(m.name)}</div>
+        <div class="yc-msg-text">${escapeHtml(m.message.slice(0, 260))}${m.message.length > 260 ? "\u2026" : ""}</div>
+      </div>
+    `
+    ).join("");
+  }
+  renderVariablePreviewHint() {
+    const paths = this.chatState.aiContext.variablePaths.trim();
+    if (!paths) {
+      this.varPreviewHintEl.textContent = "\u672A\u914D\u7F6E\u53D8\u91CF\u8DEF\u5F84";
+      return;
+    }
+    const vars = this.host.getLatestVariables();
+    const res = formatSelectedVariables(vars, paths);
+    this.varPreviewHintEl.textContent = res.foundCount > 0 ? `\u5F53\u524D\u804A\u5929\u5DF2\u547D\u4E2D ${res.foundCount} \u9879\u53D8\u91CF` : "\u5F53\u524D\u804A\u5929\u6682\u672A\u5339\u914D\u5230\u4E0A\u8FF0\u53D8\u91CF\u8DEF\u5F84";
+  }
+  refreshContextHeader() {
+    const charCtx = this.host.getCharacterContext();
+    if (!charCtx) {
+      this.subtitleEl.textContent = "\u672A\u6253\u5F00\u89D2\u8272\u804A\u5929";
+      return;
+    }
+    const personaFlag = charCtx.personaDescription ? " \xB7 Persona\u2713" : "";
+    this.subtitleEl.textContent = `${charCtx.characterName}\uFF08\u626E\u6F14 ${charCtx.userName}${personaFlag}\uFF09`;
+  }
+  // ==================== Actions & Runner ====================
+  async startRun(manualAction) {
     try {
       await this.runner.run({
-        manualAction: manualText,
-        rounds,
+        manualAction,
+        rounds: this.chatState.rounds,
         globalSettings: this.globalSettings,
         chatState: this.chatState,
         getLatestConfig: () => ({
@@ -3523,157 +3861,177 @@ ${m.content}`);
           chatState: this.chatState
         })
       });
-      this.refreshChatView();
+    } catch {
+    }
+  }
+  async handlePreviewClick() {
+    const isPureOption = this.chatState.actionMode === "option" && !this.chatState.autoOption.fallbackToAi;
+    if (isPureOption) {
+      this.switchRunnerTab("action");
+      this.renderOptionLivePreview();
+      return;
+    }
+    const res = await this.runner.buildDryRun({
+      rounds: this.chatState.rounds,
+      globalSettings: this.globalSettings,
+      chatState: this.chatState
+    });
+    this.dryRunStatsEl.innerHTML = [
+      `<span>\u603B\u5B57\u7B26\uFF1A<b>${res.totalChars}</b></span>`,
+      `<span>\u4F30\u7B97\uFF1A<b>~${res.estimatedTokens} tokens</b></span>`,
+      `<span>\u6D88\u606F\uFF1A<b>${res.keptMessages}</b> \u4FDD\u7559 / ${res.skippedMessages} \u8DF3\u8FC7</span>`,
+      `<span>\u4E16\u754C\u4E66\uFF1A<b>${res.selectedEntriesCount}</b> \u6761</span>`,
+      `<span>\u53D8\u91CF\uFF1A<b>${res.variablesFoundCount}</b> \u9879</span>`,
+      res.regexError ? `<span class="yc-hint-error">\u6B63\u5219\u9519\u8BEF\uFF1A${escapeHtml(res.regexError)}</span>` : ""
+    ].join("");
+    this.dryRunListEl.innerHTML = res.messages.map(
+      (m, idx) => `
+      <div class="yc-dryrun-msg" data-role="${m.role}">
+        <div class="yc-dryrun-msg-head">
+          <span>#${idx + 1} \xB7 ${m.role.toUpperCase()}</span>
+          <span>${m.content.length} \u5B57\u7B26</span>
+        </div>
+        <pre>${escapeHtml(m.content)}</pre>
+      </div>
+    `
+    ).join("");
+    this.dryRunOverlayEl.classList.remove("yc-hidden");
+  }
+  renderRunnerSnapshot(snap) {
+    this.latestSnapshot = snap;
+    this.launcherBtn.dataset.busy = snap.busy ? "true" : "false";
+    this.startBtn.disabled = snap.busy;
+    this.manualSendBtn.disabled = snap.busy;
+    this.stopBtn.disabled = !snap.busy;
+    if (snap.busy) {
+      this.badgeEl.dataset.state = "busy";
+      this.badgeEl.textContent = `${snap.currentRound}/${snap.totalRounds}`;
+      this.startTimerLoop();
+    } else if (snap.phase === "error") {
+      this.badgeEl.dataset.state = "error";
+      this.badgeEl.textContent = "\u51FA\u9519";
+      this.stopTimerLoop();
+    } else {
+      this.badgeEl.dataset.state = "idle";
+      this.badgeEl.textContent = "\u5C31\u7EEA";
+      this.stopTimerLoop();
+    }
+    this.updateTimerDisplay();
+    this.statusBarEl.dataset.error = snap.phase === "error" ? "true" : "false";
+    this.statusBarEl.textContent = snap.statusText || "\u5C31\u7EEA";
+    this.statusBarEl.title = snap.statusText || "";
+  }
+  startTimerLoop() {
+    if (this.timerInterval !== null) return;
+    this.timerInterval = window.setInterval(() => this.updateTimerDisplay(), 1e3);
+  }
+  stopTimerLoop() {
+    if (this.timerInterval !== null) {
+      window.clearInterval(this.timerInterval);
+      this.timerInterval = null;
+    }
+  }
+  updateTimerDisplay() {
+    const snap = this.latestSnapshot;
+    if (!snap || !snap.startedAt) {
+      this.timerEl.classList.add("yc-hidden");
+      return;
+    }
+    const end = snap.busy ? Date.now() : snap.finishedAt ?? Date.now();
+    this.timerEl.classList.remove("yc-hidden");
+    const avg = snap.avgRoundMs ? ` \xB7 ~${(snap.avgRoundMs / 1e3).toFixed(1)}s/\u8F6E` : "";
+    this.timerEl.textContent = `${formatDuration(end - snap.startedAt)}${avg}`;
+  }
+  renderLogs(logs) {
+    this.logCountBadgeEl.textContent = `${logs.length} \u6761\u8BB0\u5F55`;
+    if (logs.length === 0) {
+      this.logListEl.innerHTML = `<div class="yc-empty">\u6682\u65E0\u8FD0\u884C\u65E5\u5FD7</div>`;
+      return;
+    }
+    this.logListEl.innerHTML = logs.map((l) => {
+      const dur = l.durationMs !== void 0 ? `${(l.durationMs / 1e3).toFixed(1)}s` : "";
+      return `
+        <div class="yc-log-item" data-level="${l.level}">
+          <div class="yc-log-meta">
+            <span>${formatClock(l.timestamp)} \xB7 \u7B2C ${l.round} \u8F6E</span>
+            <span>${dur}</span>
+          </div>
+          <div>${escapeHtml(l.message)}</div>
+        </div>
+      `;
+    }).join("");
+    this.logListEl.scrollTop = this.logListEl.scrollHeight;
+  }
+  // ==================== Global Config Helpers ====================
+  populateConnectionProfiles() {
+    if (!this.connProfileSelect) return;
+    const list = this.host.getConnectionProfiles();
+    this.connProfileSelect.innerHTML = `<option value="">\uFF08\u8BF7\u9009\u62E9 Connection Profile\uFF09</option>` + list.map((p) => {
+      const extra = [p.api, p.model].filter(Boolean).join(" / ");
+      return `<option value="${escapeHtml(p.id)}">${escapeHtml(extra ? `${p.name} (${extra})` : p.name)}</option>`;
+    }).join("");
+    this.connProfileSelect.value = this.globalSettings.connectionProfileId;
+  }
+  populatePresets() {
+    if (!this.plannerPresetNameSelect) return;
+    const names = this.host.getPresetNames();
+    this.plannerPresetNameSelect.innerHTML = `<option value="profile_default">\uFF08\u4F7F\u7528 Profile \u7ED1\u5B9A\u7684\u9ED8\u8BA4\u9884\u8BBE\uFF09</option>` + names.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("");
+    this.plannerPresetNameSelect.value = this.globalSettings.plannerPresetName;
+  }
+  async handleTestConnection() {
+    if (!this.testConnBtn || !this.testConnHint) return;
+    this.testConnBtn.disabled = true;
+    this.testConnHint.className = "yc-hint";
+    this.testConnHint.textContent = "\u6B63\u5728\u6D4B\u8BD5\u8FDE\u63A5\u2026";
+    try {
+      const reply = await this.host.testPlannerConnection(this.globalSettings);
+      this.testConnHint.textContent = `\u8FDE\u63A5\u6210\u529F\uFF1A${reply}`;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      notifyToast(msg, "error");
+      this.testConnHint.className = "yc-hint yc-hint-error";
+      this.testConnHint.textContent = `\u5931\u8D25\uFF1A${formatDetailedError(err)}`;
+    } finally {
+      this.testConnBtn.disabled = false;
     }
   }
-  // ==================== Saved Test Profiles ====================
-  renderSavedProfilesSelect() {
-    if (!this.savedProfileSelect) return;
-    this.savedProfileSelect.innerHTML = "";
-    this.savedProfileSelect.append(el("option", { value: "" }, "\u5DF2\u4FDD\u5B58\u65B9\u6848\uFF08\u9009\u62E9\u5373\u53EF\u5207\u6362\uFF09\u2026"));
-    for (const p of this.globalSettings.savedProfiles) {
-      this.savedProfileSelect.append(el("option", { value: p.id }, `${p.name} (${p.rounds}\u8F6E)`));
-    }
-    const valid = this.globalSettings.savedProfiles.some((p) => p.id === this.globalSettings.activeProfileId);
-    this.savedProfileSelect.value = valid ? this.globalSettings.activeProfileId : "";
-  }
-  handleSaveProfile() {
-    this.saveChatFromForm();
-    this.saveGlobalFromForm();
-    const current = this.globalSettings.savedProfiles.find(
-      (p) => p.id === this.globalSettings.activeProfileId
-    );
-    const defaultName = current?.name || `\u6D4B\u8BD5\u65B9\u6848 ${this.globalSettings.savedProfiles.length + 1}`;
-    const inputName = window.prompt("\u8F93\u5165\u65B9\u6848\u540D\u79F0\uFF08\u540C\u540D\u5C06\u8986\u76D6\u5DF2\u6709\u65B9\u6848\uFF09\uFF1A", defaultName);
-    if (!inputName || !inputName.trim()) return;
-    const name = inputName.trim();
-    const eff = resolveEffectiveRunConfig(this.globalSettings, this.chatState);
-    const existing = this.globalSettings.savedProfiles.find((p) => p.name === name);
-    const id = existing?.id || `prof_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    const snapshot = {
-      id,
-      name,
-      task: eff.task,
-      rounds: Math.max(1, Math.min(500, Math.round(Number(this.roundsInput.value) || eff.rounds))),
-      stopRegex: eff.stopRegex,
-      enableAiStop: this.globalSettings.enableAiStop,
-      contextFilter: { ...this.globalSettings.contextFilter },
-      autoOption: { ...this.globalSettings.autoOption },
-      selectedEntries: JSON.parse(JSON.stringify(eff.selectedEntries)),
-      variablePaths: this.globalSettings.variablePaths,
-      variableStopExpr: this.globalSettings.variableStopExpr,
-      stallLimitRounds: this.globalSettings.stallLimitRounds,
-      promptTemplates: { ...this.globalSettings.promptTemplates },
-      plannerApiMode: this.globalSettings.plannerApiMode,
-      connectionProfileId: this.globalSettings.connectionProfileId,
-      plannerPresetMode: this.globalSettings.plannerPresetMode,
-      plannerPresetName: this.globalSettings.plannerPresetName,
-      plannerSampling: { ...this.globalSettings.plannerSampling },
-      replyPreset: this.globalSettings.replyPreset
-    };
-    const nextProfiles = existing ? this.globalSettings.savedProfiles.map((p) => p.id === id ? snapshot : p) : [...this.globalSettings.savedProfiles, snapshot];
-    this.globalSettings = this.host.writeGlobalSettings({
-      ...this.globalSettings,
-      savedProfiles: nextProfiles,
-      activeProfileId: id
-    });
-    this.renderSavedProfilesSelect();
-    notifyToast(`\u5DF2\u4FDD\u5B58\u65B9\u6848\u300C${name}\u300D`, "success");
-  }
-  applySavedProfile(id) {
-    const profile = this.globalSettings.savedProfiles.find((p) => p.id === id);
-    if (!profile) return;
-    this.globalSettings = this.host.writeGlobalSettings({
-      ...this.globalSettings,
-      activeProfileId: profile.id,
-      enableAiStop: profile.enableAiStop,
-      contextFilter: { ...profile.contextFilter },
-      autoOption: { ...profile.autoOption },
-      selectedEntries: JSON.parse(JSON.stringify(profile.selectedEntries)),
-      variablePaths: profile.variablePaths,
-      variableStopExpr: profile.variableStopExpr,
-      stallLimitRounds: profile.stallLimitRounds,
-      promptTemplates: { ...profile.promptTemplates },
-      plannerApiMode: profile.plannerApiMode,
-      connectionProfileId: profile.connectionProfileId,
-      plannerPresetMode: profile.plannerPresetMode,
-      plannerPresetName: profile.plannerPresetName,
-      plannerSampling: { ...profile.plannerSampling },
-      replyPreset: profile.replyPreset
-    });
-    this.chatState = this.host.writeChatState({
-      ...this.chatState,
-      task: profile.task,
-      rounds: profile.rounds,
-      stopRegex: profile.stopRegex,
-      useCustomEntries: true,
-      selectedEntries: JSON.parse(JSON.stringify(profile.selectedEntries))
-    });
-    this.syncSettingsToForm();
-    this.refreshChatView();
-    this.updateRegexPreview();
-    notifyToast(`\u5DF2\u5207\u6362\u65B9\u6848\u300C${profile.name}\u300D`, "info");
-  }
-  handleDeleteProfile() {
-    const id = this.savedProfileSelect.value;
-    if (!id) return;
-    const target = this.globalSettings.savedProfiles.find((p) => p.id === id);
-    if (!target) return;
-    if (!window.confirm(`\u786E\u5B9A\u5220\u9664\u65B9\u6848\u300C${target.name}\u300D\u5417\uFF1F`)) return;
-    this.globalSettings = this.host.writeGlobalSettings({
-      ...this.globalSettings,
-      savedProfiles: this.globalSettings.savedProfiles.filter((p) => p.id !== id),
-      activeProfileId: ""
-    });
-    this.renderSavedProfilesSelect();
-    notifyToast(`\u5DF2\u5220\u9664\u65B9\u6848\u300C${target.name}\u300D`, "info");
-  }
-  handleExportProfiles() {
-    const json = JSON.stringify(
-      { format: "yamada-coop-profiles", version: 1, profiles: this.globalSettings.savedProfiles },
-      null,
-      2
-    );
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "yamada-coop-profiles.json";
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-  handleImportProfiles() {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".json,application/json";
-    input.addEventListener("change", async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      try {
-        const parsed = JSON.parse(await file.text());
-        const incoming = normalizeSavedProfiles(Array.isArray(parsed) ? parsed : parsed?.profiles);
-        if (incoming.length === 0) {
-          notifyToast("\u6587\u4EF6\u4E2D\u6CA1\u6709\u6709\u6548\u7684\u6D4B\u8BD5\u65B9\u6848", "error");
-          return;
-        }
-        const byName = new Map(this.globalSettings.savedProfiles.map((p) => [p.name, p]));
-        for (const item of incoming) {
-          byName.set(item.name, item);
-        }
-        this.globalSettings = this.host.writeGlobalSettings({
-          ...this.globalSettings,
-          savedProfiles: [...byName.values()]
-        });
-        this.renderSavedProfilesSelect();
-        notifyToast(`\u5DF2\u5BFC\u5165 ${incoming.length} \u4E2A\u6D4B\u8BD5\u65B9\u6848`, "success");
-      } catch (err) {
-        notifyToast(`\u5BFC\u5165\u5931\u8D25\uFF1A${err instanceof Error ? err.message : String(err)}`, "error");
+  async handleSelfUpdate() {
+    if (!this.stUpdateBtn || !this.stUpdateHint) return;
+    this.stUpdateBtn.disabled = true;
+    this.stUpdateHint.classList.remove("yc-hidden", "yc-hint-error");
+    this.stUpdateHint.textContent = "\u6B63\u5728\u68C0\u67E5\u5E76\u62C9\u53D6\u66F4\u65B0\u2026";
+    try {
+      const res = await this.host.updateSelfExtension();
+      if (res.isUpToDate) {
+        this.stUpdateHint.textContent = `\u5DF2\u662F\u6700\u65B0\u7248\u672C (${res.shortCommitHash ?? ""})`;
+      } else {
+        this.stUpdateHint.textContent = `\u66F4\u65B0\u6210\u529F (${res.shortCommitHash ?? ""})\uFF0C\u8BF7\u5237\u65B0\u9875\u9762\u751F\u6548\u3002`;
       }
-    });
-    input.click();
+    } catch (err) {
+      this.stUpdateHint.classList.add("yc-hint-error");
+      this.stUpdateHint.textContent = `\u66F4\u65B0\u5931\u8D25\uFF1A${formatDetailedError(err)}`;
+    } finally {
+      this.stUpdateBtn.disabled = false;
+    }
+  }
+  bindHostEvents() {
+    const onChatChanged = () => {
+      this.chatState = this.host.readChatState();
+      this.currentWorldbook = "";
+      this.syncFloatingFromState();
+      void this.refreshWorldbookDropdown(true);
+    };
+    const onMessageUpdate = () => {
+      if (this.isOpen) {
+        this.schedulePreviewRefresh();
+        this.renderVariablePreviewHint();
+      }
+    };
+    this.unsubEvents.push(
+      this.host.onHostEvent("CHAT_CHANGED", onChatChanged),
+      this.host.onHostEvent("MESSAGE_RECEIVED", onMessageUpdate),
+      this.host.onHostEvent("MESSAGE_SENT", onMessageUpdate),
+      this.host.onHostEvent("MESSAGE_EDITED", onMessageUpdate),
+      this.host.onHostEvent("MESSAGE_DELETED", onMessageUpdate)
+    );
   }
 };
 

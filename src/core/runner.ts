@@ -1,7 +1,6 @@
 import { compileContextRegex, filterContextMessages } from './context';
 import { extractAutoOptions, pickAutoOption } from './options';
 import { buildPlannerMessages, parseAiStopSignal, sanitizePlannedAction } from './planner';
-import { resolveEffectiveRunConfig } from './settings';
 import type {
   ChatCoopState,
   CoopHostAdapter,
@@ -21,7 +20,6 @@ export interface RunRequest {
   rounds?: number;
   globalSettings: GlobalSettings;
   chatState: ChatCoopState;
-  /** Optional live config reader so mid-run edits to task/stop conditions apply on the next round */
   getLatestConfig?: () => { globalSettings: GlobalSettings; chatState: ChatCoopState };
 }
 
@@ -88,6 +86,14 @@ export class CoopRunner {
     for (const cb of this.logListeners) cb([]);
   }
 
+  subscribe(listener: RunnerListener): () => void {
+    this.listeners.add(listener);
+    listener(this.getSnapshot());
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
   subscribeLogs(listener: (logs: RunnerLogEntry[]) => void): () => void {
     this.logListeners.add(listener);
     listener(this.getLogs());
@@ -110,14 +116,6 @@ export class CoopRunner {
     }
     const copy = this.getLogs();
     for (const cb of this.logListeners) cb(copy);
-  }
-
-  subscribe(listener: RunnerListener): () => void {
-    this.listeners.add(listener);
-    listener(this.getSnapshot());
-    return () => {
-      this.listeners.delete(listener);
-    };
   }
 
   private emit(patch: Partial<RunnerSnapshot>): void {
@@ -156,27 +154,6 @@ export class CoopRunner {
     return results.filter((item): item is WorldbookData => item !== null);
   }
 
-  private async withReplyPreset<T>(presetName: string, fn: () => Promise<T>): Promise<T> {
-    if (!presetName || presetName === 'in_use') {
-      return fn();
-    }
-    const previous = this.host.getCurrentPresetName();
-    if (previous === presetName) {
-      return fn();
-    }
-    const switched = await this.host.selectPreset(presetName);
-    if (!switched) {
-      throw new Error(`无法切换到预设「${presetName}」`);
-    }
-    try {
-      return await fn();
-    } finally {
-      if (previous) {
-        await this.host.selectPreset(previous);
-      }
-    }
-  }
-
   async buildDryRun(request: RunRequest): Promise<DryRunResult> {
     const charCtx = this.host.getCharacterContext() ?? {
       chatId: 'preview',
@@ -188,31 +165,32 @@ export class CoopRunner {
       scenario: '',
     };
 
-    const effective = resolveEffectiveRunConfig(request.globalSettings, request.chatState);
-    const totalRounds = Math.max(1, Math.min(500, Math.round(Number(request.rounds ?? effective.rounds) || 1)));
-    const rawRecent = this.host.getRecentMessages(request.globalSettings.contextFilter.historyWindow);
-    const filtered = filterContextMessages(rawRecent, request.globalSettings.contextFilter);
+    const { globalSettings, chatState } = request;
+    const totalRounds = Math.max(1, Math.min(500, Math.round(Number(request.rounds ?? chatState.rounds) || 1)));
+    const rawRecent = this.host.getRecentMessages(chatState.aiContext.contextFilter.historyWindow);
+    const filtered = filterContextMessages(rawRecent, chatState.aiContext.contextFilter);
 
-    const books = await this.loadBooksForSelection(effective.selectedEntries);
+    const books = await this.loadBooksForSelection(chatState.aiContext.selectedEntries);
     const selectedLore = buildSelectedEntriesLore(
       books,
-      effective.selectedEntries,
-      request.globalSettings.loreBudgetChars,
+      chatState.aiContext.selectedEntries,
+      chatState.aiContext.loreBudgetChars,
     );
 
     const latestVars = this.host.getLatestVariables();
-    const varsFormatted = formatSelectedVariables(latestVars, request.globalSettings.variablePaths);
+    const varsFormatted = formatSelectedVariables(latestVars, chatState.aiContext.variablePaths);
 
     const messages = buildPlannerMessages({
       character: charCtx,
       filteredMessages: filtered.messages,
-      task: effective.task,
+      task: chatState.task,
       loreText: selectedLore.text,
       variablesText: varsFormatted.text,
-      enableAiStop: request.globalSettings.enableAiStop,
+      enableAiStop: chatState.stopRules.enableAiStop,
       round: 1,
       totalRounds,
-      templates: request.globalSettings.promptTemplates,
+      skeleton: globalSettings.promptSkeleton,
+      aiContext: chatState.aiContext,
     });
 
     const fullText = messages.map(m => m.content).join('\n');
@@ -248,18 +226,15 @@ export class CoopRunner {
       throw new Error(msg);
     }
 
-    const initialEffective = resolveEffectiveRunConfig(request.globalSettings, request.chatState);
     const manualText = (request.manualAction ?? '').trim();
-    const rawRounds = request.rounds ?? initialEffective.rounds;
+    const rawRounds = request.rounds ?? request.chatState.rounds;
     const totalRounds = manualText
       ? 1
       : Math.max(1, Math.min(500, Math.round(Number(rawRounds) || 1)));
 
-    if (request.globalSettings.contextFilter.regexEnabled && request.globalSettings.contextFilter.regexPattern.trim()) {
-      const check = compileContextRegex(
-        request.globalSettings.contextFilter.regexPattern,
-        request.globalSettings.contextFilter.regexFlags,
-      );
+    const initCtxFilter = request.chatState.aiContext.contextFilter;
+    if (initCtxFilter.regexEnabled && initCtxFilter.regexPattern.trim()) {
+      const check = compileContextRegex(initCtxFilter.regexPattern, initCtxFilter.regexFlags);
       if (check.error) {
         const msg = `上下文提取正则语法错误：${check.error}`;
         this.emit({ phase: 'error', lastError: msg, statusText: msg });
@@ -267,8 +242,8 @@ export class CoopRunner {
       }
     }
 
-    if (initialEffective.stopRegex) {
-      const check = compileContextRegex(initialEffective.stopRegex, 'i');
+    if (request.chatState.stopRules.stopRegex.trim()) {
+      const check = compileContextRegex(request.chatState.stopRules.stopRegex, 'i');
       if (check.error) {
         const msg = `停止条件正则语法错误：${check.error}`;
         this.emit({ phase: 'error', lastError: msg, statusText: msg });
@@ -286,12 +261,19 @@ export class CoopRunner {
     let stopReason = '';
     let prevVarSnap = formatSelectedVariables(
       this.host.getLatestVariables(),
-      request.globalSettings.variablePaths,
+      request.chatState.aiContext.variablePaths,
     ).snapshotKey;
     let unchangedStreak = 0;
 
     const runStartedAt = Date.now();
     const roundDurations: number[] = [];
+
+    const modeLabel =
+      request.chatState.actionMode === 'option'
+        ? request.chatState.autoOption.fallbackToAi
+          ? '选项直选→回退AI'
+          : '纯选项直选'
+        : 'AI生成';
 
     this.emit({
       busy: true,
@@ -303,22 +285,19 @@ export class CoopRunner {
       startedAt: runStartedAt,
       finishedAt: null,
       avgRoundMs: null,
-      statusText: `准备开始（共 ${totalRounds} 轮）…`,
+      statusText: `准备开始（${modeLabel} · 共 ${totalRounds} 轮）…`,
     });
     this.pushLog(
       'info',
       0,
-      `开始任务：目标 ${totalRounds} 轮${initialEffective.task ? ` · ${initialEffective.task.slice(0, 60)}` : ''}`,
+      `开始任务 [${modeLabel}]：目标 ${totalRounds} 轮${request.chatState.task ? ` · ${request.chatState.task.slice(0, 60)}` : ''}`,
     );
 
-    try {
-      const books = await this.loadBooksForSelection(initialEffective.selectedEntries);
-      const selectedLore = buildSelectedEntriesLore(
-        books,
-        initialEffective.selectedEntries,
-        request.globalSettings.loreBudgetChars,
-      );
+    // Cache loaded worldbooks by selection signature so mid-run entry edits also take effect cleanly
+    let cachedBooksSig = '';
+    let cachedBooks: WorldbookData[] = [];
 
+    try {
       for (let i = 0; i < totalRounds; i++) {
         if (this.stopRequested || signal.aborted) break;
 
@@ -327,25 +306,22 @@ export class CoopRunner {
           throw new Error('检测到当前聊天已切换，已自动中止任务。');
         }
 
-        // Re-read live config each round so mid-run edits to task / stop conditions apply immediately
         const live = request.getLatestConfig ? request.getLatestConfig() : request;
         const liveGlobal = live.globalSettings;
         const liveChat = live.chatState;
-        const effective = resolveEffectiveRunConfig(liveGlobal, liveChat);
-        const stopRe = effective.stopRegex ? compileContextRegex(effective.stopRegex, 'i').regex : null;
+        const liveAi = liveChat.aiContext;
+        const liveStop = liveChat.stopRules;
+        const stopRe = liveStop.stopRegex.trim() ? compileContextRegex(liveStop.stopRegex, 'i').regex : null;
 
         const roundNum = i + 1;
         const roundStartAt = Date.now();
-        const rawRecent = this.host.getRecentMessages(liveGlobal.contextFilter.historyWindow);
-        const filtered = filterContextMessages(rawRecent, liveGlobal.contextFilter);
-        const varsBefore = formatSelectedVariables(
-          this.host.getLatestVariables(),
-          liveGlobal.variablePaths,
-        );
+        const rawRecent = this.host.getRecentMessages(liveAi.contextFilter.historyWindow);
+        const filtered = filterContextMessages(rawRecent, liveAi.contextFilter);
 
         let action = '';
         if (i === 0 && manualText) {
           action = manualText;
+          this.pushLog('info', roundNum, `[手动] ${action.slice(0, 80)}${action.length > 80 ? '…' : ''}`);
           this.emit({
             phase: 'sending_user',
             currentRound: roundNum,
@@ -353,23 +329,21 @@ export class CoopRunner {
             statusText: `第 ${roundNum}/${totalRounds} 轮：发送手动行动…`,
           });
         } else {
-          // Optional: Direct Option Picker — skip Planner AI if latest assistant message has matching options!
           let pickedDirectly = false;
-          if (liveGlobal.autoOption.enabled) {
+
+          if (liveChat.actionMode === 'option') {
             const lastAssistant = [...rawRecent].reverse().find(m => m.role === 'assistant');
             if (lastAssistant) {
-              const extracted = extractAutoOptions(lastAssistant.message, liveGlobal.autoOption);
-              if (extracted.error) {
-                throw new Error(extracted.error);
-              }
-              const chosen = pickAutoOption(extracted.options, liveGlobal.autoOption, i);
+              const extracted = extractAutoOptions(lastAssistant.message, liveChat.autoOption);
+              if (extracted.error) throw new Error(extracted.error);
+              const chosen = pickAutoOption(extracted.options, liveChat.autoOption, i);
               if (chosen) {
                 action = chosen.text;
                 pickedDirectly = true;
                 this.pushLog(
                   'info',
                   roundNum,
-                  `[直选选项 #${chosen.index + 1}/${extracted.options.length}，跳过 AI] ${action.slice(0, 80)}${action.length > 80 ? '…' : ''}`,
+                  `[直选 #${chosen.index + 1}/${extracted.options.length}] ${action.slice(0, 80)}${action.length > 80 ? '…' : ''}`,
                 );
                 this.emit({
                   phase: 'sending_user',
@@ -377,23 +351,44 @@ export class CoopRunner {
                   lastPlannedAction: action,
                   statusText: `第 ${roundNum}/${totalRounds} 轮：直选选项 #${chosen.index + 1}…`,
                 });
-              } else {
-                this.pushLog('info', roundNum, '未匹配到可选选项，回退至玩家 AI 生成');
               }
+            }
+
+            if (!pickedDirectly) {
+              if (!liveChat.autoOption.fallbackToAi) {
+                throw new Error('纯选项直选模式下未从最新角色回复匹配到任何选项，已停止任务（可在运行页勾选「未命中时回退至 AI」）。');
+              }
+              this.pushLog('info', roundNum, '未匹配到选项，按配置回退至 AI 生成');
             }
           }
 
           if (!pickedDirectly) {
+            const booksSig = JSON.stringify(liveAi.selectedEntries);
+            if (booksSig !== cachedBooksSig) {
+              cachedBooks = await this.loadBooksForSelection(liveAi.selectedEntries);
+              cachedBooksSig = booksSig;
+            }
+            const selectedLore = buildSelectedEntriesLore(
+              cachedBooks,
+              liveAi.selectedEntries,
+              liveAi.loreBudgetChars,
+            );
+            const varsBefore = formatSelectedVariables(
+              this.host.getLatestVariables(),
+              liveAi.variablePaths,
+            );
+
             const plannerMessages = buildPlannerMessages({
               character: currentChar,
               filteredMessages: filtered.messages,
-              task: effective.task,
+              task: liveChat.task,
               loreText: selectedLore.text,
               variablesText: varsBefore.text,
-              enableAiStop: liveGlobal.enableAiStop,
+              enableAiStop: liveStop.enableAiStop,
               round: roundNum,
               totalRounds,
-              templates: liveGlobal.promptTemplates,
+              skeleton: liveGlobal.promptSkeleton,
+              aiContext: liveAi,
             });
 
             const maxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
@@ -414,7 +409,7 @@ export class CoopRunner {
               });
               try {
                 rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
-                const checkStop = liveGlobal.enableAiStop && parseAiStopSignal(rawPlan).shouldStop;
+                const checkStop = liveStop.enableAiStop && parseAiStopSignal(rawPlan).shouldStop;
                 if (!checkStop && !sanitizePlannedAction(rawPlan, currentChar.userName)) {
                   throw new Error('AI 返回了空的玩家行动');
                 }
@@ -427,9 +422,7 @@ export class CoopRunner {
                   roundNum,
                   `玩家回复生成失败 (${attempt}/${maxAttempts})：${err instanceof Error ? err.message : String(err)}${attempt < maxAttempts ? `，${liveGlobal.retryDelaySec}s 后重试` : ''}`,
                 );
-                if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
-                  break;
-                }
+                if (this.stopRequested || signal.aborted || attempt >= maxAttempts) break;
                 await abortableSleep(retryMs, signal);
               }
             }
@@ -438,8 +431,7 @@ export class CoopRunner {
             if (lastErr) throw lastErr;
             const planMs = Date.now() - planStartAt;
 
-            // Check AI self-stop signal BEFORE sending any user message!
-            if (liveGlobal.enableAiStop) {
+            if (liveStop.enableAiStop) {
               const aiStop = parseAiStopSignal(rawPlan);
               if (aiStop.shouldStop) {
                 stoppedByAi = true;
@@ -454,8 +446,7 @@ export class CoopRunner {
             if (!action) {
               throw new Error('AI 未生成有效的玩家行动，请检查 API 或 Prompt 配置。');
             }
-            this.pushLog('info', roundNum, `玩家行动：${action.slice(0, 80)}${action.length > 80 ? '…' : ''}`, planMs);
-
+            this.pushLog('info', roundNum, `[AI] ${action.slice(0, 80)}${action.length > 80 ? '…' : ''}`, planMs);
             this.emit({
               phase: 'sending_user',
               currentRound: roundNum,
@@ -506,9 +497,7 @@ export class CoopRunner {
               roundNum,
               `角色回复失败 (${attempt}/${replyMaxAttempts})：${err instanceof Error ? err.message : String(err)}${attempt < replyMaxAttempts ? `，${liveGlobal.retryDelaySec}s 后重试` : ''}`,
             );
-            if (this.stopRequested || signal.aborted || attempt >= replyMaxAttempts) {
-              break;
-            }
+            if (this.stopRequested || signal.aborted || attempt >= replyMaxAttempts) break;
             await abortableSleep(replyRetryMs, signal);
           }
         }
@@ -530,11 +519,10 @@ export class CoopRunner {
         );
 
         if (!this.stopRequested && !signal.aborted) {
-          // 1. Check text stop regex against EXTRACTED assistant text (so <thinking> won't false-trigger!)
           if (stopRe) {
             const latestRaw = this.host.getRecentMessages(4);
             const latestFiltered = filterContextMessages(latestRaw, {
-              ...liveGlobal.contextFilter,
+              ...liveAi.contextFilter,
               roleFilter: 'assistant_only',
             });
             const lastAssistant = latestFiltered.messages.at(-1);
@@ -545,23 +533,21 @@ export class CoopRunner {
             }
           }
 
-          // 2. Check MVU variable stop expression
           const latestVars = this.host.getLatestVariables();
           if (
-            liveGlobal.variableStopExpr.trim() &&
-            evaluateVariableCondition(latestVars, liveGlobal.variableStopExpr)
+            liveStop.variableStopExpr.trim() &&
+            evaluateVariableCondition(latestVars, liveStop.variableStopExpr)
           ) {
             matchedStopRegex = true;
             stopReason = '命中变量停止条件';
             break;
           }
 
-          // 3. Check variable stall detection
-          if (liveGlobal.stallLimitRounds > 0 && liveGlobal.variablePaths.trim()) {
-            const afterSnap = formatSelectedVariables(latestVars, liveGlobal.variablePaths).snapshotKey;
+          if (liveStop.stallLimitRounds > 0 && liveAi.variablePaths.trim()) {
+            const afterSnap = formatSelectedVariables(latestVars, liveAi.variablePaths).snapshotKey;
             if (afterSnap && afterSnap === prevVarSnap) {
               unchangedStreak++;
-              if (unchangedStreak >= liveGlobal.stallLimitRounds) {
+              if (unchangedStreak >= liveStop.stallLimitRounds) {
                 matchedStopRegex = true;
                 stopReason = `监测变量连续 ${unchangedStreak} 轮无变化，已自动暂停`;
                 break;

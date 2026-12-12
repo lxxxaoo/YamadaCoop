@@ -816,14 +816,16 @@ export class YamadaCoopUI {
       el('b', undefined, 'YamadaCoop · AI 自动化测试 / 陪玩'),
       el('div', { class: 'inline-drawer-icon fa-solid fa-circle-chevron-down down' }),
     );
-    const content = el('div', { class: 'inline-drawer-content yc-st-settings' });
+    const content = el('div', { class: 'inline-drawer-content' });
+    const inner = el('div', { class: 'yc-st-settings' });
     const row = el('div', { class: 'yc-st-settings-row' });
     const openTask = el('button', { class: 'menu_button', type: 'button' }, '打开任务面板');
     openTask.addEventListener('click', () => this.open('task'));
     const openApi = el('button', { class: 'menu_button', type: 'button' }, 'API 与 Prompt');
     openApi.addEventListener('click', () => this.open('api'));
     row.append(openTask, openApi);
-    content.append(row);
+    inner.append(row);
+    content.append(inner);
     wrapper.append(header, content);
     container.append(wrapper);
   }

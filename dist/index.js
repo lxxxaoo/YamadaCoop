@@ -1979,14 +1979,16 @@ var YamadaCoopUI = class {
       el("b", void 0, "YamadaCoop \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
       el("div", { class: "inline-drawer-icon fa-solid fa-circle-chevron-down down" })
     );
-    const content = el("div", { class: "inline-drawer-content yc-st-settings" });
+    const content = el("div", { class: "inline-drawer-content" });
+    const inner = el("div", { class: "yc-st-settings" });
     const row = el("div", { class: "yc-st-settings-row" });
     const openTask = el("button", { class: "menu_button", type: "button" }, "\u6253\u5F00\u4EFB\u52A1\u9762\u677F");
     openTask.addEventListener("click", () => this.open("task"));
     const openApi = el("button", { class: "menu_button", type: "button" }, "API \u4E0E Prompt");
     openApi.addEventListener("click", () => this.open("api"));
     row.append(openTask, openApi);
-    content.append(row);
+    inner.append(row);
+    content.append(inner);
     wrapper.append(header, content);
     container.append(wrapper);
   }

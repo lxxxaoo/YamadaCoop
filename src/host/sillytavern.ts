@@ -5,6 +5,7 @@ import {
   normalizeGlobalSettings,
 } from '../core/settings';
 import type {
+  BoundWorldbookInfo,
   CharacterContext,
   ChatCoopState,
   ChatMessageView,
@@ -12,6 +13,7 @@ import type {
   CoopHostAdapter,
   GlobalSettings,
   PlannerMessage,
+  WorldbookBindTag,
   WorldbookEntryLike,
 } from '../core/types';
 import { normalizeWorldbookEntries } from '../core/worldbook';
@@ -116,6 +118,40 @@ function normalizeCustomChatCompletionsUrl(apiUrl: string): string {
   if (!trimmed) return '';
   if (/\/chat\/completions$/i.test(trimmed)) return trimmed;
   return `${trimmed}/chat/completions`;
+}
+
+export function formatDetailedError(err: unknown): string {
+  const parts: string[] = [];
+  let cur: any = err;
+  let depth = 0;
+  while (cur && depth < 5) {
+    const msg =
+      typeof cur === 'string'
+        ? cur
+        : typeof cur?.message === 'string'
+          ? cur.message
+          : typeof cur?.error?.message === 'string'
+            ? cur.error.message
+            : '';
+    if (msg && !parts.includes(msg)) {
+      parts.push(msg);
+    }
+    cur = cur?.cause;
+    depth++;
+  }
+  return parts.join(' → ') || String(err);
+}
+
+let cachedWorldInfoMod: any | null | undefined;
+async function resolveWorldInfoModule(): Promise<any | null> {
+  if (cachedWorldInfoMod !== undefined) return cachedWorldInfoMod;
+  try {
+    const url = new URL('/scripts/world-info.js', window.location.origin).href;
+    cachedWorldInfoMod = await import(/* @vite-ignore */ url);
+  } catch {
+    cachedWorldInfoMod = null;
+  }
+  return cachedWorldInfoMod;
 }
 
 export class SillyTavernHostAdapter implements CoopHostAdapter {
@@ -245,6 +281,55 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
     return [];
   }
 
+  async getBoundWorldbooks(): Promise<BoundWorldbookInfo[]> {
+    const c = getSTContext();
+    if (!c) return [];
+
+    const map = new Map<string, Set<WorldbookBindTag>>();
+    const add = (name: unknown, tag: WorldbookBindTag) => {
+      if (typeof name !== 'string') return;
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      if (!map.has(trimmed)) map.set(trimmed, new Set());
+      map.get(trimmed)!.add(tag);
+    };
+
+    // 1. Chat-bound worldbook (chatMetadata.world_info)
+    add(c.chatMetadata?.world_info, 'chat');
+
+    // 2. Character primary worldbook
+    const chid = c.characterId;
+    const hasChar = chid !== undefined && chid !== null && chid !== '';
+    const charObj = hasChar && Array.isArray(c.characters) ? c.characters[Number(chid)] : null;
+    add(charObj?.data?.extensions?.world ?? charObj?.world, 'character');
+
+    // 3. Character extra books & Global selected worldbooks via world-info.js
+    const wiMod = await resolveWorldInfoModule();
+    if (wiMod) {
+      const charAvatar = typeof charObj?.avatar === 'string' ? charObj.avatar.replace(/\.[^/.]+$/, '') : '';
+      const charLore = wiMod.world_info?.charLore;
+      if (charAvatar && Array.isArray(charLore)) {
+        const entry = charLore.find((item: any) => item?.name === charAvatar);
+        if (Array.isArray(entry?.extraBooks)) {
+          for (const b of entry.extraBooks) add(b, 'character_extra');
+        }
+      }
+      const globalSelected = wiMod.selected_world_info ?? wiMod.world_info?.globalSelect;
+      if (Array.isArray(globalSelected)) {
+        for (const b of globalSelected) add(b, 'global');
+      }
+    }
+
+    const available = new Set(this.getWorldbookNames());
+    const out: BoundWorldbookInfo[] = [];
+    for (const [name, tags] of map.entries()) {
+      if (available.size === 0 || available.has(name)) {
+        out.push({ name, tags: [...tags] });
+      }
+    }
+    return out;
+  }
+
   async loadWorldbook(name: string): Promise<WorldbookEntryLike[] | null> {
     const c = getSTContext();
     if (typeof c?.loadWorldInfo !== 'function') return null;
@@ -319,14 +404,25 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
       if (!svc?.sendRequest) {
         throw new Error('当前酒馆未启用 Connection Manager，无法使用 Profile 模式。');
       }
-      const res = await svc.sendRequest(profileId, messages, settings.customApi.maxTokens || 1024, {
-        stream: false,
-        signal,
-        extractData: true,
-        includePreset: true,
-        includeInstruct: true,
-      });
-      return typeof res === 'string' ? res : String(res?.content ?? '');
+      try {
+        // Use includePreset: false so preset-specific thinking/sampling overrides don't collide with max_tokens
+        const res = await svc.sendRequest(
+          profileId,
+          messages,
+          Math.max(256, settings.customApi.maxTokens || 1024),
+          {
+            stream: false,
+            signal,
+            extractData: true,
+            includePreset: false,
+            includeInstruct: false,
+          },
+        );
+        return typeof res === 'string' ? res : String(res?.content ?? '');
+      } catch (err) {
+        console.error('[YamadaCoop] Connection Profile request failed:', err, (err as any)?.cause);
+        throw new Error(formatDetailedError(err));
+      }
     }
 
     // Mode 2: Independent OpenAI-compatible HTTP endpoint

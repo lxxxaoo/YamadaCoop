@@ -917,6 +917,34 @@ function normalizeCustomChatCompletionsUrl(apiUrl) {
   if (/\/chat\/completions$/i.test(trimmed)) return trimmed;
   return `${trimmed}/chat/completions`;
 }
+function formatDetailedError(err) {
+  const parts = [];
+  let cur = err;
+  let depth = 0;
+  while (cur && depth < 5) {
+    const msg = typeof cur === "string" ? cur : typeof cur?.message === "string" ? cur.message : typeof cur?.error?.message === "string" ? cur.error.message : "";
+    if (msg && !parts.includes(msg)) {
+      parts.push(msg);
+    }
+    cur = cur?.cause;
+    depth++;
+  }
+  return parts.join(" \u2192 ") || String(err);
+}
+var cachedWorldInfoMod;
+async function resolveWorldInfoModule() {
+  if (cachedWorldInfoMod !== void 0) return cachedWorldInfoMod;
+  try {
+    const url = new URL("/scripts/world-info.js", window.location.origin).href;
+    cachedWorldInfoMod = await import(
+      /* @vite-ignore */
+      url
+    );
+  } catch {
+    cachedWorldInfoMod = null;
+  }
+  return cachedWorldInfoMod;
+}
 var SillyTavernHostAdapter = class {
   ctx() {
     const c = getSTContext();
@@ -1030,6 +1058,46 @@ var SillyTavernHostAdapter = class {
     }
     return [];
   }
+  async getBoundWorldbooks() {
+    const c = getSTContext();
+    if (!c) return [];
+    const map = /* @__PURE__ */ new Map();
+    const add = (name, tag) => {
+      if (typeof name !== "string") return;
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      if (!map.has(trimmed)) map.set(trimmed, /* @__PURE__ */ new Set());
+      map.get(trimmed).add(tag);
+    };
+    add(c.chatMetadata?.world_info, "chat");
+    const chid = c.characterId;
+    const hasChar = chid !== void 0 && chid !== null && chid !== "";
+    const charObj = hasChar && Array.isArray(c.characters) ? c.characters[Number(chid)] : null;
+    add(charObj?.data?.extensions?.world ?? charObj?.world, "character");
+    const wiMod = await resolveWorldInfoModule();
+    if (wiMod) {
+      const charAvatar = typeof charObj?.avatar === "string" ? charObj.avatar.replace(/\.[^/.]+$/, "") : "";
+      const charLore = wiMod.world_info?.charLore;
+      if (charAvatar && Array.isArray(charLore)) {
+        const entry = charLore.find((item) => item?.name === charAvatar);
+        if (Array.isArray(entry?.extraBooks)) {
+          for (const b of entry.extraBooks) add(b, "character_extra");
+        }
+      }
+      const globalSelected = wiMod.selected_world_info ?? wiMod.world_info?.globalSelect;
+      if (Array.isArray(globalSelected)) {
+        for (const b of globalSelected) add(b, "global");
+      }
+    }
+    const available = new Set(this.getWorldbookNames());
+    const out = [];
+    for (const [name, tags] of map.entries()) {
+      if (available.size === 0 || available.has(name)) {
+        out.push({ name, tags: [...tags] });
+      }
+    }
+    return out;
+  }
   async loadWorldbook(name) {
     const c = getSTContext();
     if (typeof c?.loadWorldInfo !== "function") return null;
@@ -1087,14 +1155,24 @@ var SillyTavernHostAdapter = class {
       if (!svc?.sendRequest) {
         throw new Error("\u5F53\u524D\u9152\u9986\u672A\u542F\u7528 Connection Manager\uFF0C\u65E0\u6CD5\u4F7F\u7528 Profile \u6A21\u5F0F\u3002");
       }
-      const res = await svc.sendRequest(profileId, messages, settings.customApi.maxTokens || 1024, {
-        stream: false,
-        signal,
-        extractData: true,
-        includePreset: true,
-        includeInstruct: true
-      });
-      return typeof res === "string" ? res : String(res?.content ?? "");
+      try {
+        const res = await svc.sendRequest(
+          profileId,
+          messages,
+          Math.max(256, settings.customApi.maxTokens || 1024),
+          {
+            stream: false,
+            signal,
+            extractData: true,
+            includePreset: false,
+            includeInstruct: false
+          }
+        );
+        return typeof res === "string" ? res : String(res?.content ?? "");
+      } catch (err) {
+        console.error("[YamadaCoop] Connection Profile request failed:", err, err?.cause);
+        throw new Error(formatDetailedError(err));
+      }
     }
     if (settings.plannerApiMode === "custom") {
       const url = normalizeCustomChatCompletionsUrl(settings.customApi.apiUrl);
@@ -1310,6 +1388,12 @@ function notifyToast(message, kind = "info") {
 // src/ui/panel.ts
 var ROOT_ID = "yc-root";
 var ST_SETTINGS_ID = "yc-st-extension-settings";
+var BIND_TAG_LABELS = {
+  chat: "\u804A\u5929",
+  character: "\u89D2\u8272",
+  character_extra: "\u89D2\u8272\u9644\u52A0",
+  global: "\u5168\u5C40"
+};
 function el(tag, attrs, text) {
   const node = document.createElement(tag);
   if (attrs) {
@@ -1334,8 +1418,10 @@ var YamadaCoopUI = class {
   panel = null;
   isOpen = false;
   activeConfigTab = "api";
-  previewExtracted = false;
+  activeRunnerTab = "task";
+  regexPreviewRaw = false;
   worldbookNames = [];
+  boundWorldbooks = [];
   activeBookName = "";
   entryCache = /* @__PURE__ */ new Map();
   entrySearch = "";
@@ -1343,11 +1429,15 @@ var YamadaCoopUI = class {
   globalSettings;
   chatState;
   unsubscribers = [];
-  // Floating Task Runner refs
+  // Floating Runner header & tabs
   subtitleEl;
   badgeEl;
+  runnerTabTaskBtn;
+  runnerTabContextBtn;
+  runnerPaneTask;
+  runnerPaneContext;
+  // Task tab refs
   historyEl;
-  previewModeBtn;
   taskInput;
   stopRegexInput;
   manualInput;
@@ -1360,15 +1450,34 @@ var YamadaCoopUI = class {
   dryRunStatsEl;
   dryRunListEl;
   lastDryRunText = "";
-  // Native ST Extensions Config refs
+  // Context tab refs (inside floating panel — high-frequency controls!)
+  historyWindowInput;
+  roleFilterSelect;
+  maxCharsInput;
+  regexEnabledCheck;
+  regexFieldsWrap;
+  regexPatternInput;
+  regexFlagsInput;
+  regexModeSelect;
+  regexNoMatchSelect;
+  regexStatusHint;
+  regexPreviewToggleBtn;
+  regexPreviewListEl;
+  useChatEntriesCheck;
+  bookSelect;
+  entrySearchInput;
+  entryListEl;
+  entryCountHint;
+  loreBudgetInput;
+  variablePathsInput;
+  variableStopInput;
+  stallLimitInput;
+  // Native ST Extensions Config refs (global toggle + API + Prompt)
+  enabledMasterCheck;
   cfgTabApiBtn;
-  cfgTabContextBtn;
   cfgTabPromptBtn;
   cfgPaneApi;
-  cfgPaneContext;
   cfgPanePrompt;
-  cfgStatusHint;
-  // API & Runtime config refs
   apiModeSelect;
   profileWrap;
   profileSelect;
@@ -1386,28 +1495,6 @@ var YamadaCoopUI = class {
   mvuTimeoutInput;
   maxRetriesInput;
   showBallCheck;
-  // Context & Worldbook config refs
-  historyWindowInput;
-  roleFilterSelect;
-  maxCharsInput;
-  regexEnabledCheck;
-  regexFieldsWrap;
-  regexPatternInput;
-  regexFlagsInput;
-  regexModeSelect;
-  regexNoMatchSelect;
-  regexStatusHint;
-  regexPreviewBox;
-  useChatEntriesCheck;
-  bookSelect;
-  entrySearchInput;
-  entryListEl;
-  entryCountHint;
-  loreBudgetInput;
-  variablePathsInput;
-  variableStopInput;
-  stallLimitInput;
-  // Prompt config refs
   includeCharCardCheck;
   systemPromptInput;
   turnPromptInput;
@@ -1418,7 +1505,7 @@ var YamadaCoopUI = class {
     const launcher = el("button", {
       id: "yc-launcher",
       type: "button",
-      "aria-label": "\u6253\u5F00 YamadaCoop \u4EFB\u52A1\u9762\u677F",
+      "aria-label": "\u6253\u5F00 YamadaCoop \u9762\u677F",
       "data-busy": "false"
     });
     launcher.append(el("span", { class: "yc-dot" }), el("span", void 0, "YamadaCoop"));
@@ -1426,9 +1513,14 @@ var YamadaCoopUI = class {
       id: "yc-panel",
       class: "yc-hidden",
       role: "dialog",
-      "aria-label": "YamadaCoop \u81EA\u52A8\u5316\u4EFB\u52A1\u9762\u677F"
+      "aria-label": "YamadaCoop \u81EA\u52A8\u5316\u4EFB\u52A1\u4E0E\u4E0A\u4E0B\u6587\u9762\u677F"
     });
-    panel.append(this.buildRunnerHeader(), this.buildRunnerBody(), this.buildDryRunOverlay());
+    panel.append(
+      this.buildRunnerHeader(),
+      this.buildRunnerTabs(),
+      this.buildRunnerBody(),
+      this.buildDryRunOverlay()
+    );
     root.append(launcher, panel);
     document.body.append(root);
     this.root = root;
@@ -1450,27 +1542,35 @@ var YamadaCoopUI = class {
           this.runner.stop();
         }
         this.chatState = this.host.readChatState();
+        this.activeBookName = "";
+        void this.refreshWorldbookCatalogAndSelection();
         this.syncSettingsToForm();
         this.refreshChatView();
-      })
-    );
-    this.unsubscribers.push(
-      this.host.onHostEvent("MESSAGE_RECEIVED", () => {
-        if (this.isOpen) this.refreshChatView();
         this.updateRegexPreview();
       })
     );
     this.unsubscribers.push(
-      this.host.onHostEvent("MESSAGE_SENT", () => {
-        if (this.isOpen) this.refreshChatView();
+      this.host.onHostEvent("MESSAGE_RECEIVED", () => {
+        if (this.isOpen) {
+          this.refreshChatView();
+          this.updateRegexPreview();
+        }
       })
     );
-    this.applyLauncherVisibility();
-    this.refreshHostCatalogs();
+    this.unsubscribers.push(
+      this.host.onHostEvent("MESSAGE_SENT", () => {
+        if (this.isOpen) {
+          this.refreshChatView();
+          this.updateRegexPreview();
+        }
+      })
+    );
+    this.applyEnabledState();
+    this.refreshApiCatalogs();
     this.syncSettingsToForm();
     this.refreshChatView();
     this.updateRegexPreview();
-    void this.ensureActiveBookLoaded();
+    void this.refreshWorldbookCatalogAndSelection();
   }
   unmount() {
     for (const off of this.unsubscribers) {
@@ -1486,13 +1586,23 @@ var YamadaCoopUI = class {
     this.launcher = null;
     this.panel = null;
   }
-  open() {
+  open(tab) {
+    if (!this.globalSettings.enabled) {
+      notifyToast("YamadaCoop \u5F53\u524D\u5DF2\u5173\u95ED\uFF0C\u8BF7\u5148\u5728\u6269\u5C55\u9762\u677F\u4E2D\u5F00\u542F\u603B\u5F00\u5173\u3002", "info");
+      this.openConfig("api");
+      return;
+    }
+    if (tab) this.switchRunnerTab(tab);
     this.isOpen = true;
     this.panel?.classList.remove("yc-hidden");
     this.chatState = this.host.readChatState();
     this.globalSettings = this.host.readGlobalSettings();
     this.syncSettingsToForm();
     this.refreshChatView();
+    this.updateRegexPreview();
+    if (this.activeRunnerTab === "context") {
+      void this.refreshWorldbookCatalogAndSelection();
+    }
   }
   close() {
     this.isOpen = false;
@@ -1502,19 +1612,27 @@ var YamadaCoopUI = class {
     if (this.isOpen) this.close();
     else this.open();
   }
-  /**
-   * Opens SillyTavern's native Extensions drawer, expands YamadaCoop's config drawer,
-   * and switches to the requested config tab.
-   */
+  switchRunnerTab(tab) {
+    this.activeRunnerTab = tab;
+    this.runnerTabTaskBtn?.classList.toggle("yc-active", tab === "task");
+    this.runnerTabContextBtn?.classList.toggle("yc-active", tab === "context");
+    this.runnerPaneTask?.classList.toggle("yc-hidden", tab !== "task");
+    this.runnerPaneContext?.classList.toggle("yc-hidden", tab !== "context");
+    if (tab === "context") {
+      this.updateRegexPreview();
+      void this.refreshWorldbookCatalogAndSelection();
+    } else {
+      this.refreshChatView();
+    }
+  }
   openConfig(tab = "api") {
     this.switchConfigTab(tab);
-    this.refreshHostCatalogs();
+    this.refreshApiCatalogs();
     this.syncSettingsToForm();
     const extDrawer = document.getElementById("rm_extensions_block");
     const isExtOpen = extDrawer?.classList.contains("openDrawer");
     if (!isExtOpen) {
-      const toggleBtn = document.querySelector("#extensions-settings-button .drawer-toggle");
-      toggleBtn?.click();
+      document.querySelector("#extensions-settings-button .drawer-toggle")?.click();
     }
     setTimeout(() => {
       const root = document.getElementById(ST_SETTINGS_ID);
@@ -1530,21 +1648,15 @@ var YamadaCoopUI = class {
   switchConfigTab(tab) {
     this.activeConfigTab = tab;
     this.cfgTabApiBtn?.classList.toggle("yc-active", tab === "api");
-    this.cfgTabContextBtn?.classList.toggle("yc-active", tab === "context");
     this.cfgTabPromptBtn?.classList.toggle("yc-active", tab === "prompt");
     this.cfgPaneApi?.classList.toggle("yc-hidden", tab !== "api");
-    this.cfgPaneContext?.classList.toggle("yc-hidden", tab !== "context");
     this.cfgPanePrompt?.classList.toggle("yc-hidden", tab !== "prompt");
-    if (tab === "context") {
-      this.refreshHostCatalogs();
-      this.updateRegexPreview();
-      void this.ensureActiveBookLoaded();
-    } else if (tab === "api") {
-      this.refreshHostCatalogs();
+    if (tab === "api") {
+      this.refreshApiCatalogs();
       this.syncSettingsToForm();
     }
   }
-  // ==================== Native SillyTavern Extensions Config Panel ====================
+  // ==================== Native SillyTavern Extensions Config (Master Toggle + API + Prompt) ====================
   mountSTExtensionsConfig() {
     const container = document.getElementById("extensions_settings2") ?? document.getElementById("extensions_settings");
     if (!container) return;
@@ -1558,31 +1670,38 @@ var YamadaCoopUI = class {
     const drawerContent = el("div", { class: "inline-drawer-content" });
     const cfg = el("div", { class: "yc-st-config" });
     const topbar = el("div", { class: "yc-st-topbar" });
-    this.cfgStatusHint = el("span", { class: "yc-hint" }, "\u5C31\u7EEA");
-    const topBtns = el("div", { class: "yc-row-gap" });
-    const openRunnerBtn = el("button", { class: "yc-btn yc-btn-primary yc-btn-sm", type: "button" }, "\u6253\u5F00\u4EFB\u52A1\u9762\u677F");
-    openRunnerBtn.addEventListener("click", () => this.open());
-    const refreshAllBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0\u76EE\u5F55");
-    refreshAllBtn.addEventListener("click", () => {
-      this.entryCache.clear();
-      this.refreshHostCatalogs();
-      this.syncSettingsToForm();
-      void this.ensureActiveBookLoaded(true);
+    const masterToggle = el("label", { class: "yc-check" });
+    this.enabledMasterCheck = el("input", { type: "checkbox" });
+    this.enabledMasterCheck.addEventListener("change", () => {
+      this.saveGlobalFromForm();
+      this.applyEnabledState();
     });
-    topBtns.append(refreshAllBtn, openRunnerBtn);
-    topbar.append(this.cfgStatusHint, topBtns);
+    masterToggle.append(this.enabledMasterCheck, el("strong", void 0, "\u542F\u7528 YamadaCoop"));
+    const topBtns = el("div", { class: "yc-row-gap" });
+    const refreshApiBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0\u5217\u8868");
+    refreshApiBtn.addEventListener("click", () => {
+      this.refreshApiCatalogs();
+      this.syncSettingsToForm();
+    });
+    const openRunnerBtn = el("button", { class: "yc-btn yc-btn-primary yc-btn-sm", type: "button" }, "\u6253\u5F00\u4EFB\u52A1/\u4E0A\u4E0B\u6587\u9762\u677F");
+    openRunnerBtn.addEventListener("click", () => this.open("task"));
+    topBtns.append(refreshApiBtn, openRunnerBtn);
+    topbar.append(masterToggle, topBtns);
     const nav = el("div", { class: "yc-tabs" });
     this.cfgTabApiBtn = el("button", { class: "yc-tab yc-active", type: "button" }, "API \u4E0E\u8FD0\u884C");
-    this.cfgTabContextBtn = el("button", { class: "yc-tab", type: "button" }, "\u4E0A\u4E0B\u6587\u4E0E\u4E16\u754C\u4E66");
     this.cfgTabPromptBtn = el("button", { class: "yc-tab", type: "button" }, "Prompt \u6A21\u677F");
     this.cfgTabApiBtn.addEventListener("click", () => this.switchConfigTab("api"));
-    this.cfgTabContextBtn.addEventListener("click", () => this.switchConfigTab("context"));
     this.cfgTabPromptBtn.addEventListener("click", () => this.switchConfigTab("prompt"));
-    nav.append(this.cfgTabApiBtn, this.cfgTabContextBtn, this.cfgTabPromptBtn);
+    nav.append(this.cfgTabApiBtn, this.cfgTabPromptBtn);
     this.cfgPaneApi = this.buildConfigApiPane();
-    this.cfgPaneContext = this.buildConfigContextPane();
     this.cfgPanePrompt = this.buildConfigPromptPane();
-    cfg.append(topbar, nav, this.cfgPaneApi, this.cfgPaneContext, this.cfgPanePrompt);
+    cfg.append(
+      topbar,
+      el("p", { class: "yc-hint" }, "\u63D0\u793A\uFF1A\u6613\u53D8\u7684\u4EFB\u52A1\u76EE\u6807\u3001\u6B63\u5219\u63D0\u53D6\u9884\u89C8\u4E0E\u4E16\u754C\u4E66\u6761\u76EE\u52FE\u9009\u5DF2\u653E\u5728\u53F3\u4E0B\u89D2\u60AC\u6D6E\u9762\u677F\u4E2D\uFF0C\u65B9\u4FBF\u968F\u65F6\u5FAE\u8C03\u3002"),
+      nav,
+      this.cfgPaneApi,
+      this.cfgPanePrompt
+    );
     drawerContent.append(cfg);
     wrapper.append(header, drawerContent);
     container.append(wrapper);
@@ -1680,179 +1799,11 @@ var YamadaCoopUI = class {
     this.showBallCheck = el("input", { type: "checkbox" });
     this.showBallCheck.addEventListener("change", () => {
       this.saveGlobalFromForm();
-      this.applyLauncherVisibility();
+      this.applyEnabledState();
     });
-    showBallLabel.append(this.showBallCheck, "\u663E\u793A\u53F3\u4E0B\u89D2\u60AC\u6D6E\u542F\u52A8\u6309\u94AE");
+    showBallLabel.append(this.showBallCheck, "\u663E\u793A\u53F3\u4E0B\u89D2\u60AC\u6D6E\u6309\u94AE");
     secRun.append(showBallLabel);
     pane.append(secApi, secRun);
-    return pane;
-  }
-  buildConfigContextPane() {
-    const pane = el("div", { class: "yc-config-pane yc-hidden" });
-    const secScope = el("section", { class: "yc-section" });
-    secScope.append(el("h3", { class: "yc-section-title" }, "\u4E0A\u4E0B\u6587\u53EF\u89C1\u8303\u56F4"));
-    const gridScope = el("div", { class: "yc-grid-2" });
-    const winField = el("label", { class: "yc-field" });
-    winField.append(el("span", { class: "yc-label" }, "\u53EF\u89C1\u6700\u8FD1\u697C\u6570 (1-200)"));
-    this.historyWindowInput = el("input", { class: "yc-input", type: "number", min: "1", max: "200" });
-    this.historyWindowInput.addEventListener("change", () => this.saveGlobalFromForm());
-    winField.append(this.historyWindowInput);
-    const maxField = el("label", { class: "yc-field" });
-    maxField.append(el("span", { class: "yc-label" }, "\u5355\u6761\u5B57\u6570\u4E0A\u9650 (0\u4E0D\u9650)"));
-    this.maxCharsInput = el("input", { class: "yc-input", type: "number", min: "0", max: "50000", step: "200" });
-    this.maxCharsInput.addEventListener("change", () => this.saveGlobalFromForm());
-    maxField.append(this.maxCharsInput);
-    gridScope.append(winField, maxField);
-    const roleField = el("label", { class: "yc-field" });
-    roleField.append(el("span", { class: "yc-label" }, "\u5305\u542B\u6D88\u606F\u89D2\u8272"));
-    this.roleFilterSelect = el("select", { class: "yc-select" });
-    this.roleFilterSelect.append(
-      el("option", { value: "all" }, "\u5168\u90E8\u6D88\u606F\uFF08\u7528\u6237 + \u89D2\u8272 + \u7CFB\u7EDF\uFF09"),
-      el("option", { value: "dialog" }, "\u4EC5\u5BF9\u8BDD\uFF08\u7528\u6237 + \u89D2\u8272\uFF09"),
-      el("option", { value: "assistant_only" }, "\u4EC5\u89D2\u8272\u56DE\u590D\uFF08assistant\uFF09")
-    );
-    this.roleFilterSelect.addEventListener("change", () => this.saveGlobalFromForm());
-    roleField.append(this.roleFilterSelect);
-    secScope.append(gridScope, roleField);
-    const secRegex = el("section", { class: "yc-section" });
-    secRegex.append(el("h3", { class: "yc-section-title" }, "\u6B63\u5219\u63D0\u53D6\u4E0A\u4E0B\u6587\uFF08\u4EC5\u63D0\u53D6\u5339\u914D\u5185\u5BB9\uFF09"));
-    const regexToggle = el("label", { class: "yc-check" });
-    this.regexEnabledCheck = el("input", { type: "checkbox" });
-    this.regexEnabledCheck.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    regexToggle.append(this.regexEnabledCheck, "\u542F\u7528\u6B63\u5219\u63D0\u53D6\uFF08\u5265\u79BB\u72B6\u6001\u680F / \u53D8\u91CF\u5757\uFF0C\u53EA\u4FDD\u7559\u6B63\u6587\uFF09");
-    secRegex.append(regexToggle);
-    this.regexFieldsWrap = el("div", { class: "yc-field yc-hidden", style: "gap:8px;" });
-    const patField = el("label", { class: "yc-field" });
-    patField.append(el("span", { class: "yc-label" }, "\u6B63\u5219\u8868\u8FBE\u5F0F"));
-    this.regexPatternInput = el("input", {
-      class: "yc-input",
-      type: "text",
-      placeholder: "<content>([\\s\\S]*?)</content>"
-    });
-    this.regexPatternInput.addEventListener("input", () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    patField.append(this.regexPatternInput);
-    const regexGrid = el("div", { class: "yc-grid-2" });
-    const flagsField = el("label", { class: "yc-field" });
-    flagsField.append(el("span", { class: "yc-label" }, "Flags"));
-    this.regexFlagsInput = el("input", { class: "yc-input", type: "text", placeholder: "gs" });
-    this.regexFlagsInput.addEventListener("input", () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    flagsField.append(this.regexFlagsInput);
-    const modeField = el("label", { class: "yc-field" });
-    modeField.append(el("span", { class: "yc-label" }, "\u63D0\u53D6\u5185\u5BB9"));
-    this.regexModeSelect = el("select", { class: "yc-select" });
-    this.regexModeSelect.append(
-      el("option", { value: "group1" }, "\u4F18\u5148\u7B2C 1 \u6355\u83B7\u7EC4"),
-      el("option", { value: "full_match" }, "\u6574\u6BB5\u5339\u914D\u7ED3\u679C")
-    );
-    this.regexModeSelect.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    modeField.append(this.regexModeSelect);
-    regexGrid.append(flagsField, modeField);
-    const noMatchField = el("label", { class: "yc-field" });
-    noMatchField.append(el("span", { class: "yc-label" }, "\u67D0\u6761\u6D88\u606F\u672A\u547D\u4E2D\u65F6"));
-    this.regexNoMatchSelect = el("select", { class: "yc-select" });
-    this.regexNoMatchSelect.append(
-      el("option", { value: "fallback_original" }, "\u4FDD\u7559\u8BE5\u6761\u539F\u6587"),
-      el("option", { value: "skip_message" }, "\u8DF3\u8FC7\u8BE5\u6761\u6D88\u606F")
-    );
-    this.regexNoMatchSelect.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    noMatchField.append(this.regexNoMatchSelect);
-    this.regexStatusHint = el("p", { class: "yc-hint" }, "\u9884\u89C8\u5C06\u5B9E\u65F6\u663E\u793A\u63D0\u53D6\u7ED3\u679C");
-    this.regexPreviewBox = el("div", { class: "yc-preview-box" }, "\u6682\u65E0\u9884\u89C8");
-    this.regexFieldsWrap.append(patField, regexGrid, noMatchField, this.regexStatusHint, this.regexPreviewBox);
-    secRegex.append(this.regexFieldsWrap);
-    const secEntries = el("section", { class: "yc-section" });
-    const entryHead = el("div", { class: "yc-section-head" });
-    entryHead.append(el("h3", { class: "yc-section-title" }, "\u53EF\u89C1\u4E16\u754C\u4E66\u6761\u76EE\uFF08\u4F9B\u6D4B\u8BD5 AI \u53C2\u8003\uFF09"));
-    const refreshBooksBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0");
-    refreshBooksBtn.addEventListener("click", () => {
-      this.entryCache.clear();
-      this.refreshHostCatalogs();
-      void this.ensureActiveBookLoaded(true);
-    });
-    entryHead.append(refreshBooksBtn);
-    secEntries.append(entryHead);
-    const scopeToggle = el("label", { class: "yc-check" });
-    this.useChatEntriesCheck = el("input", { type: "checkbox" });
-    this.useChatEntriesCheck.addEventListener("change", () => {
-      this.saveChatFromForm();
-      this.renderEntryList();
-    });
-    scopeToggle.append(this.useChatEntriesCheck, "\u4EC5\u5BF9\u5F53\u524D\u804A\u5929\u5355\u72EC\u52FE\u9009\u4E16\u754C\u4E66\u6761\u76EE");
-    secEntries.append(scopeToggle);
-    const bookRow = el("div", { class: "yc-row-gap" });
-    this.bookSelect = el("select", { class: "yc-select", style: "flex:1;min-width:0;" });
-    this.bookSelect.addEventListener("change", () => {
-      this.activeBookName = this.bookSelect.value;
-      void this.ensureActiveBookLoaded();
-    });
-    const selectAllBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5168\u9009\u7B5B\u9009");
-    selectAllBtn.addEventListener("click", () => this.batchToggleFilteredEntries(true));
-    const clearBookBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6E05\u7A7A\u672C\u4E66");
-    clearBookBtn.addEventListener("click", () => this.batchToggleFilteredEntries(false));
-    bookRow.append(this.bookSelect, selectAllBtn, clearBookBtn);
-    secEntries.append(bookRow);
-    this.entrySearchInput = el("input", {
-      class: "yc-input",
-      type: "search",
-      placeholder: "\u6309\u6761\u76EE\u540D\u6216\u5173\u952E\u8BCD\u641C\u7D22\uFF08\u5982\uFF1A\u96FE\u4EBA\u7684\u65B0\u5973\u738B\uFF09\u2026"
-    });
-    this.entrySearchInput.addEventListener("input", () => {
-      this.entrySearch = this.entrySearchInput.value.trim().toLowerCase();
-      this.renderEntryList();
-    });
-    secEntries.append(this.entrySearchInput);
-    this.entryListEl = el("div", { class: "yc-entry-list" });
-    this.entryCountHint = el("p", { class: "yc-hint" }, "\u5DF2\u52FE\u9009 0 \u6761");
-    const budgetField = el("label", { class: "yc-field" });
-    budgetField.append(el("span", { class: "yc-label" }, "\u53EF\u89C1\u4E16\u754C\u4E66\u603B\u5B57\u6570\u4E0A\u9650"));
-    this.loreBudgetInput = el("input", { class: "yc-input", type: "number", min: "500", max: "100000", step: "1000" });
-    this.loreBudgetInput.addEventListener("change", () => this.saveGlobalFromForm());
-    budgetField.append(this.loreBudgetInput);
-    secEntries.append(this.entryListEl, this.entryCountHint, budgetField);
-    const secVars = el("section", { class: "yc-section" });
-    secVars.append(el("h3", { class: "yc-section-title" }, "\u53EF\u9009\uFF1AMVU \u53D8\u91CF\u6CE8\u5165\u4E0E\u72B6\u6001\u5B88\u536B"));
-    const varPathField = el("label", { class: "yc-field" });
-    varPathField.append(el("span", { class: "yc-label" }, "\u989D\u5916\u6CE8\u5165\u53D8\u91CF\u8DEF\u5F84\uFF08\u6CE8\u5165\u5230 {{variables}}\uFF0C\u7559\u7A7A\u4E0D\u6CE8\u5165\uFF09"));
-    this.variablePathsInput = el("textarea", {
-      class: "yc-textarea",
-      style: "min-height: 44px;",
-      placeholder: "\u4F8B\u5982\uFF1Astat_data.\u4E8B\u4EF6.\u96FE\u4EBA\u65B0\u5973\u738B"
-    });
-    this.variablePathsInput.addEventListener("change", () => this.saveGlobalFromForm());
-    varPathField.append(this.variablePathsInput);
-    const varGuardGrid = el("div", { class: "yc-grid-2" });
-    const varStopField = el("label", { class: "yc-field" });
-    varStopField.append(el("span", { class: "yc-label" }, "\u53D8\u91CF\u505C\u6B62\u6761\u4EF6\uFF08\u53EF\u9009\uFF09"));
-    this.variableStopInput = el("input", {
-      class: "yc-input",
-      type: "text",
-      placeholder: "stat_data.\u4E8B\u4EF6.\u96FE\u4EBA\u65B0\u5973\u738B.\u9636\u6BB5 == \u7EC8\u5C40"
-    });
-    this.variableStopInput.addEventListener("change", () => this.saveGlobalFromForm());
-    varStopField.append(this.variableStopInput);
-    const stallField = el("label", { class: "yc-field" });
-    stallField.append(el("span", { class: "yc-label" }, "\u53D8\u91CF\u65E0\u53D8\u5316\u81EA\u52A8\u6682\u505C\u8F6E\u6570 (0\u5173\u95ED)"));
-    this.stallLimitInput = el("input", { class: "yc-input", type: "number", min: "0", max: "50" });
-    this.stallLimitInput.addEventListener("change", () => this.saveGlobalFromForm());
-    stallField.append(this.stallLimitInput);
-    varGuardGrid.append(varStopField, stallField);
-    secVars.append(varPathField, varGuardGrid);
-    pane.append(secScope, secRegex, secEntries, secVars);
     return pane;
   }
   buildConfigPromptPane() {
@@ -1907,7 +1858,7 @@ var YamadaCoopUI = class {
     pane.append(secPrompt, secDef);
     return pane;
   }
-  // ==================== Focused Floating Task Runner ====================
+  // ==================== Floating Panel (High-Frequency: Task + Context/Regex/Worldbooks) ====================
   buildRunnerHeader() {
     const header = el("header", { class: "yc-header" });
     const brand = el("div", { class: "yc-brand" });
@@ -1918,7 +1869,7 @@ var YamadaCoopUI = class {
     this.subtitleEl = el("div", { class: "yc-subtitle" }, "\u672A\u9009\u62E9\u89D2\u8272");
     brand.append(titleRow, this.subtitleEl);
     const headerActions = el("div", { class: "yc-row-gap" });
-    const configBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button", title: "\u5728\u9152\u9986\u6269\u5C55\u9762\u677F\u4E2D\u6253\u5F00\u914D\u7F6E" }, "\u2699 \u914D\u7F6E");
+    const configBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button", title: "\u5728\u9152\u9986\u6269\u5C55\u9762\u677F\u4E2D\u914D\u7F6E API \u4E0E Prompt" }, "\u2699 \u5168\u5C40\u8BBE\u7F6E");
     configBtn.addEventListener("click", () => this.openConfig("api"));
     const closeBtn = el(
       "button",
@@ -1930,22 +1881,30 @@ var YamadaCoopUI = class {
     header.append(brand, headerActions);
     return header;
   }
+  buildRunnerTabs() {
+    const nav = el("nav", { class: "yc-tabs", style: "padding: 0 14px;" });
+    this.runnerTabTaskBtn = el("button", { class: "yc-tab yc-active", type: "button" }, "\u4EFB\u52A1");
+    this.runnerTabContextBtn = el("button", { class: "yc-tab", type: "button" }, "\u4E0A\u4E0B\u6587 / \u6B63\u5219 / \u4E16\u754C\u4E66");
+    this.runnerTabTaskBtn.addEventListener("click", () => this.switchRunnerTab("task"));
+    this.runnerTabContextBtn.addEventListener("click", () => this.switchRunnerTab("context"));
+    nav.append(this.runnerTabTaskBtn, this.runnerTabContextBtn);
+    return nav;
+  }
   buildRunnerBody() {
     const body = el("div", { class: "yc-body" });
+    this.runnerPaneTask = this.buildRunnerTaskPane();
+    this.runnerPaneContext = this.buildRunnerContextPane();
+    body.append(this.runnerPaneTask, this.runnerPaneContext);
+    return body;
+  }
+  buildRunnerTaskPane() {
+    const pane = el("div", { class: "yc-runner-pane yc-runner-pane-task" });
     const ctxBox = el("div", { class: "yc-context-box" });
     const boxHead = el("div", { class: "yc-box-head" });
-    boxHead.append(el("span", void 0, "\u6700\u8FD1\u5BF9\u8BDD"));
-    const headBtns = el("div", { class: "yc-row-gap" });
-    this.previewModeBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u89C6\u56FE\uFF1A\u539F\u6587");
-    this.previewModeBtn.addEventListener("click", () => {
-      this.previewExtracted = !this.previewExtracted;
-      this.previewModeBtn.textContent = this.previewExtracted ? "\u89C6\u56FE\uFF1A\u63D0\u53D6\u540E" : "\u89C6\u56FE\uFF1A\u539F\u6587";
-      this.refreshChatView();
-    });
+    boxHead.append(el("span", void 0, "\u6700\u8FD1\u5BF9\u8BDD\u901F\u89C8"));
     const refreshBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0");
     refreshBtn.addEventListener("click", () => this.refreshChatView());
-    headBtns.append(this.previewModeBtn, refreshBtn);
-    boxHead.append(headBtns);
+    boxHead.append(refreshBtn);
     this.historyEl = el("div", { class: "yc-history" });
     ctxBox.append(boxHead, this.historyEl);
     const controls = el("div", { class: "yc-play-controls" });
@@ -2015,8 +1974,195 @@ var YamadaCoopUI = class {
     btnGroup.append(this.dryRunBtn, this.stopBtn, this.runBtn);
     actionRow.append(this.statusBar, btnGroup);
     controls.append(taskField, taskMetaRow, stopField, this.manualInput, actionRow);
-    body.append(ctxBox, controls);
-    return body;
+    pane.append(ctxBox, controls);
+    return pane;
+  }
+  buildRunnerContextPane() {
+    const pane = el("div", { class: "yc-runner-pane yc-hidden" });
+    const secScope = el("section", { class: "yc-section", style: "padding-top: 2px;" });
+    secScope.append(el("h3", { class: "yc-section-title" }, "\u4E0A\u4E0B\u6587\u53EF\u89C1\u8303\u56F4"));
+    const gridScope = el("div", { class: "yc-grid-2" });
+    const winField = el("label", { class: "yc-field" });
+    winField.append(el("span", { class: "yc-label" }, "\u53EF\u89C1\u6700\u8FD1\u697C\u6570 (1-200)"));
+    this.historyWindowInput = el("input", { class: "yc-input", type: "number", min: "1", max: "200" });
+    this.historyWindowInput.addEventListener("change", () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    winField.append(this.historyWindowInput);
+    const maxField = el("label", { class: "yc-field" });
+    maxField.append(el("span", { class: "yc-label" }, "\u5355\u6761\u5B57\u6570\u4E0A\u9650 (0\u4E0D\u9650)"));
+    this.maxCharsInput = el("input", { class: "yc-input", type: "number", min: "0", max: "50000", step: "200" });
+    this.maxCharsInput.addEventListener("change", () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    maxField.append(this.maxCharsInput);
+    gridScope.append(winField, maxField);
+    const roleField = el("label", { class: "yc-field" });
+    roleField.append(el("span", { class: "yc-label" }, "\u5305\u542B\u6D88\u606F\u89D2\u8272"));
+    this.roleFilterSelect = el("select", { class: "yc-select" });
+    this.roleFilterSelect.append(
+      el("option", { value: "all" }, "\u5168\u90E8\u6D88\u606F\uFF08\u7528\u6237 + \u89D2\u8272 + \u7CFB\u7EDF\uFF09"),
+      el("option", { value: "dialog" }, "\u4EC5\u5BF9\u8BDD\uFF08\u7528\u6237 + \u89D2\u8272\uFF09"),
+      el("option", { value: "assistant_only" }, "\u4EC5\u89D2\u8272\u56DE\u590D\uFF08assistant\uFF09")
+    );
+    this.roleFilterSelect.addEventListener("change", () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    roleField.append(this.roleFilterSelect);
+    secScope.append(gridScope, roleField);
+    const secRegex = el("section", { class: "yc-section" });
+    secRegex.append(el("h3", { class: "yc-section-title" }, "\u6B63\u5219\u63D0\u53D6\u4E0E\u5B9E\u65F6\u9884\u89C8"));
+    const regexToggle = el("label", { class: "yc-check" });
+    this.regexEnabledCheck = el("input", { type: "checkbox" });
+    this.regexEnabledCheck.addEventListener("change", () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    regexToggle.append(this.regexEnabledCheck, "\u542F\u7528\u6B63\u5219\u63D0\u53D6\uFF08\u5265\u79BB\u72B6\u6001\u680F / \u53D8\u91CF\u5757\uFF0C\u53EA\u4FDD\u7559\u6B63\u6587\uFF09");
+    secRegex.append(regexToggle);
+    this.regexFieldsWrap = el("div", { class: "yc-field yc-hidden", style: "gap:8px;" });
+    const patField = el("label", { class: "yc-field" });
+    patField.append(el("span", { class: "yc-label" }, "\u6B63\u5219\u8868\u8FBE\u5F0F\uFF08\u4F8B\u5982\uFF1A<content>([\\s\\S]*?)</content>\uFF09"));
+    this.regexPatternInput = el("input", {
+      class: "yc-input",
+      type: "text",
+      placeholder: "<content>([\\s\\S]*?)</content>"
+    });
+    this.regexPatternInput.addEventListener("input", () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    patField.append(this.regexPatternInput);
+    const regexGrid = el("div", { class: "yc-grid-2" });
+    const flagsField = el("label", { class: "yc-field" });
+    flagsField.append(el("span", { class: "yc-label" }, "Flags"));
+    this.regexFlagsInput = el("input", { class: "yc-input", type: "text", placeholder: "gs" });
+    this.regexFlagsInput.addEventListener("input", () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    flagsField.append(this.regexFlagsInput);
+    const modeField = el("label", { class: "yc-field" });
+    modeField.append(el("span", { class: "yc-label" }, "\u63D0\u53D6\u5185\u5BB9"));
+    this.regexModeSelect = el("select", { class: "yc-select" });
+    this.regexModeSelect.append(
+      el("option", { value: "group1" }, "\u4F18\u5148\u7B2C 1 \u6355\u83B7\u7EC4"),
+      el("option", { value: "full_match" }, "\u6574\u6BB5\u5339\u914D\u7ED3\u679C")
+    );
+    this.regexModeSelect.addEventListener("change", () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    modeField.append(this.regexModeSelect);
+    regexGrid.append(flagsField, modeField);
+    const noMatchField = el("label", { class: "yc-field" });
+    noMatchField.append(el("span", { class: "yc-label" }, "\u67D0\u6761\u6D88\u606F\u672A\u547D\u4E2D\u65F6"));
+    this.regexNoMatchSelect = el("select", { class: "yc-select" });
+    this.regexNoMatchSelect.append(
+      el("option", { value: "fallback_original" }, "\u4FDD\u7559\u8BE5\u6761\u539F\u6587"),
+      el("option", { value: "skip_message" }, "\u8DF3\u8FC7\u8BE5\u6761\u6D88\u606F")
+    );
+    this.regexNoMatchSelect.addEventListener("change", () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    noMatchField.append(this.regexNoMatchSelect);
+    this.regexFieldsWrap.append(patField, regexGrid, noMatchField);
+    secRegex.append(this.regexFieldsWrap);
+    const previewBox = el("div", { class: "yc-regex-preview-box" });
+    const previewHead = el("div", { class: "yc-box-head" });
+    this.regexStatusHint = el("span", { class: "yc-hint" }, "\u5B9E\u65F6\u63D0\u53D6\u9884\u89C8");
+    this.regexPreviewToggleBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u9884\u89C8\uFF1A\u63D0\u53D6\u540E");
+    this.regexPreviewToggleBtn.addEventListener("click", () => {
+      this.regexPreviewRaw = !this.regexPreviewRaw;
+      this.regexPreviewToggleBtn.textContent = this.regexPreviewRaw ? "\u9884\u89C8\uFF1A\u539F\u6587" : "\u9884\u89C8\uFF1A\u63D0\u53D6\u540E";
+      this.updateRegexPreview();
+    });
+    previewHead.append(this.regexStatusHint, this.regexPreviewToggleBtn);
+    this.regexPreviewListEl = el("div", { class: "yc-regex-preview-list" });
+    previewBox.append(previewHead, this.regexPreviewListEl);
+    secRegex.append(previewBox);
+    const secEntries = el("section", { class: "yc-section" });
+    const entryHead = el("div", { class: "yc-section-head" });
+    entryHead.append(el("h3", { class: "yc-section-title" }, "\u53EF\u89C1\u4E16\u754C\u4E66\u6761\u76EE\uFF08\u4F18\u5148\u663E\u793A\u5F53\u524D\u7ED1\u5B9A\uFF09"));
+    const refreshBooksBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0");
+    refreshBooksBtn.addEventListener("click", () => {
+      this.entryCache.clear();
+      void this.refreshWorldbookCatalogAndSelection(true);
+    });
+    entryHead.append(refreshBooksBtn);
+    secEntries.append(entryHead);
+    const scopeToggle = el("label", { class: "yc-check" });
+    this.useChatEntriesCheck = el("input", { type: "checkbox" });
+    this.useChatEntriesCheck.addEventListener("change", () => {
+      this.saveChatFromForm();
+      this.renderEntryList();
+    });
+    scopeToggle.append(this.useChatEntriesCheck, "\u4EC5\u5BF9\u5F53\u524D\u804A\u5929\u5355\u72EC\u52FE\u9009\u4E16\u754C\u4E66\u6761\u76EE");
+    secEntries.append(scopeToggle);
+    const bookRow = el("div", { class: "yc-row-gap" });
+    this.bookSelect = el("select", { class: "yc-select", style: "flex:1;min-width:0;" });
+    this.bookSelect.addEventListener("change", () => {
+      this.activeBookName = this.bookSelect.value;
+      void this.ensureActiveBookLoaded();
+    });
+    const selectAllBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5168\u9009\u7B5B\u9009");
+    selectAllBtn.addEventListener("click", () => this.batchToggleFilteredEntries(true));
+    const clearBookBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6E05\u7A7A\u672C\u4E66");
+    clearBookBtn.addEventListener("click", () => this.batchToggleFilteredEntries(false));
+    bookRow.append(this.bookSelect, selectAllBtn, clearBookBtn);
+    secEntries.append(bookRow);
+    this.entrySearchInput = el("input", {
+      class: "yc-input",
+      type: "search",
+      placeholder: "\u6309\u6761\u76EE\u540D\u6216\u5173\u952E\u8BCD\u641C\u7D22\uFF08\u5982\uFF1A\u96FE\u4EBA\u7684\u65B0\u5973\u738B\uFF09\u2026"
+    });
+    this.entrySearchInput.addEventListener("input", () => {
+      this.entrySearch = this.entrySearchInput.value.trim().toLowerCase();
+      this.renderEntryList();
+    });
+    secEntries.append(this.entrySearchInput);
+    this.entryListEl = el("div", { class: "yc-entry-list" });
+    this.entryCountHint = el("p", { class: "yc-hint" }, "\u5DF2\u52FE\u9009 0 \u6761");
+    const budgetField = el("label", { class: "yc-field" });
+    budgetField.append(el("span", { class: "yc-label" }, "\u53EF\u89C1\u4E16\u754C\u4E66\u603B\u5B57\u6570\u4E0A\u9650"));
+    this.loreBudgetInput = el("input", { class: "yc-input", type: "number", min: "500", max: "100000", step: "1000" });
+    this.loreBudgetInput.addEventListener("change", () => this.saveGlobalFromForm());
+    budgetField.append(this.loreBudgetInput);
+    secEntries.append(this.entryListEl, this.entryCountHint, budgetField);
+    const secVars = el("section", { class: "yc-section" });
+    secVars.append(el("h3", { class: "yc-section-title" }, "\u53EF\u9009\uFF1AMVU \u53D8\u91CF\u6CE8\u5165\u4E0E\u72B6\u6001\u5B88\u536B"));
+    const varPathField = el("label", { class: "yc-field" });
+    varPathField.append(el("span", { class: "yc-label" }, "\u989D\u5916\u6CE8\u5165\u53D8\u91CF\u8DEF\u5F84\uFF08\u6CE8\u5165\u5230 {{variables}}\uFF0C\u7559\u7A7A\u4E0D\u6CE8\u5165\uFF09"));
+    this.variablePathsInput = el("textarea", {
+      class: "yc-textarea",
+      style: "min-height: 44px;",
+      placeholder: "\u4F8B\u5982\uFF1Astat_data.\u4E8B\u4EF6.\u96FE\u4EBA\u65B0\u5973\u738B"
+    });
+    this.variablePathsInput.addEventListener("change", () => this.saveGlobalFromForm());
+    varPathField.append(this.variablePathsInput);
+    const varGuardGrid = el("div", { class: "yc-grid-2" });
+    const varStopField = el("label", { class: "yc-field" });
+    varStopField.append(el("span", { class: "yc-label" }, "\u53D8\u91CF\u505C\u6B62\u6761\u4EF6\uFF08\u53EF\u9009\uFF09"));
+    this.variableStopInput = el("input", {
+      class: "yc-input",
+      type: "text",
+      placeholder: "stat_data.\u4E8B\u4EF6.\u96FE\u4EBA\u65B0\u5973\u738B.\u9636\u6BB5 == \u7EC8\u5C40"
+    });
+    this.variableStopInput.addEventListener("change", () => this.saveGlobalFromForm());
+    varStopField.append(this.variableStopInput);
+    const stallField = el("label", { class: "yc-field" });
+    stallField.append(el("span", { class: "yc-label" }, "\u53D8\u91CF\u65E0\u53D8\u5316\u6682\u505C\u8F6E\u6570 (0\u5173)"));
+    this.stallLimitInput = el("input", { class: "yc-input", type: "number", min: "0", max: "50" });
+    this.stallLimitInput.addEventListener("change", () => this.saveGlobalFromForm());
+    stallField.append(this.stallLimitInput);
+    varGuardGrid.append(varStopField, stallField);
+    secVars.append(varPathField, varGuardGrid);
+    pane.append(secScope, secRegex, secEntries, secVars);
+    return pane;
   }
   buildDryRunOverlay() {
     const overlay = el("div", { class: "yc-dryrun-overlay yc-hidden" });
@@ -2042,14 +2188,21 @@ var YamadaCoopUI = class {
     return overlay;
   }
   // ==================== State Sync & Handlers ====================
-  applyLauncherVisibility() {
-    if (!this.launcher) return;
-    this.launcher.classList.toggle("yc-hidden", !this.globalSettings.showFloatingBall);
-    this.launcher.style.bottom = `${this.globalSettings.ballBottom}px`;
-    this.launcher.style.right = `${this.globalSettings.ballRight}px`;
+  applyEnabledState() {
+    const enabled = this.globalSettings.enabled;
+    if (!enabled) {
+      if (this.runner.getSnapshot().busy) {
+        this.runner.stop();
+      }
+      this.close();
+    }
+    if (this.launcher) {
+      this.launcher.classList.toggle("yc-hidden", !enabled || !this.globalSettings.showFloatingBall);
+      this.launcher.style.bottom = `${this.globalSettings.ballBottom}px`;
+      this.launcher.style.right = `${this.globalSettings.ballRight}px`;
+    }
   }
-  refreshHostCatalogs() {
-    this.worldbookNames = this.host.getWorldbookNames();
+  refreshApiCatalogs() {
     this.presetNames = this.host.getPresetNames();
     const profiles = this.host.getConnectionProfiles();
     if (this.profileSelect) {
@@ -2071,21 +2224,41 @@ var YamadaCoopUI = class {
         this.presetSelect.append(el("option", { value: name }, name));
       }
     }
-    if (this.bookSelect) {
-      this.bookSelect.innerHTML = "";
-      if (this.worldbookNames.length === 0) {
-        this.bookSelect.append(el("option", { value: "" }, "\u5F53\u524D\u9152\u9986\u6CA1\u6709\u4E16\u754C\u4E66"));
-        this.activeBookName = "";
-      } else {
-        for (const name of this.worldbookNames) {
-          this.bookSelect.append(el("option", { value: name }, name));
-        }
-        if (!this.activeBookName || !this.worldbookNames.includes(this.activeBookName)) {
-          this.activeBookName = this.worldbookNames[0];
-        }
-        this.bookSelect.value = this.activeBookName;
-      }
+  }
+  async refreshWorldbookCatalogAndSelection(forceReload = false) {
+    this.worldbookNames = this.host.getWorldbookNames();
+    this.boundWorldbooks = await this.host.getBoundWorldbooks();
+    if (!this.bookSelect) return;
+    this.bookSelect.innerHTML = "";
+    if (this.worldbookNames.length === 0 && this.boundWorldbooks.length === 0) {
+      this.bookSelect.append(el("option", { value: "" }, "\u5F53\u524D\u9152\u9986\u6CA1\u6709\u4E16\u754C\u4E66"));
+      this.activeBookName = "";
+      this.renderEntryList();
+      return;
     }
+    const boundSet = new Set(this.boundWorldbooks.map((b) => b.name));
+    if (this.boundWorldbooks.length > 0) {
+      const boundGroup = el("optgroup", { label: "\u5F53\u524D\u7ED1\u5B9A\uFF08\u804A\u5929 / \u89D2\u8272 / \u5168\u5C40\uFF09" });
+      for (const b of this.boundWorldbooks) {
+        const tagText = b.tags.map((t) => BIND_TAG_LABELS[t]).join("\xB7");
+        boundGroup.append(el("option", { value: b.name }, `[${tagText}] ${b.name}`));
+      }
+      this.bookSelect.append(boundGroup);
+    }
+    const others = this.worldbookNames.filter((n) => !boundSet.has(n));
+    if (others.length > 0) {
+      const otherGroup = el("optgroup", { label: this.boundWorldbooks.length > 0 ? "\u5176\u4ED6\u5168\u90E8\u4E16\u754C\u4E66" : "\u5168\u90E8\u4E16\u754C\u4E66" });
+      for (const name of others) {
+        otherGroup.append(el("option", { value: name }, name));
+      }
+      this.bookSelect.append(otherGroup);
+    }
+    const allValid = /* @__PURE__ */ new Set([...boundSet, ...others]);
+    if (!this.activeBookName || !allValid.has(this.activeBookName)) {
+      this.activeBookName = this.boundWorldbooks[0]?.name ?? others[0] ?? "";
+    }
+    this.bookSelect.value = this.activeBookName;
+    await this.ensureActiveBookLoaded(forceReload);
   }
   syncSettingsToForm() {
     const g = this.globalSettings;
@@ -2094,21 +2267,6 @@ var YamadaCoopUI = class {
     this.taskInput.value = c.task;
     this.roundsInput.value = String(eff.rounds);
     this.stopRegexInput.value = c.stopRegex;
-    if (!this.apiModeSelect) return;
-    this.apiModeSelect.value = g.plannerApiMode;
-    this.profileSelect.value = g.connectionProfileId;
-    this.apiUrlInput.value = g.customApi.apiUrl;
-    this.apiKeyInput.value = g.customApi.apiKey;
-    this.apiModelInput.value = g.customApi.model;
-    this.apiMaxTokensInput.value = String(g.customApi.maxTokens);
-    this.apiTempInput.value = String(g.customApi.temperature);
-    this.presetSelect.value = this.presetNames.includes(g.replyPreset) ? g.replyPreset : "in_use";
-    this.roundDelayInput.value = String(g.roundDelaySec);
-    this.waitForMvuCheck.checked = g.waitForMvu;
-    this.mvuTimeoutInput.value = String(g.mvuWaitTimeoutSec);
-    this.maxRetriesInput.value = String(g.maxRetries);
-    this.showBallCheck.checked = g.showFloatingBall;
-    this.toggleApiModeSections(g.plannerApiMode);
     this.historyWindowInput.value = String(g.contextFilter.historyWindow);
     this.roleFilterSelect.value = g.contextFilter.roleFilter;
     this.maxCharsInput.value = String(g.contextFilter.maxCharsPerMessage);
@@ -2123,10 +2281,29 @@ var YamadaCoopUI = class {
     this.variablePathsInput.value = g.variablePaths;
     this.variableStopInput.value = g.variableStopExpr;
     this.stallLimitInput.value = String(g.stallLimitRounds);
-    this.includeCharCardCheck.checked = g.promptTemplates.includeCharCard;
-    this.systemPromptInput.value = g.promptTemplates.systemTemplate;
-    this.turnPromptInput.value = g.promptTemplates.turnTemplate;
-    this.defaultTaskInput.value = g.defaultTask;
+    if (this.enabledMasterCheck) {
+      this.enabledMasterCheck.checked = g.enabled;
+    }
+    if (this.apiModeSelect) {
+      this.apiModeSelect.value = g.plannerApiMode;
+      this.profileSelect.value = g.connectionProfileId;
+      this.apiUrlInput.value = g.customApi.apiUrl;
+      this.apiKeyInput.value = g.customApi.apiKey;
+      this.apiModelInput.value = g.customApi.model;
+      this.apiMaxTokensInput.value = String(g.customApi.maxTokens);
+      this.apiTempInput.value = String(g.customApi.temperature);
+      this.presetSelect.value = this.presetNames.includes(g.replyPreset) ? g.replyPreset : "in_use";
+      this.roundDelayInput.value = String(g.roundDelaySec);
+      this.waitForMvuCheck.checked = g.waitForMvu;
+      this.mvuTimeoutInput.value = String(g.mvuWaitTimeoutSec);
+      this.maxRetriesInput.value = String(g.maxRetries);
+      this.showBallCheck.checked = g.showFloatingBall;
+      this.toggleApiModeSections(g.plannerApiMode);
+      this.includeCharCardCheck.checked = g.promptTemplates.includeCharCard;
+      this.systemPromptInput.value = g.promptTemplates.systemTemplate;
+      this.turnPromptInput.value = g.promptTemplates.turnTemplate;
+      this.defaultTaskInput.value = g.defaultTask;
+    }
     this.renderEntryList();
   }
   toggleApiModeSections(mode) {
@@ -2134,29 +2311,13 @@ var YamadaCoopUI = class {
     this.customApiWrap?.classList.toggle("yc-hidden", mode !== "custom");
   }
   saveGlobalFromForm() {
-    if (!this.apiModeSelect) return;
-    const mode = this.apiModeSelect.value;
-    this.globalSettings = this.host.writeGlobalSettings({
+    const next = {
       ...this.globalSettings,
-      plannerApiMode: mode,
-      connectionProfileId: this.profileSelect.value,
-      customApi: {
-        apiUrl: this.apiUrlInput.value.trim(),
-        apiKey: this.apiKeyInput.value,
-        model: this.apiModelInput.value.trim(),
-        maxTokens: Number(this.apiMaxTokensInput.value) || 1024,
-        temperature: Number(this.apiTempInput.value)
-      },
-      replyPreset: this.presetSelect.value || "in_use",
-      roundDelaySec: Number(this.roundDelayInput.value) || 0,
-      waitForMvu: this.waitForMvuCheck.checked,
-      mvuWaitTimeoutSec: Number(this.mvuTimeoutInput.value) || 45,
-      maxRetries: Number(this.maxRetriesInput.value),
+      enabled: this.enabledMasterCheck ? this.enabledMasterCheck.checked : this.globalSettings.enabled,
+      loreBudgetChars: Number(this.loreBudgetInput.value) || 12e3,
       variablePaths: this.variablePathsInput.value,
       variableStopExpr: this.variableStopInput.value,
       stallLimitRounds: Number(this.stallLimitInput.value) || 0,
-      loreBudgetChars: Number(this.loreBudgetInput.value) || 12e3,
-      defaultTask: this.defaultTaskInput.value,
       contextFilter: {
         historyWindow: Number(this.historyWindowInput.value) || 20,
         roleFilter: this.roleFilterSelect.value,
@@ -2166,14 +2327,32 @@ var YamadaCoopUI = class {
         regexFlags: this.regexFlagsInput.value || "gs",
         regexMode: this.regexModeSelect.value,
         regexNoMatch: this.regexNoMatchSelect.value
-      },
-      promptTemplates: {
+      }
+    };
+    if (this.apiModeSelect) {
+      next.plannerApiMode = this.apiModeSelect.value;
+      next.connectionProfileId = this.profileSelect.value;
+      next.customApi = {
+        apiUrl: this.apiUrlInput.value.trim(),
+        apiKey: this.apiKeyInput.value,
+        model: this.apiModelInput.value.trim(),
+        maxTokens: Number(this.apiMaxTokensInput.value) || 1024,
+        temperature: Number(this.apiTempInput.value)
+      };
+      next.replyPreset = this.presetSelect.value || "in_use";
+      next.roundDelaySec = Number(this.roundDelayInput.value) || 0;
+      next.waitForMvu = this.waitForMvuCheck.checked;
+      next.mvuWaitTimeoutSec = Number(this.mvuTimeoutInput.value) || 45;
+      next.maxRetries = Number(this.maxRetriesInput.value);
+      next.showFloatingBall = this.showBallCheck.checked;
+      next.promptTemplates = {
         includeCharCard: this.includeCharCardCheck.checked,
         systemTemplate: this.systemPromptInput.value,
         turnTemplate: this.turnPromptInput.value
-      },
-      showFloatingBall: this.showBallCheck.checked
-    });
+      };
+      next.defaultTask = this.defaultTaskInput.value;
+    }
+    this.globalSettings = this.host.writeGlobalSettings(next);
     this.regexFieldsWrap.classList.toggle("yc-hidden", !this.globalSettings.contextFilter.regexEnabled);
     this.toggleApiModeSections(this.globalSettings.plannerApiMode);
   }
@@ -2186,20 +2365,35 @@ var YamadaCoopUI = class {
     });
   }
   updateRegexPreview() {
-    if (!this.regexStatusHint || !this.globalSettings.contextFilter.regexEnabled) return;
+    if (!this.regexPreviewListEl) return;
     const raw = this.host.getRecentMessages(this.globalSettings.contextFilter.historyWindow);
     const res = filterContextMessages(raw, this.globalSettings.contextFilter);
     if (res.regexError) {
       this.regexStatusHint.className = "yc-hint yc-hint-error";
       this.regexStatusHint.textContent = `\u6B63\u5219\u8BED\u6CD5\u9519\u8BEF\uFF1A${res.regexError}`;
-      this.regexPreviewBox.textContent = "\u8BF7\u4FEE\u6B63\u6B63\u5219\u8868\u8FBE\u5F0F\u540E\u518D\u9884\u89C8\u3002";
+      this.regexPreviewListEl.innerHTML = "";
+      this.regexPreviewListEl.append(el("div", { class: "yc-empty" }, "\u8BF7\u4FEE\u6B63\u6B63\u5219\u8868\u8FBE\u5F0F\u540E\u518D\u9884\u89C8"));
       return;
     }
     this.regexStatusHint.className = "yc-hint";
-    this.regexStatusHint.textContent = `\u5F53\u524D\u4FDD\u7559 ${res.keptCount} \u6761\uFF08\u8DF3\u8FC7 ${res.skippedCount} \u6761\uFF09\uFF0C\u63D0\u53D6\u540E\u5171 ${res.totalChars} \u5B57`;
-    const last = res.messages.at(-1);
-    this.regexPreviewBox.textContent = last ? `[\u6700\u65B0\u4FDD\u7559\uFF1A${last.name}]
-${last.message.slice(0, 320)}${last.message.length > 320 ? "\u2026" : ""}` : "\u6CA1\u6709\u4FDD\u7559\u4EFB\u4F55\u6D88\u606F";
+    this.regexStatusHint.textContent = `\u4FDD\u7559 ${res.keptCount} \u6761 / \u8DF3\u8FC7 ${res.skippedCount} \u6761 \xB7 ${res.totalChars} \u5B57`;
+    const displayList = this.regexPreviewRaw ? raw.filter((m) => !m.isHidden && m.message.trim()) : res.messages;
+    this.regexPreviewListEl.innerHTML = "";
+    if (displayList.length === 0) {
+      this.regexPreviewListEl.append(
+        el("div", { class: "yc-empty" }, this.regexPreviewRaw ? "\u6682\u65E0\u804A\u5929\u8BB0\u5F55" : "\u5F53\u524D\u6B63\u5219\u672A\u63D0\u53D6\u5230\u4EFB\u4F55\u5185\u5BB9")
+      );
+      return;
+    }
+    for (const msg of displayList) {
+      const card = el("article", { class: "yc-msg", "data-role": msg.role });
+      card.append(
+        el("div", { class: "yc-msg-name" }, `${msg.name} (${msg.message.length}\u5B57)`),
+        el("div", { class: "yc-msg-text" }, msg.message)
+      );
+      this.regexPreviewListEl.append(card);
+    }
+    this.regexPreviewListEl.scrollTop = this.regexPreviewListEl.scrollHeight;
   }
   async ensureActiveBookLoaded(force = false) {
     if (!this.entryListEl) return;
@@ -2303,34 +2497,31 @@ ${last.message.slice(0, 320)}${last.message.length > 320 ? "\u2026" : ""}` : "\u
     this.testApiBtn.disabled = true;
     this.testApiResult.className = "yc-hint";
     this.testApiResult.textContent = "\u6D4B\u8BD5\u4E2D\u2026";
+    this.testApiResult.title = "";
     try {
       const reply = await this.host.testPlannerConnection(this.globalSettings);
       this.testApiResult.textContent = `\u6210\u529F\uFF1A${reply}`;
+      this.testApiResult.title = reply;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.testApiResult.className = "yc-hint yc-hint-error";
       this.testApiResult.textContent = `\u5931\u8D25\uFF1A${msg}`;
+      this.testApiResult.title = msg;
     } finally {
       this.testApiBtn.disabled = false;
     }
   }
   refreshChatView() {
     const charCtx = this.host.getCharacterContext();
-    const sub = charCtx ? `${charCtx.characterName} \xB7 \u73A9\u5BB6\uFF1A${charCtx.userName}` : "\u672A\u6253\u5F00\u89D2\u8272\u6216\u7FA4\u804A";
-    this.subtitleEl.textContent = sub;
-    if (this.cfgStatusHint && !this.runner.getSnapshot().busy) {
-      this.cfgStatusHint.textContent = sub;
-    }
+    this.subtitleEl.textContent = charCtx ? `${charCtx.characterName} \xB7 \u73A9\u5BB6\uFF1A${charCtx.userName}` : "\u672A\u6253\u5F00\u89D2\u8272\u6216\u7FA4\u804A";
     const raw = this.host.getRecentMessages(this.globalSettings.contextFilter.historyWindow);
-    const list = this.previewExtracted ? filterContextMessages(raw, this.globalSettings.contextFilter).messages : raw.filter((m) => !m.isHidden && m.message.trim());
+    const list = raw.filter((m) => !m.isHidden && m.message.trim());
     this.renderMessages(list);
   }
   renderMessages(messages) {
     this.historyEl.innerHTML = "";
     if (messages.length === 0) {
-      this.historyEl.append(
-        el("div", { class: "yc-empty" }, this.previewExtracted ? "\u5F53\u524D\u6B63\u5219\u672A\u63D0\u53D6\u5230\u4EFB\u4F55\u5185\u5BB9" : "\u6682\u65E0\u804A\u5929\u8BB0\u5F55")
-      );
+      this.historyEl.append(el("div", { class: "yc-empty" }, "\u6682\u65E0\u804A\u5929\u8BB0\u5F55"));
       return;
     }
     for (const msg of messages) {
@@ -2372,9 +2563,6 @@ ${last.message.slice(0, 320)}${last.message.length > 320 ? "\u2026" : ""}` : "\u
     this.statusBar.setAttribute("data-error", String(snap.phase === "error"));
     this.statusBar.textContent = snap.statusText || "\u5C31\u7EEA";
     this.statusBar.title = snap.statusText || "";
-    if (this.cfgStatusHint && snap.busy) {
-      this.cfgStatusHint.textContent = snap.statusText;
-    }
     if (snap.phase === "waiting_reply" || snap.phase === "idle") {
       this.refreshChatView();
     }
@@ -2456,7 +2644,7 @@ function bootstrap() {
     ui,
     runner,
     host,
-    open: () => ui.open(),
+    open: (tab) => ui.open(tab),
     openConfig: (tab) => ui.openConfig(tab),
     close: () => ui.close()
   };

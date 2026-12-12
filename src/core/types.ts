@@ -98,6 +98,13 @@ export interface ConnectionProfileView {
   model?: string;
 }
 
+export type WorldbookBindTag = 'chat' | 'character' | 'character_extra' | 'global';
+
+export interface BoundWorldbookInfo {
+  name: string;
+  tags: WorldbookBindTag[];
+}
+
 export interface WorldbookEntryLike {
   uid?: number | string;
   name?: string;

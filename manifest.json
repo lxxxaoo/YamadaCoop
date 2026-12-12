@@ -6,7 +6,7 @@
   "js": "dist/index.js",
   "css": "dist/style.css",
   "author": "lxxxaoo",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "homePage": "https://github.com/lxxxaoo/YamadaCoop",
   "auto_update": true
 }

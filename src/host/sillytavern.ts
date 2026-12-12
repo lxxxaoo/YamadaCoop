@@ -65,6 +65,8 @@ interface STContext {
     selectPreset?: (value: any) => Promise<void> | void;
   } | null;
   getRequestHeaders?: () => Record<string, string>;
+  chatCompletionSettings?: Record<string, any>;
+  getChatCompletionModel?: (settings?: any) => string;
   ConnectionManagerRequestService?: {
     getSupportedProfiles?: () => any[];
     getProfile?: (profileId: string) => any;
@@ -410,6 +412,19 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
         // Detect text-completion profiles so role boundaries aren't lost; keep includePreset: false to avoid thinking-budget conflicts
         const prof = svc.getProfile?.(profileId);
         const isTextCompletion = prof?.mode === 'tc';
+
+        // Resolve fallback model when a Connection Profile didn't save a model field
+        // (avoids DeepSeek/OpenAI JSON "missing field `model`" errors when includePreset is false)
+        const overridePayload: Record<string, any> = {};
+        if (!isTextCompletion && !prof?.model) {
+          const fallbackModel = this.resolveFallbackModelForProfile(c, prof);
+          if (fallbackModel) {
+            overridePayload.model = fallbackModel;
+          } else {
+            throw new Error('该 Connection Profile 未配置模型，请在酒馆 Connection Manager 中为该 Profile 选择一个模型。');
+          }
+        }
+
         const res = await svc.sendRequest(
           profileId,
           messages,
@@ -421,6 +436,7 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
             includePreset: false,
             includeInstruct: isTextCompletion,
           },
+          overridePayload,
         );
         return typeof res === 'string' ? res : String(res?.content ?? '');
       } catch (err) {
@@ -663,6 +679,43 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
         });
       });
     }
+  }
+
+  private resolveFallbackModelForProfile(c: STContext, prof: any): string {
+    const oai = c.chatCompletionSettings;
+    const api = String(prof?.api || '').toLowerCase();
+    const keyMap: Record<string, string> = {
+      openai: 'openai_model',
+      claude: 'claude_model',
+      makersuite: 'google_model',
+      google: 'google_model',
+      vertexai: 'vertexai_model',
+      openrouter: 'openrouter_model',
+      deepseek: 'deepseek_model',
+      custom: 'custom_model',
+      mistralai: 'mistralai_model',
+      groq: 'groq_model',
+      xai: 'xai_model',
+      siliconflow: 'siliconflow_model',
+      moonshot: 'moonshot_model',
+      cohere: 'cohere_model',
+      perplexity: 'perplexity_model',
+      fireworks: 'fireworks_model',
+      zai: 'zai_model',
+      minimax: 'minimax_model',
+    };
+    const mappedKey = keyMap[api];
+    if (oai && mappedKey && typeof oai[mappedKey] === 'string' && oai[mappedKey].trim()) {
+      return oai[mappedKey].trim();
+    }
+    if (oai && api && typeof oai[`${api}_model`] === 'string' && oai[`${api}_model`].trim()) {
+      return oai[`${api}_model`].trim();
+    }
+    if (typeof c.getChatCompletionModel === 'function') {
+      const m = c.getChatCompletionModel();
+      if (typeof m === 'string' && m.trim()) return m.trim();
+    }
+    return '';
   }
 
   stopGeneration(): void {

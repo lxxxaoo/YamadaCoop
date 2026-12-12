@@ -1244,6 +1244,15 @@ var SillyTavernHostAdapter = class {
       try {
         const prof = svc.getProfile?.(profileId);
         const isTextCompletion = prof?.mode === "tc";
+        const overridePayload = {};
+        if (!isTextCompletion && !prof?.model) {
+          const fallbackModel = this.resolveFallbackModelForProfile(c, prof);
+          if (fallbackModel) {
+            overridePayload.model = fallbackModel;
+          } else {
+            throw new Error("\u8BE5 Connection Profile \u672A\u914D\u7F6E\u6A21\u578B\uFF0C\u8BF7\u5728\u9152\u9986 Connection Manager \u4E2D\u4E3A\u8BE5 Profile \u9009\u62E9\u4E00\u4E2A\u6A21\u578B\u3002");
+          }
+        }
         const res = await svc.sendRequest(
           profileId,
           messages,
@@ -1254,7 +1263,8 @@ var SillyTavernHostAdapter = class {
             extractData: true,
             includePreset: false,
             includeInstruct: isTextCompletion
-          }
+          },
+          overridePayload
         );
         return typeof res === "string" ? res : String(res?.content ?? "");
       } catch (err) {
@@ -1449,6 +1459,42 @@ ${m.content}`).join("\n\n");
         });
       });
     }
+  }
+  resolveFallbackModelForProfile(c, prof) {
+    const oai = c.chatCompletionSettings;
+    const api = String(prof?.api || "").toLowerCase();
+    const keyMap = {
+      openai: "openai_model",
+      claude: "claude_model",
+      makersuite: "google_model",
+      google: "google_model",
+      vertexai: "vertexai_model",
+      openrouter: "openrouter_model",
+      deepseek: "deepseek_model",
+      custom: "custom_model",
+      mistralai: "mistralai_model",
+      groq: "groq_model",
+      xai: "xai_model",
+      siliconflow: "siliconflow_model",
+      moonshot: "moonshot_model",
+      cohere: "cohere_model",
+      perplexity: "perplexity_model",
+      fireworks: "fireworks_model",
+      zai: "zai_model",
+      minimax: "minimax_model"
+    };
+    const mappedKey = keyMap[api];
+    if (oai && mappedKey && typeof oai[mappedKey] === "string" && oai[mappedKey].trim()) {
+      return oai[mappedKey].trim();
+    }
+    if (oai && api && typeof oai[`${api}_model`] === "string" && oai[`${api}_model`].trim()) {
+      return oai[`${api}_model`].trim();
+    }
+    if (typeof c.getChatCompletionModel === "function") {
+      const m = c.getChatCompletionModel();
+      if (typeof m === "string" && m.trim()) return m.trim();
+    }
+    return "";
   }
   stopGeneration() {
     const c = getSTContext();
@@ -1801,7 +1847,7 @@ var YamadaCoopUI = class {
     const wrapper = el("div", { id: ST_SETTINGS_ID, class: "inline-drawer" });
     const header = el("div", { class: "inline-drawer-toggle inline-drawer-header" });
     header.append(
-      el("b", void 0, "YamadaCoop v0.6.1 \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
+      el("b", void 0, "YamadaCoop v0.6.2 \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
       el("div", { class: "inline-drawer-icon fa-solid fa-circle-chevron-down down" })
     );
     const drawerContent = el("div", { class: "inline-drawer-content" });
@@ -1894,11 +1940,13 @@ var YamadaCoopUI = class {
     this.maxTokensWrap = el("label", { class: "yc-field yc-hidden" });
     this.maxTokensWrap.append(el("span", { class: "yc-label" }, "Max Tokens\uFF08\u5EFA\u8BAE\u63A8\u7406\u6A21\u578B \u2265 2048\uFF09"), this.apiMaxTokensInput);
     secApi.append(this.maxTokensWrap);
-    const testRow = el("div", { class: "yc-row-between" });
+    const testRow = el("div", { class: "yc-field", style: "gap:4px;" });
+    const testBtnRow = el("div", { class: "yc-row-gap" });
     this.testApiBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6D4B\u8BD5\u5F53\u524D\u8FDE\u63A5");
     this.testApiBtn.addEventListener("click", () => void this.handleTestApi());
-    this.testApiResult = el("span", { class: "yc-hint", style: "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" }, "");
-    testRow.append(this.testApiBtn, this.testApiResult);
+    testBtnRow.append(this.testApiBtn);
+    this.testApiResult = el("div", { class: "yc-hint", style: "white-space:normal;word-break:break-word;" }, "");
+    testRow.append(testBtnRow, this.testApiResult);
     secApi.append(testRow);
     const secRun = el("section", { class: "yc-section" });
     secRun.append(el("h3", { class: "yc-section-title" }, "\u8FD0\u884C\u7B56\u7565\u4E0E\u5F02\u6B65 MVU"));

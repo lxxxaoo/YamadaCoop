@@ -353,7 +353,7 @@ export class YamadaCoopUI {
     const wrapper = el('div', { id: ST_SETTINGS_ID, class: 'inline-drawer' });
     const header = el('div', { class: 'inline-drawer-toggle inline-drawer-header' });
     header.append(
-      el('b', undefined, 'YamadaCoop v0.6.1 · AI 自动化测试 / 陪玩'),
+      el('b', undefined, 'YamadaCoop v0.6.2 · AI 自动化测试 / 陪玩'),
       el('div', { class: 'inline-drawer-icon fa-solid fa-circle-chevron-down down' }),
     );
 
@@ -464,11 +464,13 @@ export class YamadaCoopUI {
     this.maxTokensWrap.append(el('span', { class: 'yc-label' }, 'Max Tokens（建议推理模型 ≥ 2048）'), this.apiMaxTokensInput);
     secApi.append(this.maxTokensWrap);
 
-    const testRow = el('div', { class: 'yc-row-between' });
+    const testRow = el('div', { class: 'yc-field', style: 'gap:4px;' });
+    const testBtnRow = el('div', { class: 'yc-row-gap' });
     this.testApiBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '测试当前连接');
     this.testApiBtn.addEventListener('click', () => void this.handleTestApi());
-    this.testApiResult = el('span', { class: 'yc-hint', style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' }, '');
-    testRow.append(this.testApiBtn, this.testApiResult);
+    testBtnRow.append(this.testApiBtn);
+    this.testApiResult = el('div', { class: 'yc-hint', style: 'white-space:normal;word-break:break-word;' }, '');
+    testRow.append(testBtnRow, this.testApiResult);
     secApi.append(testRow);
 
     // Runtime & MVU

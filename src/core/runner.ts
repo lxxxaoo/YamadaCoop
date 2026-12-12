@@ -4,11 +4,13 @@ import { resolveEffectiveRunConfig } from './settings';
 import type {
   ChatCoopState,
   CoopHostAdapter,
+  DryRunResult,
   GlobalSettings,
   RunnerSnapshot,
   SelectedEntriesMap,
   WorldbookData,
 } from './types';
+import { evaluateVariableCondition, formatSelectedVariables } from './variables';
 import { buildSelectedEntriesLore } from './worldbook';
 
 export interface RunRequest {
@@ -33,6 +35,16 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
     };
     signal.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+function estimateTokens(text: string): number {
+  let ascii = 0;
+  let nonAscii = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) < 128) ascii++;
+    else nonAscii++;
+  }
+  return Math.ceil(ascii / 4 + nonAscii / 1.5);
 }
 
 export class CoopRunner {
@@ -122,9 +134,61 @@ export class CoopRunner {
     }
   }
 
+  /**
+   * Builds the exact planner prompt messages without calling any API or mutating chat.
+   */
+  async buildDryRun(request: RunRequest): Promise<DryRunResult> {
+    const charCtx = this.host.getCharacterContext() ?? {
+      chatId: 'preview',
+      characterName: '当前角色',
+      userName: '玩家',
+      description: '',
+      personality: '',
+      scenario: '',
+    };
+
+    const effective = resolveEffectiveRunConfig(request.globalSettings, request.chatState);
+    const totalRounds = Math.max(1, Math.min(500, Math.round(Number(request.rounds ?? effective.rounds) || 1)));
+    const rawRecent = this.host.getRecentMessages(request.globalSettings.contextFilter.historyWindow);
+    const filtered = filterContextMessages(rawRecent, request.globalSettings.contextFilter);
+
+    const books = await this.loadBooksForSelection(effective.selectedEntries);
+    const selectedLore = buildSelectedEntriesLore(
+      books,
+      effective.selectedEntries,
+      request.globalSettings.loreBudgetChars,
+    );
+
+    const latestVars = this.host.getLatestVariables();
+    const varsFormatted = formatSelectedVariables(latestVars, request.globalSettings.variablePaths);
+
+    const messages = buildPlannerMessages({
+      character: charCtx,
+      filteredMessages: filtered.messages,
+      task: effective.task,
+      loreText: selectedLore.text,
+      variablesText: varsFormatted.text,
+      round: 1,
+      totalRounds,
+      templates: request.globalSettings.promptTemplates,
+    });
+
+    const fullText = messages.map(m => m.content).join('\n');
+    return {
+      messages,
+      totalChars: fullText.length,
+      estimatedTokens: estimateTokens(fullText),
+      keptMessages: filtered.keptCount,
+      skippedMessages: filtered.skippedCount,
+      selectedEntriesCount: selectedLore.selectedCount,
+      variablesFoundCount: varsFormatted.foundCount,
+      regexError: filtered.regexError,
+    };
+  }
+
   async run(
     request: RunRequest,
-  ): Promise<{ completedRounds: number; stopped: boolean; matchedStopRegex: boolean }> {
+  ): Promise<{ completedRounds: number; stopped: boolean; matchedStopRegex: boolean; stopReason?: string }> {
     if (this.snapshot.busy) {
       return { completedRounds: 0, stopped: false, matchedStopRegex: false };
     }
@@ -143,7 +207,6 @@ export class CoopRunner {
       ? 1
       : Math.max(1, Math.min(500, Math.round(Number(rawRounds) || 1)));
 
-    // Validate context regex upfront if enabled
     if (request.globalSettings.contextFilter.regexEnabled && request.globalSettings.contextFilter.regexPattern.trim()) {
       const check = compileContextRegex(
         request.globalSettings.contextFilter.regexPattern,
@@ -156,7 +219,6 @@ export class CoopRunner {
       }
     }
 
-    // Validate stop regex upfront if provided
     let stopRe: RegExp | null = null;
     if (effective.stopRegex) {
       const check = compileContextRegex(effective.stopRegex, 'i');
@@ -174,6 +236,12 @@ export class CoopRunner {
 
     let completedRounds = 0;
     let matchedStopRegex = false;
+    let stopReason = '';
+    let prevVarSnap = formatSelectedVariables(
+      this.host.getLatestVariables(),
+      request.globalSettings.variablePaths,
+    ).snapshotKey;
+    let unchangedStreak = 0;
 
     this.emit({
       busy: true,
@@ -204,6 +272,10 @@ export class CoopRunner {
         const roundNum = i + 1;
         const rawRecent = this.host.getRecentMessages(request.globalSettings.contextFilter.historyWindow);
         const filtered = filterContextMessages(rawRecent, request.globalSettings.contextFilter);
+        const varsBefore = formatSelectedVariables(
+          this.host.getLatestVariables(),
+          request.globalSettings.variablePaths,
+        );
 
         let action = '';
         if (i === 0 && manualText) {
@@ -215,24 +287,46 @@ export class CoopRunner {
             statusText: `第 ${roundNum}/${totalRounds} 轮：发送手动行动…`,
           });
         } else {
-          this.emit({
-            phase: 'planning',
-            currentRound: roundNum,
-            statusText: `第 ${roundNum}/${totalRounds} 轮：AI 规划玩家行动…`,
-          });
-
           const plannerMessages = buildPlannerMessages({
             character: currentChar,
             filteredMessages: filtered.messages,
             task: effective.task,
             loreText: selectedLore.text,
+            variablesText: varsBefore.text,
             round: roundNum,
             totalRounds,
             templates: request.globalSettings.promptTemplates,
           });
 
-          const rawPlan = await this.host.generatePlan(plannerMessages, request.globalSettings, signal);
+          const maxAttempts = 1 + Math.max(0, Math.min(3, request.globalSettings.maxRetries));
+          let rawPlan = '';
+          let lastErr: unknown = null;
+
+          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            if (this.stopRequested || signal.aborted) break;
+            this.emit({
+              phase: 'planning',
+              currentRound: roundNum,
+              statusText:
+                attempt === 1
+                  ? `第 ${roundNum}/${totalRounds} 轮：AI 规划玩家行动…`
+                  : `第 ${roundNum}/${totalRounds} 轮：重试规划 (${attempt}/${maxAttempts})…`,
+            });
+            try {
+              rawPlan = await this.host.generatePlan(plannerMessages, request.globalSettings, signal);
+              lastErr = null;
+              break;
+            } catch (err) {
+              lastErr = err;
+              if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
+                break;
+              }
+              await abortableSleep(1500 * attempt, signal);
+            }
+          }
+
           if (this.stopRequested || signal.aborted) break;
+          if (lastErr) throw lastErr;
 
           action = sanitizePlannedAction(rawPlan, currentChar.userName);
           if (!action) {
@@ -256,22 +350,61 @@ export class CoopRunner {
         });
 
         await this.withReplyPreset(request.globalSettings.replyPreset, () =>
-          this.host.sendUserMessageAndWaitReply(action, signal),
+          this.host.sendUserMessageAndWaitReply(action, signal, {
+            waitForMvu: request.globalSettings.waitForMvu,
+            mvuWaitTimeoutSec: request.globalSettings.mvuWaitTimeoutSec,
+            onWaitingMvu: () => {
+              this.emit({
+                phase: 'waiting_mvu',
+                currentRound: roundNum,
+                statusText: `第 ${roundNum}/${totalRounds} 轮：等待异步 MVU 变量更新…`,
+              });
+            },
+          }),
         );
 
         completedRounds = roundNum;
 
-        // Check stop-on-regex against the latest assistant message
-        if (stopRe && !this.stopRequested && !signal.aborted) {
-          const latest = this.host.getRecentMessages(4);
-          const lastAssistant = [...latest].reverse().find(m => m.role === 'assistant');
-          if (lastAssistant && stopRe.test(lastAssistant.message)) {
+        if (!this.stopRequested && !signal.aborted) {
+          // 1. Check text stop regex
+          if (stopRe) {
+            const latest = this.host.getRecentMessages(4);
+            const lastAssistant = [...latest].reverse().find(m => m.role === 'assistant');
+            if (lastAssistant && stopRe.test(lastAssistant.message)) {
+              matchedStopRegex = true;
+              stopReason = '命中回复停止正则';
+              break;
+            }
+          }
+
+          // 2. Check MVU variable stop expression
+          const latestVars = this.host.getLatestVariables();
+          if (
+            request.globalSettings.variableStopExpr.trim() &&
+            evaluateVariableCondition(latestVars, request.globalSettings.variableStopExpr)
+          ) {
             matchedStopRegex = true;
+            stopReason = '命中变量停止条件';
             break;
+          }
+
+          // 3. Check variable stall detection
+          if (request.globalSettings.stallLimitRounds > 0 && request.globalSettings.variablePaths.trim()) {
+            const afterSnap = formatSelectedVariables(latestVars, request.globalSettings.variablePaths).snapshotKey;
+            if (afterSnap && afterSnap === prevVarSnap) {
+              unchangedStreak++;
+              if (unchangedStreak >= request.globalSettings.stallLimitRounds) {
+                matchedStopRegex = true;
+                stopReason = `监测变量连续 ${unchangedStreak} 轮无变化，已自动暂停`;
+                break;
+              }
+            } else {
+              unchangedStreak = 0;
+              prevVarSnap = afterSnap;
+            }
           }
         }
 
-        // Optional cooldown between rounds
         if (
           i + 1 < totalRounds &&
           request.globalSettings.roundDelaySec > 0 &&
@@ -289,7 +422,7 @@ export class CoopRunner {
 
       const stopped = this.stopRequested || signal.aborted;
       const doneStatus = matchedStopRegex
-        ? `已命中停止条件（完成 ${completedRounds}/${totalRounds} 轮）`
+        ? `${stopReason || '已命中停止条件'}（完成 ${completedRounds}/${totalRounds} 轮）`
         : stopped
           ? `已手动停止（完成 ${completedRounds}/${totalRounds} 轮）`
           : `任务完成（共 ${completedRounds} 轮）`;
@@ -300,7 +433,7 @@ export class CoopRunner {
         matchedStopRegex,
         statusText: doneStatus,
       });
-      return { completedRounds, stopped, matchedStopRegex };
+      return { completedRounds, stopped, matchedStopRegex, stopReason };
     } catch (err) {
       const stopped = this.stopRequested || signal.aborted;
       if (stopped) {

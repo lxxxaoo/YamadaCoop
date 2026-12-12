@@ -50,6 +50,18 @@ export interface GlobalSettings {
   replyPreset: string;
   defaultRounds: number;
   roundDelaySec: number;
+  /** Wait for async MVU variable update / extra_analysis after each character reply */
+  waitForMvu: boolean;
+  /** Max seconds to wait for async MVU completion per round */
+  mvuWaitTimeoutSec: number;
+  /** Automatic retries per round on transient errors (0-3) */
+  maxRetries: number;
+  /** Optional dot-paths of MVU variables to inject via {{variables}} (newline/comma separated) */
+  variablePaths: string;
+  /** Optional variable stop expression (e.g. stat_data.事件.雾人新女王.阶段 == 终局) */
+  variableStopExpr: string;
+  /** Auto-pause if watched variablePaths stay unchanged for N consecutive rounds (0 = disabled) */
+  stallLimitRounds: number;
   loreBudgetChars: number;
   defaultTask: string;
   stopRegex: string;
@@ -138,6 +150,7 @@ export type RunnerPhase =
   | 'planning'
   | 'sending_user'
   | 'waiting_reply'
+  | 'waiting_mvu'
   | 'cooldown'
   | 'stopping'
   | 'error';
@@ -158,9 +171,22 @@ export interface PlannerMessage {
   content: string;
 }
 
+export interface DryRunResult {
+  messages: PlannerMessage[];
+  totalChars: number;
+  estimatedTokens: number;
+  keptMessages: number;
+  skippedMessages: number;
+  selectedEntriesCount: number;
+  variablesFoundCount: number;
+  regexError: string | null;
+}
+
 export interface CoopHostAdapter {
   getCharacterContext(): CharacterContext | null;
   getRecentMessages(limit: number): ChatMessageView[];
+  /** Read latest message's MVU / chat variables root (e.g. { stat_data: ... }) */
+  getLatestVariables(): Record<string, unknown> | null;
   getWorldbookNames(): string[];
   loadWorldbook(name: string): Promise<WorldbookEntryLike[] | null>;
   getPresetNames(): string[];
@@ -180,6 +206,7 @@ export interface CoopHostAdapter {
   sendUserMessageAndWaitReply(
     actionText: string,
     signal: AbortSignal,
+    options?: { waitForMvu?: boolean; mvuWaitTimeoutSec?: number; onWaitingMvu?: () => void },
   ): Promise<void>;
 
   stopGeneration(): void;

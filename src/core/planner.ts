@@ -10,6 +10,7 @@ export interface PlannerInput {
   filteredMessages: ChatMessageView[];
   task: string;
   loreText: string;
+  variablesText?: string;
   round: number;
   totalRounds: number;
   templates: PromptTemplateSettings;
@@ -45,7 +46,7 @@ export function buildCharacterCardSummary(character: CharacterContext): string {
 }
 
 export function buildPlannerMessages(input: PlannerInput): PlannerMessage[] {
-  const { character, filteredMessages, task, loreText, round, totalRounds, templates } = input;
+  const { character, filteredMessages, task, loreText, variablesText = '', round, totalRounds, templates } = input;
   const userName = character.userName || '玩家';
   const charName = character.characterName || '角色';
   const charCard = templates.includeCharCard ? buildCharacterCardSummary(character) : '';
@@ -55,6 +56,7 @@ export function buildPlannerMessages(input: PlannerInput): PlannerMessage[] {
     char: charName,
     task: task.trim(),
     worldbook: loreText.trim(),
+    variables: variablesText.trim(),
     char_card: charCard,
     char_description: character.description.trim(),
     char_personality: character.personality.trim(),

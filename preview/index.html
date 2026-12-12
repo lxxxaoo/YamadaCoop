@@ -61,6 +61,22 @@
         name: '叙事者',
         is_user: false,
         mes: '<thinking>推进第一幕调查分支</thinking>\n<content>无巢者卫兵松了口气，压低声音道：“西巢的商队三天前就断了消息，死刑场那边最近多了不少穿着残破重甲的雾人王子——镇长正在集会所悬赏愿意深入旧巢溶洞的旅人。”</content>\n<UpdateVariable>[{"op":"replace","path":"/事件/雾人新女王/高岗镇","value":"戒备"}]</UpdateVariable>',
+        swipe_id: 0,
+        variables: [
+          {
+            stat_data: {
+              事件: {
+                雾人新女王: {
+                  阶段: '第一幕',
+                  高岗镇: '戒备',
+                  西巢状态: '垂暮',
+                  南巢状态: '北上',
+                  结局: '',
+                },
+              },
+            },
+          },
+        ],
       },
     ];
 
@@ -79,6 +95,12 @@
         replyPreset: '沉浸叙事预设',
         defaultRounds: 100,
         roundDelaySec: 1,
+        waitForMvu: true,
+        mvuWaitTimeoutSec: 45,
+        maxRetries: 1,
+        variablePaths: 'stat_data.事件.雾人新女王',
+        variableStopExpr: 'stat_data.事件.雾人新女王.阶段 == 终局',
+        stallLimitRounds: 8,
         loreBudgetChars: 12000,
         defaultTask: '保持善良选项，推进剧情测试事件链分支',
         stopRegex: '',
@@ -234,10 +256,16 @@
   <script type="module">
     const params = new URLSearchParams(location.search);
     const openTab = params.get('open');
+    const showDryRun = params.get('dryrun') === '1';
     window.addEventListener('load', () => {
       setTimeout(() => {
         if (openTab === 'task' || openTab === 'context' || openTab === 'api') {
           window.__YAMADA_COOP__?.open(openTab);
+        }
+        if (showDryRun) {
+          setTimeout(() => {
+            void window.__YAMADA_COOP__?.ui.handleDryRun();
+          }, 120);
         }
       }, 150);
     });

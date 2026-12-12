@@ -9,7 +9,9 @@ import {
   buildPlannerMessages,
   buildSelectedEntriesLore,
   compileContextRegex,
+  evaluateVariableCondition,
   filterContextMessages,
+  formatSelectedVariables,
   normalizeChatState,
   normalizeGlobalSettings,
   renderPromptTemplate,
@@ -154,6 +156,7 @@ test('CoopRunner runs multi-round task, feeds regex-extracted context & checked 
       scenario: '',
     }),
     getRecentMessages: () => [...messages],
+    getLatestVariables: () => null,
     getWorldbookNames: () => ['命定之诗'],
     loadWorldbook: async () => [
       { uid: 101, comment: '雾人的新女王', content: '触发立王结局需要理性引导新女王。' },
@@ -211,4 +214,75 @@ test('CoopRunner runs multi-round task, feeds regex-extracted context & checked 
   assert.equal(receivedPlannerMsgs.some(m => m.content.includes('<thinking>')), false);
   assert.equal(receivedPlannerMsgs[0].content.includes('触发立王结局'), true);
   assert.equal(receivedPlannerMsgs[0].content.includes('无关内容'), false);
+});
+
+test('variables reader, variableStopExpr, Dry-Run, async MVU wait, and retries work', async () => {
+  const vars = { stat_data: { 事件: { 雾人新女王: { 阶段: '第一幕', 结局: '' } } } };
+  const formatted = formatSelectedVariables(vars, 'stat_data.事件.雾人新女王');
+  assert.equal(formatted.foundCount, 1);
+  assert.match(formatted.text, /第一幕/);
+  assert.equal(evaluateVariableCondition(vars, 'stat_data.事件.雾人新女王.阶段 == 第一幕'), true);
+  assert.equal(evaluateVariableCondition(vars, 'stat_data.事件.雾人新女王.阶段 == 终局'), false);
+
+  let planAttempts = 0;
+  let waitedMvu = false;
+  let currentVars = { stat_data: { 事件: { 雾人新女王: { 阶段: '第一幕' } } } };
+
+  const host = {
+    getCharacterContext: () => ({
+      chatId: 'c-mvu',
+      characterName: '命定之诗',
+      userName: 'aoo',
+      description: '',
+      personality: '',
+      scenario: '',
+    }),
+    getRecentMessages: () => [{ id: 0, name: '叙事者', role: 'assistant', message: '剧情推进中。' }],
+    getLatestVariables: () => currentVars,
+    getWorldbookNames: () => [],
+    loadWorldbook: async () => [],
+    getPresetNames: () => [],
+    getCurrentPresetName: () => null,
+    selectPreset: () => true,
+    getConnectionProfiles: () => [],
+    generatePlan: async () => {
+      planAttempts++;
+      if (planAttempts === 1) throw new Error('429 rate limit');
+      return '继续推进最终幕。';
+    },
+    setTemporaryPrompt: () => {},
+    clearTemporaryPrompt: () => {},
+    sendUserMessageAndWaitReply: async (_action, _signal, opts) => {
+      if (opts?.waitForMvu) {
+        opts.onWaitingMvu?.();
+        waitedMvu = true;
+      }
+      currentVars = { stat_data: { 事件: { 雾人新女王: { 阶段: '终局' } } } };
+    },
+    stopGeneration: () => {},
+  };
+
+  const runner = new CoopRunner(host);
+  const globalSettings = normalizeGlobalSettings({
+    ...DEFAULT_GLOBAL_SETTINGS,
+    waitForMvu: true,
+    maxRetries: 2,
+    variablePaths: 'stat_data.事件.雾人新女王',
+    variableStopExpr: 'stat_data.事件.雾人新女王.阶段 == 终局',
+  });
+  const chatState = normalizeChatState({ ...DEFAULT_CHAT_STATE, rounds: 10 });
+
+  // Dry-Run should not call generatePlan
+  const dry = await runner.buildDryRun({ globalSettings, chatState });
+  assert.equal(planAttempts, 0);
+  assert.equal(dry.variablesFoundCount, 1);
+  assert.ok(dry.estimatedTokens > 0);
+  assert.match(dry.messages[0].content, /第一幕/);
+
+  // Run should retry once after 429, wait for MVU, and stop on variableStopExpr
+  const res = await runner.run({ globalSettings, chatState });
+  assert.equal(planAttempts, 2);
+  assert.equal(waitedMvu, true);
+  assert.equal(res.completedRounds, 1);
+  assert.equal(res.matchedStopRegex, true);
 });

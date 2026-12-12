@@ -218,6 +218,25 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
     });
   }
 
+  getLatestVariables(): Record<string, unknown> | null {
+    const c = getSTContext();
+    const chat = Array.isArray(c?.chat) ? c.chat : [];
+    for (let i = chat.length - 1; i >= 0; i--) {
+      const msg = chat[i];
+      if (!msg) continue;
+      const swipeId = typeof msg.swipe_id === 'number' ? msg.swipe_id : 0;
+      const vars = Array.isArray(msg.variables) ? msg.variables[swipeId] : msg.variables;
+      if (vars && typeof vars === 'object') {
+        return vars as Record<string, unknown>;
+      }
+    }
+    const metaVars = c?.chatMetadata?.variables;
+    if (metaVars && typeof metaVars === 'object') {
+      return metaVars as Record<string, unknown>;
+    }
+    return null;
+  }
+
   getWorldbookNames(): string[] {
     const c = getSTContext();
     if (typeof c?.getWorldInfoNames === 'function') {
@@ -386,9 +405,32 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
     );
   }
 
-  async sendUserMessageAndWaitReply(actionText: string, signal: AbortSignal): Promise<void> {
+  async sendUserMessageAndWaitReply(
+    actionText: string,
+    signal: AbortSignal,
+    options?: { waitForMvu?: boolean; mvuWaitTimeoutSec?: number; onWaitingMvu?: () => void },
+  ): Promise<void> {
     if (signal.aborted) return;
     const c = this.ctx();
+
+    // Arm async MVU event listeners BEFORE generating so we never miss a fast update
+    const waitForMvu = Boolean(options?.waitForMvu);
+    const mvuTimeoutMs = Math.max(5, options?.mvuWaitTimeoutSec ?? 45) * 1000;
+    let mvuStarted = false;
+    let mvuEnded = false;
+    let resolveMvuEnded: (() => void) | null = null;
+
+    const onMvuStart = () => {
+      mvuStarted = true;
+      mvuEnded = false;
+    };
+    const onMvuEnd = () => {
+      mvuEnded = true;
+      resolveMvuEnded?.();
+    };
+
+    const offStart = waitForMvu ? this.onHostEvent('mag_variable_update_started', onMvuStart) : () => {};
+    const offEnd = waitForMvu ? this.onHostEvent('mag_variable_update_ended', onMvuEnd) : () => {};
 
     // Preserve any unrelated draft text in #send_textarea while calling Generate('normal')
     const textarea = document.getElementById('send_textarea') as HTMLTextAreaElement | null;
@@ -403,6 +445,7 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
       } catch {
         // ignore
       }
+      resolveMvuEnded?.();
     };
     signal.addEventListener('abort', onAbort, { once: true });
 
@@ -425,11 +468,85 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
       } else {
         throw new Error('无法触发角色回复：未找到 generate 接口。');
       }
+
+      if (waitForMvu && !signal.aborted) {
+        await this.waitForAsyncMvu(
+          () => ({ started: mvuStarted, ended: mvuEnded }),
+          cb => { resolveMvuEnded = cb; },
+          mvuTimeoutMs,
+          signal,
+          options?.onWaitingMvu,
+        );
+      }
     } finally {
+      offStart();
+      offEnd();
       signal.removeEventListener('abort', onAbort);
       if (textarea && savedDraft !== null && textarea.value === '') {
         textarea.value = savedDraft;
       }
+    }
+  }
+
+  private async waitForAsyncMvu(
+    getState: () => { started: boolean; ended: boolean },
+    setResolver: (cb: (() => void) | null) => void,
+    timeoutMs: number,
+    signal: AbortSignal,
+    onWaiting?: () => void,
+  ): Promise<void> {
+    const mvuGlobal = (globalThis as any).Mvu;
+    const isExtraRunning = () => Boolean(mvuGlobal?.isDuringExtraAnalysis?.());
+    const hasMvu = Boolean(mvuGlobal);
+
+    // If MVU is not loaded on this card and no update event fired, skip waiting
+    if (!hasMvu && !getState().started) return;
+
+    const sleep = (ms: number) =>
+      new Promise<void>(resolve => {
+        if (signal.aborted) return resolve();
+        const t = setTimeout(resolve, ms);
+        const onA = () => {
+          clearTimeout(t);
+          resolve();
+        };
+        signal.addEventListener('abort', onA, { once: true });
+      });
+
+    // Brief grace period to let MVU's MESSAGE_RECEIVED handler kick off async update / extra_analysis
+    await sleep(350);
+    if (signal.aborted) return;
+
+    const initial = getState();
+    if (!initial.started && !isExtraRunning()) {
+      // Wait up to 900ms more in case async extra_analysis starts slightly delayed
+      await sleep(900);
+      if (signal.aborted) return;
+      if (!getState().started && !isExtraRunning()) return;
+    }
+
+    onWaiting?.();
+    const deadline = Date.now() + timeoutMs;
+
+    while (!signal.aborted && Date.now() < deadline) {
+      const st = getState();
+      if (st.ended && !isExtraRunning()) {
+        // Short settle window to ensure zod/post-handlers finish writing variables
+        await sleep(250);
+        if (!isExtraRunning()) return;
+      }
+      await new Promise<void>(resolve => {
+        const remaining = Math.max(100, Math.min(500, deadline - Date.now()));
+        const timer = setTimeout(() => {
+          setResolver(null);
+          resolve();
+        }, remaining);
+        setResolver(() => {
+          clearTimeout(timer);
+          setResolver(null);
+          resolve();
+        });
+      });
     }
   }
 

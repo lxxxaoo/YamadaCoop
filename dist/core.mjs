@@ -14,6 +14,10 @@ var DEFAULT_SYSTEM_TEMPLATE = `\u4F60\u662F\u81EA\u52A8\u5316\u6D4B\u8BD5\u4E0E\
 {{#if worldbook}}
 \u3010\u53EF\u89C1\u4E16\u754C\u4E66\u6761\u76EE\u3011
 {{worldbook}}
+{{/if}}
+{{#if variables}}
+\u3010\u5F53\u524D\u5173\u952E\u53D8\u91CF\u3011
+{{variables}}
 {{/if}}`;
 var DEFAULT_TURN_TEMPLATE = `\u5F53\u524D\u8FDB\u5EA6\uFF1A\u7B2C {{round}}/{{total_rounds}} \u8F6E\u3002\u8BF7\u76F4\u63A5\u8F93\u51FA\u300C{{user}}\u300D\u63A5\u4E0B\u6765\u7684\u4E0B\u4E00\u6B65\u884C\u52A8\u6B63\u6587\u3002`;
 var DEFAULT_CONTEXT_FILTER = {
@@ -45,6 +49,12 @@ var DEFAULT_GLOBAL_SETTINGS = {
   replyPreset: "in_use",
   defaultRounds: 10,
   roundDelaySec: 0,
+  waitForMvu: true,
+  mvuWaitTimeoutSec: 45,
+  maxRetries: 1,
+  variablePaths: "",
+  variableStopExpr: "",
+  stallLimitRounds: 0,
   loreBudgetChars: 12e3,
   defaultTask: "",
   stopRegex: "",
@@ -138,6 +148,12 @@ function normalizeGlobalSettings(raw) {
     replyPreset: typeof src.replyPreset === "string" && src.replyPreset.trim() ? src.replyPreset.trim() : "in_use",
     defaultRounds: clampInt(src.defaultRounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
     roundDelaySec: clampFloat(src.roundDelaySec, 0, 60, DEFAULT_GLOBAL_SETTINGS.roundDelaySec),
+    waitForMvu: typeof src.waitForMvu === "boolean" ? src.waitForMvu : DEFAULT_GLOBAL_SETTINGS.waitForMvu,
+    mvuWaitTimeoutSec: clampInt(src.mvuWaitTimeoutSec, 5, 180, DEFAULT_GLOBAL_SETTINGS.mvuWaitTimeoutSec),
+    maxRetries: clampInt(src.maxRetries, 0, 3, DEFAULT_GLOBAL_SETTINGS.maxRetries),
+    variablePaths: typeof src.variablePaths === "string" ? src.variablePaths : "",
+    variableStopExpr: typeof src.variableStopExpr === "string" ? src.variableStopExpr : "",
+    stallLimitRounds: clampInt(src.stallLimitRounds, 0, 50, DEFAULT_GLOBAL_SETTINGS.stallLimitRounds),
     loreBudgetChars: clampInt(src.loreBudgetChars, 500, 1e5, DEFAULT_GLOBAL_SETTINGS.loreBudgetChars),
     defaultTask: typeof src.defaultTask === "string" ? src.defaultTask : "",
     stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
@@ -259,6 +275,75 @@ function filterContextMessages(rawMessages, filter) {
   };
 }
 
+// src/core/variables.ts
+function readDotPath(root, path) {
+  const parts = path.trim().split(".").map((p) => p.trim()).filter(Boolean);
+  let cur = root;
+  for (const part of parts) {
+    if (cur === null || cur === void 0 || typeof cur !== "object") {
+      return void 0;
+    }
+    cur = cur[part];
+  }
+  return cur;
+}
+function parseVariablePaths(raw) {
+  return raw.split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean);
+}
+function formatSelectedVariables(varRoot, pathsRaw, budgetChars = 4e3) {
+  const paths = parseVariablePaths(pathsRaw);
+  if (!varRoot || paths.length === 0) {
+    return { text: "", snapshotKey: "", foundCount: 0 };
+  }
+  const sections = [];
+  const snapParts = [];
+  let foundCount = 0;
+  for (const p of paths) {
+    const val = readDotPath(varRoot, p);
+    snapParts.push(`${p}=${JSON.stringify(val ?? null)}`);
+    if (val === void 0) continue;
+    foundCount++;
+    const rendered = typeof val === "string" ? val : JSON.stringify(val, null, 2);
+    sections.push(`\u3010${p}\u3011
+${rendered}`);
+  }
+  let text = sections.join("\n\n");
+  if (budgetChars > 0 && text.length > budgetChars) {
+    text = `${text.slice(0, budgetChars - 1)}\u2026`;
+  }
+  return {
+    text,
+    snapshotKey: snapParts.join("|"),
+    foundCount
+  };
+}
+function evaluateVariableCondition(varRoot, expr) {
+  const trimmed = expr.trim();
+  if (!trimmed || !varRoot) return false;
+  const match = trimmed.match(/^(.+?)\s*(==|!=|>=|<=|>|<|includes)\s*(.+)$/);
+  if (!match) return false;
+  const [, rawPath, op, rawExpected] = match;
+  const actual = readDotPath(varRoot, rawPath.trim());
+  if (actual === void 0) return false;
+  const cleanExpected = rawExpected.trim().replace(/^["']|["']$/g, "");
+  if (op === "includes") {
+    if (Array.isArray(actual)) return actual.map(String).includes(cleanExpected);
+    return String(actual).includes(cleanExpected);
+  }
+  if (op === "==" || op === "!=") {
+    const eq = String(actual) === cleanExpected;
+    return op === "==" ? eq : !eq;
+  }
+  const aNum = Number(actual);
+  const bNum = Number(cleanExpected);
+  if (!Number.isFinite(aNum) || !Number.isFinite(bNum)) return false;
+  if (op === ">=") return aNum >= bNum;
+  if (op === "<=") return aNum <= bNum;
+  if (op === ">") return aNum > bNum;
+  if (op === "<") return aNum < bNum;
+  return false;
+}
+
 // src/core/worldbook.ts
 function normalizeWorldbookEntries(raw) {
   if (Array.isArray(raw)) return raw;
@@ -373,7 +458,7 @@ ${character.scenario.trim()}`);
   return parts.join("\n\n");
 }
 function buildPlannerMessages(input) {
-  const { character, filteredMessages, task, loreText, round, totalRounds, templates } = input;
+  const { character, filteredMessages, task, loreText, variablesText = "", round, totalRounds, templates } = input;
   const userName = character.userName || "\u73A9\u5BB6";
   const charName = character.characterName || "\u89D2\u8272";
   const charCard = templates.includeCharCard ? buildCharacterCardSummary(character) : "";
@@ -382,6 +467,7 @@ function buildPlannerMessages(input) {
     char: charName,
     task: task.trim(),
     worldbook: loreText.trim(),
+    variables: variablesText.trim(),
     char_card: charCard,
     char_description: character.description.trim(),
     char_personality: character.personality.trim(),
@@ -431,6 +517,15 @@ function abortableSleep(ms, signal) {
     };
     signal.addEventListener("abort", onAbort, { once: true });
   });
+}
+function estimateTokens(text) {
+  let ascii = 0;
+  let nonAscii = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) < 128) ascii++;
+    else nonAscii++;
+  }
+  return Math.ceil(ascii / 4 + nonAscii / 1.5);
 }
 var CoopRunner = class {
   constructor(host) {
@@ -511,6 +606,52 @@ var CoopRunner = class {
       }
     }
   }
+  /**
+   * Builds the exact planner prompt messages without calling any API or mutating chat.
+   */
+  async buildDryRun(request) {
+    const charCtx = this.host.getCharacterContext() ?? {
+      chatId: "preview",
+      characterName: "\u5F53\u524D\u89D2\u8272",
+      userName: "\u73A9\u5BB6",
+      description: "",
+      personality: "",
+      scenario: ""
+    };
+    const effective = resolveEffectiveRunConfig(request.globalSettings, request.chatState);
+    const totalRounds = Math.max(1, Math.min(500, Math.round(Number(request.rounds ?? effective.rounds) || 1)));
+    const rawRecent = this.host.getRecentMessages(request.globalSettings.contextFilter.historyWindow);
+    const filtered = filterContextMessages(rawRecent, request.globalSettings.contextFilter);
+    const books = await this.loadBooksForSelection(effective.selectedEntries);
+    const selectedLore = buildSelectedEntriesLore(
+      books,
+      effective.selectedEntries,
+      request.globalSettings.loreBudgetChars
+    );
+    const latestVars = this.host.getLatestVariables();
+    const varsFormatted = formatSelectedVariables(latestVars, request.globalSettings.variablePaths);
+    const messages = buildPlannerMessages({
+      character: charCtx,
+      filteredMessages: filtered.messages,
+      task: effective.task,
+      loreText: selectedLore.text,
+      variablesText: varsFormatted.text,
+      round: 1,
+      totalRounds,
+      templates: request.globalSettings.promptTemplates
+    });
+    const fullText = messages.map((m) => m.content).join("\n");
+    return {
+      messages,
+      totalChars: fullText.length,
+      estimatedTokens: estimateTokens(fullText),
+      keptMessages: filtered.keptCount,
+      skippedMessages: filtered.skippedCount,
+      selectedEntriesCount: selectedLore.selectedCount,
+      variablesFoundCount: varsFormatted.foundCount,
+      regexError: filtered.regexError
+    };
+  }
   async run(request) {
     if (this.snapshot.busy) {
       return { completedRounds: 0, stopped: false, matchedStopRegex: false };
@@ -551,6 +692,12 @@ var CoopRunner = class {
     const signal = this.abortController.signal;
     let completedRounds = 0;
     let matchedStopRegex = false;
+    let stopReason = "";
+    let prevVarSnap = formatSelectedVariables(
+      this.host.getLatestVariables(),
+      request.globalSettings.variablePaths
+    ).snapshotKey;
+    let unchangedStreak = 0;
     this.emit({
       busy: true,
       phase: "planning",
@@ -576,6 +723,10 @@ var CoopRunner = class {
         const roundNum = i + 1;
         const rawRecent = this.host.getRecentMessages(request.globalSettings.contextFilter.historyWindow);
         const filtered = filterContextMessages(rawRecent, request.globalSettings.contextFilter);
+        const varsBefore = formatSelectedVariables(
+          this.host.getLatestVariables(),
+          request.globalSettings.variablePaths
+        );
         let action = "";
         if (i === 0 && manualText) {
           action = manualText;
@@ -586,22 +737,40 @@ var CoopRunner = class {
             statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u624B\u52A8\u884C\u52A8\u2026`
           });
         } else {
-          this.emit({
-            phase: "planning",
-            currentRound: roundNum,
-            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1AAI \u89C4\u5212\u73A9\u5BB6\u884C\u52A8\u2026`
-          });
           const plannerMessages = buildPlannerMessages({
             character: currentChar,
             filteredMessages: filtered.messages,
             task: effective.task,
             loreText: selectedLore.text,
+            variablesText: varsBefore.text,
             round: roundNum,
             totalRounds,
             templates: request.globalSettings.promptTemplates
           });
-          const rawPlan = await this.host.generatePlan(plannerMessages, request.globalSettings, signal);
+          const maxAttempts = 1 + Math.max(0, Math.min(3, request.globalSettings.maxRetries));
+          let rawPlan = "";
+          let lastErr = null;
+          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            if (this.stopRequested || signal.aborted) break;
+            this.emit({
+              phase: "planning",
+              currentRound: roundNum,
+              statusText: attempt === 1 ? `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1AAI \u89C4\u5212\u73A9\u5BB6\u884C\u52A8\u2026` : `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u91CD\u8BD5\u89C4\u5212 (${attempt}/${maxAttempts})\u2026`
+            });
+            try {
+              rawPlan = await this.host.generatePlan(plannerMessages, request.globalSettings, signal);
+              lastErr = null;
+              break;
+            } catch (err) {
+              lastErr = err;
+              if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
+                break;
+              }
+              await abortableSleep(1500 * attempt, signal);
+            }
+          }
           if (this.stopRequested || signal.aborted) break;
+          if (lastErr) throw lastErr;
           action = sanitizePlannedAction(rawPlan, currentChar.userName);
           if (!action) {
             throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
@@ -621,15 +790,48 @@ var CoopRunner = class {
         });
         await this.withReplyPreset(
           request.globalSettings.replyPreset,
-          () => this.host.sendUserMessageAndWaitReply(action, signal)
+          () => this.host.sendUserMessageAndWaitReply(action, signal, {
+            waitForMvu: request.globalSettings.waitForMvu,
+            mvuWaitTimeoutSec: request.globalSettings.mvuWaitTimeoutSec,
+            onWaitingMvu: () => {
+              this.emit({
+                phase: "waiting_mvu",
+                currentRound: roundNum,
+                statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u5F02\u6B65 MVU \u53D8\u91CF\u66F4\u65B0\u2026`
+              });
+            }
+          })
         );
         completedRounds = roundNum;
-        if (stopRe && !this.stopRequested && !signal.aborted) {
-          const latest = this.host.getRecentMessages(4);
-          const lastAssistant = [...latest].reverse().find((m) => m.role === "assistant");
-          if (lastAssistant && stopRe.test(lastAssistant.message)) {
+        if (!this.stopRequested && !signal.aborted) {
+          if (stopRe) {
+            const latest = this.host.getRecentMessages(4);
+            const lastAssistant = [...latest].reverse().find((m) => m.role === "assistant");
+            if (lastAssistant && stopRe.test(lastAssistant.message)) {
+              matchedStopRegex = true;
+              stopReason = "\u547D\u4E2D\u56DE\u590D\u505C\u6B62\u6B63\u5219";
+              break;
+            }
+          }
+          const latestVars = this.host.getLatestVariables();
+          if (request.globalSettings.variableStopExpr.trim() && evaluateVariableCondition(latestVars, request.globalSettings.variableStopExpr)) {
             matchedStopRegex = true;
+            stopReason = "\u547D\u4E2D\u53D8\u91CF\u505C\u6B62\u6761\u4EF6";
             break;
+          }
+          if (request.globalSettings.stallLimitRounds > 0 && request.globalSettings.variablePaths.trim()) {
+            const afterSnap = formatSelectedVariables(latestVars, request.globalSettings.variablePaths).snapshotKey;
+            if (afterSnap && afterSnap === prevVarSnap) {
+              unchangedStreak++;
+              if (unchangedStreak >= request.globalSettings.stallLimitRounds) {
+                matchedStopRegex = true;
+                stopReason = `\u76D1\u6D4B\u53D8\u91CF\u8FDE\u7EED ${unchangedStreak} \u8F6E\u65E0\u53D8\u5316\uFF0C\u5DF2\u81EA\u52A8\u6682\u505C`;
+                break;
+              }
+            } else {
+              unchangedStreak = 0;
+              prevVarSnap = afterSnap;
+            }
           }
         }
         if (i + 1 < totalRounds && request.globalSettings.roundDelaySec > 0 && !this.stopRequested && !signal.aborted) {
@@ -642,14 +844,14 @@ var CoopRunner = class {
         }
       }
       const stopped = this.stopRequested || signal.aborted;
-      const doneStatus = matchedStopRegex ? `\u5DF2\u547D\u4E2D\u505C\u6B62\u6761\u4EF6\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : stopped ? `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : `\u4EFB\u52A1\u5B8C\u6210\uFF08\u5171 ${completedRounds} \u8F6E\uFF09`;
+      const doneStatus = matchedStopRegex ? `${stopReason || "\u5DF2\u547D\u4E2D\u505C\u6B62\u6761\u4EF6"}\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : stopped ? `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : `\u4EFB\u52A1\u5B8C\u6210\uFF08\u5171 ${completedRounds} \u8F6E\uFF09`;
       this.emit({
         busy: false,
         phase: "idle",
         matchedStopRegex,
         statusText: doneStatus
       });
-      return { completedRounds, stopped, matchedStopRegex };
+      return { completedRounds, stopped, matchedStopRegex, stopReason };
     } catch (err) {
       const stopped = this.stopRequested || signal.aborted;
       if (stopped) {
@@ -687,8 +889,10 @@ export {
   buildSelectedEntriesLore,
   compileContextRegex,
   countSelectedEntries,
+  evaluateVariableCondition,
   extractTextWithRegex,
   filterContextMessages,
+  formatSelectedVariables,
   getEntryId,
   getEntryTitle,
   normalizeChatState,
@@ -697,6 +901,8 @@ export {
   normalizePromptTemplates,
   normalizeSelectedEntries,
   normalizeWorldbookEntries,
+  parseVariablePaths,
+  readDotPath,
   renderPromptTemplate,
   resolveEffectiveRunConfig,
   sanitizePlannedAction,

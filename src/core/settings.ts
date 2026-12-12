@@ -25,6 +25,10 @@ export const DEFAULT_SYSTEM_TEMPLATE = `你是自动化测试与代玩助手，�
 {{#if worldbook}}
 【可见世界书条目】
 {{worldbook}}
+{{/if}}
+{{#if variables}}
+【当前关键变量】
+{{variables}}
 {{/if}}`;
 
 export const DEFAULT_TURN_TEMPLATE = `当前进度：第 {{round}}/{{total_rounds}} 轮。请直接输出「{{user}}」接下来的下一步行动正文。`;
@@ -60,6 +64,12 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   replyPreset: 'in_use',
   defaultRounds: 10,
   roundDelaySec: 0,
+  waitForMvu: true,
+  mvuWaitTimeoutSec: 45,
+  maxRetries: 1,
+  variablePaths: '',
+  variableStopExpr: '',
+  stallLimitRounds: 0,
   loreBudgetChars: 12000,
   defaultTask: '',
   stopRegex: '',
@@ -183,6 +193,12 @@ export function normalizeGlobalSettings(raw: Partial<GlobalSettings> | null | un
       : 'in_use',
     defaultRounds: clampInt(src.defaultRounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
     roundDelaySec: clampFloat(src.roundDelaySec, 0, 60, DEFAULT_GLOBAL_SETTINGS.roundDelaySec),
+    waitForMvu: typeof src.waitForMvu === 'boolean' ? src.waitForMvu : DEFAULT_GLOBAL_SETTINGS.waitForMvu,
+    mvuWaitTimeoutSec: clampInt(src.mvuWaitTimeoutSec, 5, 180, DEFAULT_GLOBAL_SETTINGS.mvuWaitTimeoutSec),
+    maxRetries: clampInt(src.maxRetries, 0, 3, DEFAULT_GLOBAL_SETTINGS.maxRetries),
+    variablePaths: typeof src.variablePaths === 'string' ? src.variablePaths : '',
+    variableStopExpr: typeof src.variableStopExpr === 'string' ? src.variableStopExpr : '',
+    stallLimitRounds: clampInt(src.stallLimitRounds, 0, 50, DEFAULT_GLOBAL_SETTINGS.stallLimitRounds),
     loreBudgetChars: clampInt(src.loreBudgetChars, 500, 100000, DEFAULT_GLOBAL_SETTINGS.loreBudgetChars),
     defaultTask: typeof src.defaultTask === 'string' ? src.defaultTask : '',
     stopRegex: typeof src.stopRegex === 'string' ? src.stopRegex : '',

@@ -66,10 +66,7 @@ export function formatSelectedVariables(
  *   stat_data.事件.主线任务.结局 != ""
  *   stat_data.主角.等级 >= 10
  */
-export function evaluateVariableCondition(
-  varRoot: Record<string, unknown> | null,
-  expr: string,
-): boolean {
+export function evaluateVariableCondition(varRoot: Record<string, unknown> | null, expr: string): boolean {
   const trimmed = expr.trim();
   if (!trimmed || !varRoot) return false;
 

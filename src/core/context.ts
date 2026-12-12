@@ -19,16 +19,11 @@ export function compileContextRegex(pattern: string, flags: string): RegexCompil
   }
 }
 
-export function extractTextWithRegex(
-  text: string,
-  regex: RegExp,
-  mode: 'full_match' | 'group1',
-): string | null {
+export function extractTextWithRegex(text: string, regex: RegExp, mode: 'full_match' | 'group1'): string | null {
   const matches: string[] = [];
   if (regex.global) {
     const re = new RegExp(regex.source, regex.flags);
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) {
+    for (let m = re.exec(text); m !== null; m = re.exec(text)) {
       const picked = mode === 'group1' && m[1] !== undefined ? m[1] : m[0];
       if (picked) matches.push(picked);
       if (m[0].length === 0) {

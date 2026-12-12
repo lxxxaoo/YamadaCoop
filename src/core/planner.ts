@@ -22,10 +22,7 @@ export interface PlannerInput {
   aiContext: Pick<AiContextSettings, 'globalRules' | 'includePersona' | 'includeCharCard'>;
 }
 
-export function renderPromptTemplate(
-  template: string,
-  vars: Record<string, string>,
-): string {
+export function renderPromptTemplate(template: string, vars: Record<string, string>): string {
   // Handle simple {{#if key}}...{{/if}} conditional blocks
   let out = template.replace(
     /\{\{#if\s+([a-zA-Z0-9_]+)\s*\}\}([\s\S]*?)\{\{\/if\}\}/g,
@@ -135,7 +132,10 @@ export function sanitizePlannedAction(raw: string, userName = ''): string {
   let text = String(raw ?? '').trim();
   text = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   if (text.startsWith('```') && text.endsWith('```')) {
-    text = text.replace(/^```[^\n]*\n?/, '').replace(/\n?```$/, '').trim();
+    text = text
+      .replace(/^```[^\n]*\n?/, '')
+      .replace(/\n?```$/, '')
+      .trim();
   }
   const escapedUser = userName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const prefixPattern = escapedUser

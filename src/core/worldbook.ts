@@ -1,9 +1,4 @@
-import type {
-  SelectedEntriesMap,
-  WorldbookData,
-  WorldbookEntryLike,
-  WorldbookEntrySummary,
-} from './types';
+import type { SelectedEntriesMap, WorldbookData, WorldbookEntryLike, WorldbookEntrySummary } from './types';
 
 export function normalizeWorldbookEntries(raw: unknown): WorldbookEntryLike[] {
   if (Array.isArray(raw)) return raw as WorldbookEntryLike[];
@@ -39,9 +34,7 @@ export function summarizeWorldbookEntries(raw: unknown): WorldbookEntrySummary[]
   const entries = normalizeWorldbookEntries(raw);
   return entries.map((entry, idx) => {
     const keys = entry.strategy?.keys ?? entry.key ?? entry.keys ?? [];
-    const keysPreview = Array.isArray(keys)
-      ? keys.slice(0, 4).map(String).join(', ')
-      : '';
+    const keysPreview = Array.isArray(keys) ? keys.slice(0, 4).map(String).join(', ') : '';
     const content = typeof entry.content === 'string' ? entry.content : '';
     return {
       id: getEntryId(entry, idx),
@@ -100,17 +93,13 @@ export function formatEntryMeta(entry: WorldbookEntryLike): string {
   }
 
   const rawPrimary = entry.strategy?.keys ?? entry.key ?? entry.keys ?? [];
-  const primaryKeys = Array.isArray(rawPrimary)
-    ? rawPrimary.map(k => String(k).trim()).filter(Boolean)
-    : [];
+  const primaryKeys = Array.isArray(rawPrimary) ? rawPrimary.map(k => String(k).trim()).filter(Boolean) : [];
   if (primaryKeys.length > 0) {
     parts.push(`主激活词: ${primaryKeys.join(', ')}`);
   }
 
   const rawSecondary = entry.strategy?.keys_secondary?.keys ?? entry.keysecondary ?? [];
-  const secondaryKeys = Array.isArray(rawSecondary)
-    ? rawSecondary.map(k => String(k).trim()).filter(Boolean)
-    : [];
+  const secondaryKeys = Array.isArray(rawSecondary) ? rawSecondary.map(k => String(k).trim()).filter(Boolean) : [];
   const useSecondary = entry.selective !== false && secondaryKeys.length > 0;
   if (useSecondary) {
     const logic = entry.strategy?.keys_secondary?.logic ?? entry.selectiveLogic;

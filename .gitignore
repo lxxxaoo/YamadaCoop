@@ -2,3 +2,5 @@ node_modules/
 .DS_Store
 *.log
 .cache/
+AGENTS.local.md
+.agents/notes/*.local.md

@@ -1,5 +1,5 @@
-import { build } from 'esbuild';
 import { copyFile, mkdir } from 'node:fs/promises';
+import { build } from 'esbuild';
 
 await mkdir('dist', { recursive: true });
 

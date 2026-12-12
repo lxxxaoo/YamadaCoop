@@ -1,333 +1,3 @@
-// src/core/settings.ts
-var DEFAULT_SYSTEM_TEMPLATE = `\u4F60\u662F\u81EA\u52A8\u5316\u6D4B\u8BD5\u4E0E\u4EE3\u73A9\u52A9\u624B\uFF0C\u73B0\u5728\u53EA\u626E\u6F14\u73A9\u5BB6\u300C{{user}}\u300D\uFF0C\u4E0D\u8981\u4EE3\u66FF\u300C{{char}}\u300D\u6216\u4EFB\u4F55 NPC \u884C\u52A8\u3001\u8BF4\u8BDD\u6216\u51B3\u5B9A\u7ED3\u679C\u3002
-\u8BF7\u4E25\u683C\u9075\u5FAA\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\uFF0C\u7ED3\u5408\u5F53\u524D\u5267\u60C5\u4E0E\u53EF\u89C1\u8D44\u6599\uFF0C\u8F93\u51FA\u81EA\u7136\u3001\u5177\u4F53\u7684\u4E0B\u4E00\u6B65\u73A9\u5BB6\u884C\u52A8\uFF0C\u63A8\u52A8\u5267\u60C5\u5411\u524D\u53D1\u5C55\u3002
-\u8F93\u51FA\u8981\u6C42\uFF1A\u53EA\u8F93\u51FA\u5C06\u8981\u76F4\u63A5\u53D1\u9001\u7ED9\u89D2\u8272\u7684\u4E00\u6BB5\u73A9\u5BB6\u884C\u52A8\u6B63\u6587\uFF1B\u4E0D\u8981\u5199\u89E3\u91CA\u3001\u4E0D\u8981\u52A0\u201C\u73A9\u5BB6\uFF1A\u201D\u6216\u89D2\u8272\u540D\u524D\u7F00\u3001\u4E0D\u8981\u8F93\u51FA\u601D\u8003\u8FC7\u7A0B\u3002
-{{#if rules}}
-\u3010\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\u3011
-{{rules}}
-{{/if}}
-{{#if ai_stop_rule}}
-{{ai_stop_rule}}
-{{/if}}
-
-{{#if persona}}
-\u3010\u73A9\u5BB6\u89D2\u8272\u8BBE\u5B9A\uFF08{{user}}\uFF09\u3011
-{{persona}}
-{{/if}}
-{{#if task}}
-\u3010\u672C\u6B21\u4EFB\u52A1\u3011
-{{task}}
-{{/if}}
-{{#if char_card}}
-\u3010\u89D2\u8272\u5361\u4FE1\u606F\u3011
-{{char_card}}
-{{/if}}
-{{#if worldbook}}
-\u3010\u53EF\u89C1\u4E16\u754C\u4E66\u6761\u76EE\u3011
-{{worldbook}}
-{{/if}}
-{{#if variables}}
-\u3010\u5F53\u524D\u5173\u952E\u53D8\u91CF\u3011
-{{variables}}
-{{/if}}`;
-var DEFAULT_TURN_TEMPLATE = `\u5F53\u524D\u8FDB\u5EA6\uFF1A\u7B2C {{round}}/{{total_rounds}} \u8F6E\u3002\u8BF7\u76F4\u63A5\u8F93\u51FA\u300C{{user}}\u300D\u63A5\u4E0B\u6765\u7684\u4E0B\u4E00\u6B65\u884C\u52A8\u6B63\u6587\u3002`;
-var DEFAULT_PROMPT_SKELETON = {
-  systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
-  turnTemplate: DEFAULT_TURN_TEMPLATE
-};
-var DEFAULT_CONTEXT_FILTER = {
-  historyWindow: 20,
-  roleFilter: "all",
-  maxCharsPerMessage: 0,
-  regexEnabled: false,
-  regexApplyScope: "assistant_only",
-  regexPattern: "",
-  regexFlags: "gs",
-  regexMode: "group1",
-  regexNoMatch: "fallback_original"
-};
-var DEFAULT_AUTO_OPTION = {
-  blockPattern: "<options>([\\s\\S]*?)</options>",
-  itemPattern: "^\\s*\\d+[\\.\u3001\\)]\\s*(.+)$",
-  selectMode: "random",
-  fixedIndex: 1,
-  fallbackToAi: false
-};
-var DEFAULT_STOP_RULES = {
-  enableAiStop: true,
-  stopRegex: "",
-  variableStopExpr: "",
-  stallLimitRounds: 0
-};
-var DEFAULT_AI_CONTEXT = {
-  globalRules: "",
-  includePersona: true,
-  includeCharCard: true,
-  contextFilter: { ...DEFAULT_CONTEXT_FILTER },
-  selectedEntries: {},
-  includeLoreMeta: true,
-  loreBudgetChars: 12e3,
-  variablePaths: ""
-};
-var DEFAULT_PLANNER_SAMPLING = {
-  maxTokens: 2048,
-  temperature: 0.7,
-  topP: null,
-  frequencyPenalty: null,
-  presencePenalty: null
-};
-var DEFAULT_GLOBAL_SETTINGS = {
-  enabled: true,
-  showFloatingBall: true,
-  plannerApiMode: "tavern",
-  connectionProfileId: "",
-  customApi: {
-    apiUrl: "",
-    apiKey: "",
-    model: ""
-  },
-  plannerPresetMode: "minimal",
-  plannerPresetName: "profile_default",
-  plannerSampling: { ...DEFAULT_PLANNER_SAMPLING },
-  roundDelaySec: 0,
-  waitForMvu: true,
-  mvuWaitTimeoutSec: 45,
-  maxRetries: 2,
-  retryDelaySec: 3,
-  promptSkeleton: { ...DEFAULT_PROMPT_SKELETON },
-  savedProfiles: []
-};
-var DEFAULT_CHAT_STATE = {
-  activeProfileId: "",
-  actionMode: "ai",
-  autoOption: { ...DEFAULT_AUTO_OPTION },
-  task: "",
-  rounds: 10,
-  stopRules: { ...DEFAULT_STOP_RULES },
-  aiContext: {
-    ...DEFAULT_AI_CONTEXT,
-    contextFilter: { ...DEFAULT_CONTEXT_FILTER },
-    selectedEntries: {}
-  }
-};
-var VALID_API_MODES = /* @__PURE__ */ new Set(["tavern", "profile", "custom"]);
-var VALID_PRESET_MODES = /* @__PURE__ */ new Set(["minimal", "existing"]);
-var VALID_ACTION_MODES = /* @__PURE__ */ new Set(["ai", "option"]);
-var VALID_ROLES = /* @__PURE__ */ new Set(["all", "dialog", "assistant_only"]);
-var VALID_REGEX_SCOPES = /* @__PURE__ */ new Set(["assistant_only", "all"]);
-var VALID_REGEX_MODES = /* @__PURE__ */ new Set(["full_match", "group1"]);
-var VALID_NO_MATCH = /* @__PURE__ */ new Set(["fallback_original", "skip_message"]);
-var VALID_AUTO_OPT_MODES = /* @__PURE__ */ new Set(["random", "fixed", "cycle"]);
-function clampInt(value, min, max, fallback) {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, Math.min(max, Math.round(n)));
-}
-function clampFloat(value, min, max, fallback) {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
-}
-function clampOptionalFloat(value, min, max) {
-  if (value === null || value === void 0 || value === "") return null;
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return null;
-  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
-}
-function normalizeSelectedEntries(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out = {};
-  for (const [book, ids] of Object.entries(raw)) {
-    const bookName = book.trim();
-    if (!bookName || !Array.isArray(ids)) continue;
-    const seen = /* @__PURE__ */ new Set();
-    const list = [];
-    for (const id of ids) {
-      const s = String(id ?? "").trim();
-      if (s && !seen.has(s)) {
-        seen.add(s);
-        list.push(s);
-      }
-    }
-    if (list.length > 0) out[bookName] = list;
-  }
-  return out;
-}
-function normalizeContextFilter(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  const flagsRaw = typeof src.regexFlags === "string" ? src.regexFlags : DEFAULT_CONTEXT_FILTER.regexFlags;
-  const cleanFlags = [...new Set(flagsRaw.replace(/[^gimsu]/g, "").split(""))].join("");
-  return {
-    historyWindow: clampInt(src.historyWindow, 1, 200, DEFAULT_CONTEXT_FILTER.historyWindow),
-    roleFilter: VALID_ROLES.has(String(src.roleFilter)) ? src.roleFilter : DEFAULT_CONTEXT_FILTER.roleFilter,
-    maxCharsPerMessage: clampInt(src.maxCharsPerMessage, 0, 5e4, DEFAULT_CONTEXT_FILTER.maxCharsPerMessage),
-    regexEnabled: Boolean(src.regexEnabled),
-    regexApplyScope: VALID_REGEX_SCOPES.has(String(src.regexApplyScope)) ? src.regexApplyScope : DEFAULT_CONTEXT_FILTER.regexApplyScope,
-    regexPattern: typeof src.regexPattern === "string" ? src.regexPattern : "",
-    regexFlags: cleanFlags || "gs",
-    regexMode: VALID_REGEX_MODES.has(String(src.regexMode)) ? src.regexMode : DEFAULT_CONTEXT_FILTER.regexMode,
-    regexNoMatch: VALID_NO_MATCH.has(String(src.regexNoMatch)) ? src.regexNoMatch : DEFAULT_CONTEXT_FILTER.regexNoMatch
-  };
-}
-function normalizeAutoOption(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  return {
-    blockPattern: typeof src.blockPattern === "string" && src.blockPattern.trim() ? src.blockPattern : DEFAULT_AUTO_OPTION.blockPattern,
-    itemPattern: typeof src.itemPattern === "string" && src.itemPattern.trim() ? src.itemPattern : DEFAULT_AUTO_OPTION.itemPattern,
-    selectMode: VALID_AUTO_OPT_MODES.has(String(src.selectMode)) ? src.selectMode : DEFAULT_AUTO_OPTION.selectMode,
-    fixedIndex: clampInt(src.fixedIndex, 1, 50, DEFAULT_AUTO_OPTION.fixedIndex),
-    // Legacy v0.8.0 autoOption.enabled always fell back to AI; preserve that when migrating
-    fallbackToAi: typeof src.fallbackToAi === "boolean" ? src.fallbackToAi : src.enabled === true ? true : DEFAULT_AUTO_OPTION.fallbackToAi
-  };
-}
-function normalizeStopRules(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  return {
-    enableAiStop: typeof src.enableAiStop === "boolean" ? src.enableAiStop : DEFAULT_STOP_RULES.enableAiStop,
-    stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
-    variableStopExpr: typeof src.variableStopExpr === "string" ? src.variableStopExpr : "",
-    stallLimitRounds: clampInt(src.stallLimitRounds, 0, 50, DEFAULT_STOP_RULES.stallLimitRounds)
-  };
-}
-function normalizeAiContext(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  return {
-    globalRules: typeof src.globalRules === "string" ? src.globalRules : "",
-    includePersona: typeof src.includePersona === "boolean" ? src.includePersona : DEFAULT_AI_CONTEXT.includePersona,
-    includeCharCard: typeof src.includeCharCard === "boolean" ? src.includeCharCard : DEFAULT_AI_CONTEXT.includeCharCard,
-    contextFilter: normalizeContextFilter(src.contextFilter),
-    selectedEntries: normalizeSelectedEntries(src.selectedEntries),
-    includeLoreMeta: typeof src.includeLoreMeta === "boolean" ? src.includeLoreMeta : DEFAULT_AI_CONTEXT.includeLoreMeta,
-    loreBudgetChars: clampInt(src.loreBudgetChars, 500, 1e5, DEFAULT_AI_CONTEXT.loreBudgetChars),
-    variablePaths: typeof src.variablePaths === "string" ? src.variablePaths : ""
-  };
-}
-function normalizePromptSkeleton(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  return {
-    systemTemplate: typeof src.systemTemplate === "string" && src.systemTemplate.trim() ? src.systemTemplate : DEFAULT_SYSTEM_TEMPLATE,
-    turnTemplate: typeof src.turnTemplate === "string" && src.turnTemplate.trim() ? src.turnTemplate : DEFAULT_TURN_TEMPLATE
-  };
-}
-function normalizePlannerSampling(raw, legacyCustom) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  return {
-    maxTokens: clampInt(
-      src.maxTokens ?? legacyCustom?.maxTokens,
-      64,
-      32768,
-      DEFAULT_PLANNER_SAMPLING.maxTokens
-    ),
-    temperature: src.temperature !== void 0 ? clampOptionalFloat(src.temperature, 0, 2) : legacyCustom?.temperature !== void 0 ? clampOptionalFloat(legacyCustom.temperature, 0, 2) : DEFAULT_PLANNER_SAMPLING.temperature,
-    topP: clampOptionalFloat(src.topP, 0, 1),
-    frequencyPenalty: clampOptionalFloat(src.frequencyPenalty, -2, 2),
-    presencePenalty: clampOptionalFloat(src.presencePenalty, -2, 2)
-  };
-}
-function normalizeSavedProfiles(raw) {
-  if (!Array.isArray(raw)) return [];
-  const seen = /* @__PURE__ */ new Set();
-  const out = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const p = item;
-    const id = typeof p.id === "string" && p.id.trim() ? p.id.trim() : "";
-    const name = typeof p.name === "string" && p.name.trim() ? p.name.trim() : "";
-    if (!id || !name || seen.has(id)) continue;
-    seen.add(id);
-    const actionMode = VALID_ACTION_MODES.has(String(p.actionMode)) ? p.actionMode : p.autoOption?.enabled === true ? "option" : "ai";
-    const stopRules = p.stopRules ? normalizeStopRules(p.stopRules) : normalizeStopRules({
-      enableAiStop: p.enableAiStop,
-      stopRegex: p.stopRegex,
-      variableStopExpr: p.variableStopExpr,
-      stallLimitRounds: p.stallLimitRounds
-    });
-    const aiContext = p.aiContext ? normalizeAiContext(p.aiContext) : normalizeAiContext({
-      globalRules: p.promptTemplates?.globalRules,
-      includePersona: p.promptTemplates?.includePersona,
-      includeCharCard: p.promptTemplates?.includeCharCard,
-      contextFilter: p.contextFilter,
-      selectedEntries: p.selectedEntries,
-      loreBudgetChars: p.loreBudgetChars,
-      variablePaths: p.variablePaths
-    });
-    out.push({
-      id,
-      name,
-      actionMode,
-      autoOption: normalizeAutoOption(p.autoOption),
-      task: typeof p.task === "string" ? p.task : "",
-      rounds: clampInt(p.rounds, 1, 500, DEFAULT_CHAT_STATE.rounds),
-      stopRules,
-      aiContext
-    });
-  }
-  return out;
-}
-function normalizeGlobalSettings(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  const custom = src.customApi && typeof src.customApi === "object" ? src.customApi : {};
-  const mode = typeof src.plannerApiMode === "string" && VALID_API_MODES.has(src.plannerApiMode) ? src.plannerApiMode : DEFAULT_GLOBAL_SETTINGS.plannerApiMode;
-  return {
-    enabled: typeof src.enabled === "boolean" ? src.enabled : DEFAULT_GLOBAL_SETTINGS.enabled,
-    showFloatingBall: typeof src.showFloatingBall === "boolean" ? src.showFloatingBall : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,
-    plannerApiMode: mode,
-    connectionProfileId: typeof src.connectionProfileId === "string" ? src.connectionProfileId.trim() : "",
-    customApi: {
-      apiUrl: typeof custom.apiUrl === "string" ? custom.apiUrl.trim() : "",
-      apiKey: typeof custom.apiKey === "string" ? custom.apiKey : "",
-      model: typeof custom.model === "string" ? custom.model.trim() : ""
-    },
-    plannerPresetMode: typeof src.plannerPresetMode === "string" && VALID_PRESET_MODES.has(src.plannerPresetMode) ? src.plannerPresetMode : DEFAULT_GLOBAL_SETTINGS.plannerPresetMode,
-    plannerPresetName: typeof src.plannerPresetName === "string" && src.plannerPresetName.trim() ? src.plannerPresetName.trim() : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
-    plannerSampling: normalizePlannerSampling(src.plannerSampling, custom),
-    roundDelaySec: clampFloat(src.roundDelaySec, 0, 60, DEFAULT_GLOBAL_SETTINGS.roundDelaySec),
-    waitForMvu: typeof src.waitForMvu === "boolean" ? src.waitForMvu : DEFAULT_GLOBAL_SETTINGS.waitForMvu,
-    mvuWaitTimeoutSec: clampInt(src.mvuWaitTimeoutSec, 5, 180, DEFAULT_GLOBAL_SETTINGS.mvuWaitTimeoutSec),
-    maxRetries: clampInt(src.maxRetries, 0, 10, DEFAULT_GLOBAL_SETTINGS.maxRetries),
-    retryDelaySec: clampInt(src.retryDelaySec, 1, 60, DEFAULT_GLOBAL_SETTINGS.retryDelaySec),
-    promptSkeleton: normalizePromptSkeleton(src.promptSkeleton ?? src.promptTemplates),
-    savedProfiles: normalizeSavedProfiles(src.savedProfiles)
-  };
-}
-function normalizeChatState(raw, legacyGlobalRaw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  const leg = legacyGlobalRaw && typeof legacyGlobalRaw === "object" ? legacyGlobalRaw : {};
-  const actionMode = VALID_ACTION_MODES.has(String(src.actionMode)) ? src.actionMode : leg.autoOption?.enabled === true ? "option" : "ai";
-  const autoOption = src.autoOption ? normalizeAutoOption(src.autoOption) : normalizeAutoOption(leg.autoOption);
-  const stopRules = src.stopRules ? normalizeStopRules(src.stopRules) : normalizeStopRules({
-    enableAiStop: src.enableAiStop ?? leg.enableAiStop,
-    stopRegex: src.stopRegex ?? leg.stopRegex,
-    variableStopExpr: src.variableStopExpr ?? leg.variableStopExpr,
-    stallLimitRounds: src.stallLimitRounds ?? leg.stallLimitRounds
-  });
-  const aiContext = src.aiContext ? normalizeAiContext(src.aiContext) : normalizeAiContext({
-    globalRules: leg.promptTemplates?.globalRules,
-    includePersona: leg.promptTemplates?.includePersona,
-    includeCharCard: leg.promptTemplates?.includeCharCard,
-    contextFilter: leg.contextFilter,
-    selectedEntries: src.selectedEntries ?? leg.selectedEntries,
-    loreBudgetChars: leg.loreBudgetChars,
-    variablePaths: leg.variablePaths
-  });
-  return {
-    activeProfileId: typeof src.activeProfileId === "string" ? src.activeProfileId.trim() : "",
-    actionMode,
-    autoOption,
-    task: typeof src.task === "string" ? src.task : typeof leg.defaultTask === "string" ? leg.defaultTask : "",
-    rounds: clampInt(src.rounds ?? leg.defaultRounds, 1, 500, DEFAULT_CHAT_STATE.rounds),
-    stopRules,
-    aiContext
-  };
-}
-function countSelectedEntries(map) {
-  let total = 0;
-  for (const ids of Object.values(map)) {
-    total += ids.length;
-  }
-  return total;
-}
-
 // src/core/context.ts
 function compileContextRegex(pattern, flags) {
   const trimmed = pattern.trim();
@@ -346,8 +16,7 @@ function extractTextWithRegex(text, regex, mode) {
   const matches = [];
   if (regex.global) {
     const re = new RegExp(regex.source, regex.flags);
-    let m;
-    while ((m = re.exec(text)) !== null) {
+    for (let m = re.exec(text); m !== null; m = re.exec(text)) {
       const picked = mode === "group1" && m[1] !== void 0 ? m[1] : m[0];
       if (picked) matches.push(picked);
       if (m[0].length === 0) {
@@ -450,8 +119,7 @@ function extractAutoOptions(messageText, settings) {
     return { matchedBlock: true, options: [], error: null };
   }
   const options = [];
-  let m;
-  while ((m = itemRe.exec(blockContent)) !== null) {
+  for (let m = itemRe.exec(blockContent); m !== null; m = itemRe.exec(blockContent)) {
     const picked = (m[1] !== void 0 ? m[1] : m[0]).trim();
     if (picked) {
       options.push(picked);
@@ -474,6 +142,122 @@ function pickAutoOption(options, settings, roundZeroBased, rng = Math.random) {
     index = Math.min(options.length - 1, Math.floor(rng() * options.length));
   }
   return { index, text: options[index] };
+}
+
+// src/core/planner.ts
+var AI_STOP_RULE_TEXT = "\u505C\u6B62\u5224\u5B9A\uFF1A\u5F53\u4F60\u786E\u8BA4\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\u5DF2\u8FBE\u6210\u3001\u76EE\u6807\u4E8B\u4EF6\u5206\u652F\u5DF2\u7ED3\u675F\uFF0C\u6216\u5267\u60C5\u5DF2\u660E\u786E\u65E0\u6CD5\u7EE7\u7EED\u63A8\u8FDB\u65F6\uFF0C\u8BF7\u4E0D\u8981\u8F93\u51FA\u73A9\u5BB6\u884C\u52A8\uFF0C\u53EA\u8F93\u51FA [YAMADA_STOP: \u7B80\u77ED\u539F\u56E0] \u5373\u53EF\u81EA\u52A8\u7ED3\u675F\u4EFB\u52A1\u3002";
+function renderPromptTemplate(template, vars) {
+  let out = template.replace(
+    /\{\{#if\s+([a-zA-Z0-9_]+)\s*\}\}([\s\S]*?)\{\{\/if\}\}/g,
+    (_, key, inner) => vars[key]?.trim() ? inner : ""
+  );
+  out = out.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key) => vars[key] ?? "");
+  return out.replace(/\n{3,}/g, "\n\n").trim();
+}
+function buildCharacterCardSummary(character) {
+  const parts = [];
+  if (character.description.trim()) {
+    parts.push(`\u89D2\u8272\u8BBE\u5B9A\uFF08${character.characterName || "\u89D2\u8272"}\uFF09\uFF1A
+${character.description.trim()}`);
+  }
+  if (character.personality.trim()) {
+    parts.push(`\u89D2\u8272\u6027\u683C\uFF1A
+${character.personality.trim()}`);
+  }
+  if (character.scenario.trim()) {
+    parts.push(`\u5F53\u524D\u573A\u666F\uFF1A
+${character.scenario.trim()}`);
+  }
+  return parts.join("\n\n");
+}
+function buildPlannerMessages(input) {
+  const {
+    character,
+    filteredMessages,
+    task,
+    loreText,
+    variablesText = "",
+    enableAiStop = true,
+    round,
+    totalRounds,
+    skeleton,
+    aiContext
+  } = input;
+  const userName = character.userName || "\u73A9\u5BB6";
+  const charName = character.characterName || "\u89D2\u8272";
+  const charCard = aiContext.includeCharCard ? buildCharacterCardSummary(character) : "";
+  const persona = aiContext.includePersona ? (character.personaDescription ?? "").trim() : "";
+  const rules = (aiContext.globalRules ?? "").trim();
+  const vars = {
+    user: userName,
+    char: charName,
+    persona,
+    rules,
+    task: task.trim(),
+    worldbook: loreText.trim(),
+    variables: variablesText.trim(),
+    ai_stop_rule: enableAiStop ? AI_STOP_RULE_TEXT : "",
+    char_card: charCard,
+    char_description: character.description.trim(),
+    char_personality: character.personality.trim(),
+    scenario: character.scenario.trim(),
+    round: String(round),
+    total_rounds: String(totalRounds)
+  };
+  let systemText = renderPromptTemplate(skeleton.systemTemplate, vars);
+  if (rules && !skeleton.systemTemplate.includes("rules")) {
+    systemText = systemText ? `${systemText}
+
+\u3010\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\u3011
+${rules}` : rules;
+  }
+  if (persona && !skeleton.systemTemplate.includes("persona")) {
+    systemText = systemText ? `${systemText}
+
+\u3010\u73A9\u5BB6\u89D2\u8272\u8BBE\u5B9A\uFF08${userName}\uFF09\u3011
+${persona}` : persona;
+  }
+  if (enableAiStop && !skeleton.systemTemplate.includes("ai_stop_rule")) {
+    systemText = systemText ? `${systemText}
+
+${AI_STOP_RULE_TEXT}` : AI_STOP_RULE_TEXT;
+  }
+  const turnText = renderPromptTemplate(skeleton.turnTemplate, vars);
+  const messages = [];
+  if (systemText) {
+    messages.push({ role: "system", content: systemText });
+  }
+  for (const msg of filteredMessages) {
+    const text = msg.message.trim();
+    if (!text) continue;
+    messages.push({ role: msg.role, content: text });
+  }
+  if (turnText) {
+    messages.push({ role: "user", content: turnText });
+  }
+  return messages;
+}
+function parseAiStopSignal(raw) {
+  const cleaned = String(raw ?? "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  const match = cleaned.match(/\[\s*YAMADA_STOP(?:\s*[:：]\s*([^\]]*))?\s*\]/i);
+  if (!match) {
+    return { shouldStop: false, reason: "" };
+  }
+  return {
+    shouldStop: true,
+    reason: (match[1] ?? "").trim() || "AI \u5224\u5B9A\u4EFB\u52A1\u5DF2\u5B8C\u6210"
+  };
+}
+function sanitizePlannedAction(raw, userName = "") {
+  let text = String(raw ?? "").trim();
+  text = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  if (text.startsWith("```") && text.endsWith("```")) {
+    text = text.replace(/^```[^\n]*\n?/, "").replace(/\n?```$/, "").trim();
+  }
+  const escapedUser = userName.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const prefixPattern = escapedUser ? new RegExp(`^(?:\u73A9\u5BB6|User|Player|${escapedUser})\\s*[:\uFF1A]\\s*`, "i") : /^(?:玩家|User|Player)\s*[:：]\s*/i;
+  text = text.replace(prefixPattern, "").trim();
+  return text;
 }
 
 // src/core/variables.ts
@@ -684,122 +468,6 @@ ${metaLine}${body}`;
     totalChars: used,
     truncated
   };
-}
-
-// src/core/planner.ts
-var AI_STOP_RULE_TEXT = "\u505C\u6B62\u5224\u5B9A\uFF1A\u5F53\u4F60\u786E\u8BA4\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\u5DF2\u8FBE\u6210\u3001\u76EE\u6807\u4E8B\u4EF6\u5206\u652F\u5DF2\u7ED3\u675F\uFF0C\u6216\u5267\u60C5\u5DF2\u660E\u786E\u65E0\u6CD5\u7EE7\u7EED\u63A8\u8FDB\u65F6\uFF0C\u8BF7\u4E0D\u8981\u8F93\u51FA\u73A9\u5BB6\u884C\u52A8\uFF0C\u53EA\u8F93\u51FA [YAMADA_STOP: \u7B80\u77ED\u539F\u56E0] \u5373\u53EF\u81EA\u52A8\u7ED3\u675F\u4EFB\u52A1\u3002";
-function renderPromptTemplate(template, vars) {
-  let out = template.replace(
-    /\{\{#if\s+([a-zA-Z0-9_]+)\s*\}\}([\s\S]*?)\{\{\/if\}\}/g,
-    (_, key, inner) => vars[key]?.trim() ? inner : ""
-  );
-  out = out.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key) => vars[key] ?? "");
-  return out.replace(/\n{3,}/g, "\n\n").trim();
-}
-function buildCharacterCardSummary(character) {
-  const parts = [];
-  if (character.description.trim()) {
-    parts.push(`\u89D2\u8272\u8BBE\u5B9A\uFF08${character.characterName || "\u89D2\u8272"}\uFF09\uFF1A
-${character.description.trim()}`);
-  }
-  if (character.personality.trim()) {
-    parts.push(`\u89D2\u8272\u6027\u683C\uFF1A
-${character.personality.trim()}`);
-  }
-  if (character.scenario.trim()) {
-    parts.push(`\u5F53\u524D\u573A\u666F\uFF1A
-${character.scenario.trim()}`);
-  }
-  return parts.join("\n\n");
-}
-function buildPlannerMessages(input) {
-  const {
-    character,
-    filteredMessages,
-    task,
-    loreText,
-    variablesText = "",
-    enableAiStop = true,
-    round,
-    totalRounds,
-    skeleton,
-    aiContext
-  } = input;
-  const userName = character.userName || "\u73A9\u5BB6";
-  const charName = character.characterName || "\u89D2\u8272";
-  const charCard = aiContext.includeCharCard ? buildCharacterCardSummary(character) : "";
-  const persona = aiContext.includePersona ? (character.personaDescription ?? "").trim() : "";
-  const rules = (aiContext.globalRules ?? "").trim();
-  const vars = {
-    user: userName,
-    char: charName,
-    persona,
-    rules,
-    task: task.trim(),
-    worldbook: loreText.trim(),
-    variables: variablesText.trim(),
-    ai_stop_rule: enableAiStop ? AI_STOP_RULE_TEXT : "",
-    char_card: charCard,
-    char_description: character.description.trim(),
-    char_personality: character.personality.trim(),
-    scenario: character.scenario.trim(),
-    round: String(round),
-    total_rounds: String(totalRounds)
-  };
-  let systemText = renderPromptTemplate(skeleton.systemTemplate, vars);
-  if (rules && !skeleton.systemTemplate.includes("rules")) {
-    systemText = systemText ? `${systemText}
-
-\u3010\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\u3011
-${rules}` : rules;
-  }
-  if (persona && !skeleton.systemTemplate.includes("persona")) {
-    systemText = systemText ? `${systemText}
-
-\u3010\u73A9\u5BB6\u89D2\u8272\u8BBE\u5B9A\uFF08${userName}\uFF09\u3011
-${persona}` : persona;
-  }
-  if (enableAiStop && !skeleton.systemTemplate.includes("ai_stop_rule")) {
-    systemText = systemText ? `${systemText}
-
-${AI_STOP_RULE_TEXT}` : AI_STOP_RULE_TEXT;
-  }
-  const turnText = renderPromptTemplate(skeleton.turnTemplate, vars);
-  const messages = [];
-  if (systemText) {
-    messages.push({ role: "system", content: systemText });
-  }
-  for (const msg of filteredMessages) {
-    const text = msg.message.trim();
-    if (!text) continue;
-    messages.push({ role: msg.role, content: text });
-  }
-  if (turnText) {
-    messages.push({ role: "user", content: turnText });
-  }
-  return messages;
-}
-function parseAiStopSignal(raw) {
-  const cleaned = String(raw ?? "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-  const match = cleaned.match(/\[\s*YAMADA_STOP(?:\s*[:：]\s*([^\]]*))?\s*\]/i);
-  if (!match) {
-    return { shouldStop: false, reason: "" };
-  }
-  return {
-    shouldStop: true,
-    reason: (match[1] ?? "").trim() || "AI \u5224\u5B9A\u4EFB\u52A1\u5DF2\u5B8C\u6210"
-  };
-}
-function sanitizePlannedAction(raw, userName = "") {
-  let text = String(raw ?? "").trim();
-  text = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-  if (text.startsWith("```") && text.endsWith("```")) {
-    text = text.replace(/^```[^\n]*\n?/, "").replace(/\n?```$/, "").trim();
-  }
-  const escapedUser = userName.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const prefixPattern = escapedUser ? new RegExp(`^(?:\u73A9\u5BB6|User|Player|${escapedUser})\\s*[:\uFF1A]\\s*`, "i") : /^(?:玩家|User|Player)\s*[:：]\s*/i;
-  text = text.replace(prefixPattern, "").trim();
-  return text;
 }
 
 // src/core/runner.ts
@@ -1083,7 +751,9 @@ var CoopRunner = class {
             }
             if (!pickedDirectly) {
               if (!liveChat.autoOption.fallbackToAi) {
-                throw new Error("\u7EAF\u9009\u9879\u76F4\u9009\u6A21\u5F0F\u4E0B\u672A\u4ECE\u6700\u65B0\u89D2\u8272\u56DE\u590D\u5339\u914D\u5230\u4EFB\u4F55\u9009\u9879\uFF0C\u5DF2\u505C\u6B62\u4EFB\u52A1\uFF08\u53EF\u5728\u8FD0\u884C\u9875\u52FE\u9009\u300C\u672A\u547D\u4E2D\u65F6\u56DE\u9000\u81F3 AI\u300D\uFF09\u3002");
+                throw new Error(
+                  "\u7EAF\u9009\u9879\u76F4\u9009\u6A21\u5F0F\u4E0B\u672A\u4ECE\u6700\u65B0\u89D2\u8272\u56DE\u590D\u5339\u914D\u5230\u4EFB\u4F55\u9009\u9879\uFF0C\u5DF2\u505C\u6B62\u4EFB\u52A1\uFF08\u53EF\u5728\u8FD0\u884C\u9875\u52FE\u9009\u300C\u672A\u547D\u4E2D\u65F6\u56DE\u9000\u81F3 AI\u300D\uFF09\u3002"
+                );
               }
               this.pushLog("info", roundNum, "\u672A\u5339\u914D\u5230\u9009\u9879\uFF0C\u6309\u914D\u7F6E\u56DE\u9000\u81F3 AI \u751F\u6210");
             }
@@ -1094,16 +764,10 @@ var CoopRunner = class {
               cachedBooks = await this.loadBooksForSelection(liveAi.selectedEntries);
               cachedBooksSig = booksSig;
             }
-            const selectedLore = buildSelectedEntriesLore(
-              cachedBooks,
-              liveAi.selectedEntries,
-              liveAi.loreBudgetChars,
-              { includeMeta: liveAi.includeLoreMeta }
-            );
-            const varsBefore = formatSelectedVariables(
-              this.host.getLatestVariables(),
-              liveAi.variablePaths
-            );
+            const selectedLore = buildSelectedEntriesLore(cachedBooks, liveAi.selectedEntries, liveAi.loreBudgetChars, {
+              includeMeta: liveAi.includeLoreMeta
+            });
+            const varsBefore = formatSelectedVariables(this.host.getLatestVariables(), liveAi.variablePaths);
             const plannerMessages = buildPlannerMessages({
               character: currentChar,
               filteredMessages: filtered.messages,
@@ -1286,7 +950,12 @@ var CoopRunner = class {
     } catch (err) {
       const stopped = this.stopRequested || signal.aborted;
       if (stopped) {
-        this.pushLog("warn", completedRounds, `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09`, Date.now() - runStartedAt);
+        this.pushLog(
+          "warn",
+          completedRounds,
+          `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09`,
+          Date.now() - runStartedAt
+        );
         this.emit({
           busy: false,
           phase: "idle",
@@ -1311,6 +980,331 @@ var CoopRunner = class {
     }
   }
 };
+
+// src/core/settings.ts
+var DEFAULT_SYSTEM_TEMPLATE = `\u4F60\u662F\u81EA\u52A8\u5316\u6D4B\u8BD5\u4E0E\u4EE3\u73A9\u52A9\u624B\uFF0C\u73B0\u5728\u53EA\u626E\u6F14\u73A9\u5BB6\u300C{{user}}\u300D\uFF0C\u4E0D\u8981\u4EE3\u66FF\u300C{{char}}\u300D\u6216\u4EFB\u4F55 NPC \u884C\u52A8\u3001\u8BF4\u8BDD\u6216\u51B3\u5B9A\u7ED3\u679C\u3002
+\u8BF7\u4E25\u683C\u9075\u5FAA\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\uFF0C\u7ED3\u5408\u5F53\u524D\u5267\u60C5\u4E0E\u53EF\u89C1\u8D44\u6599\uFF0C\u8F93\u51FA\u81EA\u7136\u3001\u5177\u4F53\u7684\u4E0B\u4E00\u6B65\u73A9\u5BB6\u884C\u52A8\uFF0C\u63A8\u52A8\u5267\u60C5\u5411\u524D\u53D1\u5C55\u3002
+\u8F93\u51FA\u8981\u6C42\uFF1A\u53EA\u8F93\u51FA\u5C06\u8981\u76F4\u63A5\u53D1\u9001\u7ED9\u89D2\u8272\u7684\u4E00\u6BB5\u73A9\u5BB6\u884C\u52A8\u6B63\u6587\uFF1B\u4E0D\u8981\u5199\u89E3\u91CA\u3001\u4E0D\u8981\u52A0\u201C\u73A9\u5BB6\uFF1A\u201D\u6216\u89D2\u8272\u540D\u524D\u7F00\u3001\u4E0D\u8981\u8F93\u51FA\u601D\u8003\u8FC7\u7A0B\u3002
+{{#if rules}}
+\u3010\u73A9\u5BB6\u626E\u6F14\u6307\u5357\u4E0E\u8F93\u51FA\u7EA6\u675F\u3011
+{{rules}}
+{{/if}}
+{{#if ai_stop_rule}}
+{{ai_stop_rule}}
+{{/if}}
+
+{{#if persona}}
+\u3010\u73A9\u5BB6\u89D2\u8272\u8BBE\u5B9A\uFF08{{user}}\uFF09\u3011
+{{persona}}
+{{/if}}
+{{#if task}}
+\u3010\u672C\u6B21\u4EFB\u52A1\u3011
+{{task}}
+{{/if}}
+{{#if char_card}}
+\u3010\u89D2\u8272\u5361\u4FE1\u606F\u3011
+{{char_card}}
+{{/if}}
+{{#if worldbook}}
+\u3010\u53EF\u89C1\u4E16\u754C\u4E66\u6761\u76EE\u3011
+{{worldbook}}
+{{/if}}
+{{#if variables}}
+\u3010\u5F53\u524D\u5173\u952E\u53D8\u91CF\u3011
+{{variables}}
+{{/if}}`;
+var DEFAULT_TURN_TEMPLATE = `\u5F53\u524D\u8FDB\u5EA6\uFF1A\u7B2C {{round}}/{{total_rounds}} \u8F6E\u3002\u8BF7\u76F4\u63A5\u8F93\u51FA\u300C{{user}}\u300D\u63A5\u4E0B\u6765\u7684\u4E0B\u4E00\u6B65\u884C\u52A8\u6B63\u6587\u3002`;
+var DEFAULT_PROMPT_SKELETON = {
+  systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
+  turnTemplate: DEFAULT_TURN_TEMPLATE
+};
+var DEFAULT_CONTEXT_FILTER = {
+  historyWindow: 20,
+  roleFilter: "all",
+  maxCharsPerMessage: 0,
+  regexEnabled: false,
+  regexApplyScope: "assistant_only",
+  regexPattern: "",
+  regexFlags: "gs",
+  regexMode: "group1",
+  regexNoMatch: "fallback_original"
+};
+var DEFAULT_AUTO_OPTION = {
+  blockPattern: "<options>([\\s\\S]*?)</options>",
+  itemPattern: "^\\s*\\d+[\\.\u3001\\)]\\s*(.+)$",
+  selectMode: "random",
+  fixedIndex: 1,
+  fallbackToAi: false
+};
+var DEFAULT_STOP_RULES = {
+  enableAiStop: true,
+  stopRegex: "",
+  variableStopExpr: "",
+  stallLimitRounds: 0
+};
+var DEFAULT_AI_CONTEXT = {
+  globalRules: "",
+  includePersona: true,
+  includeCharCard: true,
+  contextFilter: { ...DEFAULT_CONTEXT_FILTER },
+  selectedEntries: {},
+  includeLoreMeta: true,
+  loreBudgetChars: 12e3,
+  variablePaths: ""
+};
+var DEFAULT_PLANNER_SAMPLING = {
+  maxTokens: 2048,
+  temperature: 0.7,
+  topP: null,
+  frequencyPenalty: null,
+  presencePenalty: null
+};
+var DEFAULT_GLOBAL_SETTINGS = {
+  enabled: true,
+  showFloatingBall: true,
+  plannerApiMode: "tavern",
+  connectionProfileId: "",
+  customApi: {
+    apiUrl: "",
+    apiKey: "",
+    model: ""
+  },
+  plannerPresetMode: "minimal",
+  plannerPresetName: "profile_default",
+  plannerSampling: { ...DEFAULT_PLANNER_SAMPLING },
+  roundDelaySec: 0,
+  waitForMvu: true,
+  mvuWaitTimeoutSec: 45,
+  maxRetries: 2,
+  retryDelaySec: 3,
+  promptSkeleton: { ...DEFAULT_PROMPT_SKELETON },
+  savedProfiles: []
+};
+var DEFAULT_CHAT_STATE = {
+  activeProfileId: "",
+  actionMode: "ai",
+  autoOption: { ...DEFAULT_AUTO_OPTION },
+  task: "",
+  rounds: 10,
+  stopRules: { ...DEFAULT_STOP_RULES },
+  aiContext: {
+    ...DEFAULT_AI_CONTEXT,
+    contextFilter: { ...DEFAULT_CONTEXT_FILTER },
+    selectedEntries: {}
+  }
+};
+var VALID_API_MODES = /* @__PURE__ */ new Set(["tavern", "profile", "custom"]);
+var VALID_PRESET_MODES = /* @__PURE__ */ new Set(["minimal", "existing"]);
+var VALID_ACTION_MODES = /* @__PURE__ */ new Set(["ai", "option"]);
+var VALID_ROLES = /* @__PURE__ */ new Set(["all", "dialog", "assistant_only"]);
+var VALID_REGEX_SCOPES = /* @__PURE__ */ new Set(["assistant_only", "all"]);
+var VALID_REGEX_MODES = /* @__PURE__ */ new Set(["full_match", "group1"]);
+var VALID_NO_MATCH = /* @__PURE__ */ new Set(["fallback_original", "skip_message"]);
+var VALID_AUTO_OPT_MODES = /* @__PURE__ */ new Set(["random", "fixed", "cycle"]);
+function clampInt(value, min, max, fallback) {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+function clampFloat(value, min, max, fallback) {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+function clampOptionalFloat(value, min, max) {
+  if (value === null || value === void 0 || value === "") return null;
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+function normalizeSelectedEntries(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [book, ids] of Object.entries(raw)) {
+    const bookName = book.trim();
+    if (!bookName || !Array.isArray(ids)) continue;
+    const seen = /* @__PURE__ */ new Set();
+    const list = [];
+    for (const id of ids) {
+      const s = String(id ?? "").trim();
+      if (s && !seen.has(s)) {
+        seen.add(s);
+        list.push(s);
+      }
+    }
+    if (list.length > 0) out[bookName] = list;
+  }
+  return out;
+}
+function normalizeContextFilter(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const flagsRaw = typeof src.regexFlags === "string" ? src.regexFlags : DEFAULT_CONTEXT_FILTER.regexFlags;
+  const cleanFlags = [...new Set(flagsRaw.replace(/[^gimsu]/g, "").split(""))].join("");
+  return {
+    historyWindow: clampInt(src.historyWindow, 1, 200, DEFAULT_CONTEXT_FILTER.historyWindow),
+    roleFilter: VALID_ROLES.has(String(src.roleFilter)) ? src.roleFilter : DEFAULT_CONTEXT_FILTER.roleFilter,
+    maxCharsPerMessage: clampInt(src.maxCharsPerMessage, 0, 5e4, DEFAULT_CONTEXT_FILTER.maxCharsPerMessage),
+    regexEnabled: Boolean(src.regexEnabled),
+    regexApplyScope: VALID_REGEX_SCOPES.has(String(src.regexApplyScope)) ? src.regexApplyScope : DEFAULT_CONTEXT_FILTER.regexApplyScope,
+    regexPattern: typeof src.regexPattern === "string" ? src.regexPattern : "",
+    regexFlags: cleanFlags || "gs",
+    regexMode: VALID_REGEX_MODES.has(String(src.regexMode)) ? src.regexMode : DEFAULT_CONTEXT_FILTER.regexMode,
+    regexNoMatch: VALID_NO_MATCH.has(String(src.regexNoMatch)) ? src.regexNoMatch : DEFAULT_CONTEXT_FILTER.regexNoMatch
+  };
+}
+function normalizeAutoOption(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    blockPattern: typeof src.blockPattern === "string" && src.blockPattern.trim() ? src.blockPattern : DEFAULT_AUTO_OPTION.blockPattern,
+    itemPattern: typeof src.itemPattern === "string" && src.itemPattern.trim() ? src.itemPattern : DEFAULT_AUTO_OPTION.itemPattern,
+    selectMode: VALID_AUTO_OPT_MODES.has(String(src.selectMode)) ? src.selectMode : DEFAULT_AUTO_OPTION.selectMode,
+    fixedIndex: clampInt(src.fixedIndex, 1, 50, DEFAULT_AUTO_OPTION.fixedIndex),
+    // Legacy v0.8.0 autoOption.enabled always fell back to AI; preserve that when migrating
+    fallbackToAi: typeof src.fallbackToAi === "boolean" ? src.fallbackToAi : src.enabled === true ? true : DEFAULT_AUTO_OPTION.fallbackToAi
+  };
+}
+function normalizeStopRules(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    enableAiStop: typeof src.enableAiStop === "boolean" ? src.enableAiStop : DEFAULT_STOP_RULES.enableAiStop,
+    stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
+    variableStopExpr: typeof src.variableStopExpr === "string" ? src.variableStopExpr : "",
+    stallLimitRounds: clampInt(src.stallLimitRounds, 0, 50, DEFAULT_STOP_RULES.stallLimitRounds)
+  };
+}
+function normalizeAiContext(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    globalRules: typeof src.globalRules === "string" ? src.globalRules : "",
+    includePersona: typeof src.includePersona === "boolean" ? src.includePersona : DEFAULT_AI_CONTEXT.includePersona,
+    includeCharCard: typeof src.includeCharCard === "boolean" ? src.includeCharCard : DEFAULT_AI_CONTEXT.includeCharCard,
+    contextFilter: normalizeContextFilter(src.contextFilter),
+    selectedEntries: normalizeSelectedEntries(src.selectedEntries),
+    includeLoreMeta: typeof src.includeLoreMeta === "boolean" ? src.includeLoreMeta : DEFAULT_AI_CONTEXT.includeLoreMeta,
+    loreBudgetChars: clampInt(src.loreBudgetChars, 500, 1e5, DEFAULT_AI_CONTEXT.loreBudgetChars),
+    variablePaths: typeof src.variablePaths === "string" ? src.variablePaths : ""
+  };
+}
+function normalizePromptSkeleton(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    systemTemplate: typeof src.systemTemplate === "string" && src.systemTemplate.trim() ? src.systemTemplate : DEFAULT_SYSTEM_TEMPLATE,
+    turnTemplate: typeof src.turnTemplate === "string" && src.turnTemplate.trim() ? src.turnTemplate : DEFAULT_TURN_TEMPLATE
+  };
+}
+function normalizePlannerSampling(raw, legacyCustom) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    maxTokens: clampInt(src.maxTokens ?? legacyCustom?.maxTokens, 64, 32768, DEFAULT_PLANNER_SAMPLING.maxTokens),
+    temperature: src.temperature !== void 0 ? clampOptionalFloat(src.temperature, 0, 2) : legacyCustom?.temperature !== void 0 ? clampOptionalFloat(legacyCustom.temperature, 0, 2) : DEFAULT_PLANNER_SAMPLING.temperature,
+    topP: clampOptionalFloat(src.topP, 0, 1),
+    frequencyPenalty: clampOptionalFloat(src.frequencyPenalty, -2, 2),
+    presencePenalty: clampOptionalFloat(src.presencePenalty, -2, 2)
+  };
+}
+function normalizeSavedProfiles(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const p = item;
+    const id = typeof p.id === "string" && p.id.trim() ? p.id.trim() : "";
+    const name = typeof p.name === "string" && p.name.trim() ? p.name.trim() : "";
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    const actionMode = VALID_ACTION_MODES.has(String(p.actionMode)) ? p.actionMode : p.autoOption?.enabled === true ? "option" : "ai";
+    const stopRules = p.stopRules ? normalizeStopRules(p.stopRules) : normalizeStopRules({
+      enableAiStop: p.enableAiStop,
+      stopRegex: p.stopRegex,
+      variableStopExpr: p.variableStopExpr,
+      stallLimitRounds: p.stallLimitRounds
+    });
+    const aiContext = p.aiContext ? normalizeAiContext(p.aiContext) : normalizeAiContext({
+      globalRules: p.promptTemplates?.globalRules,
+      includePersona: p.promptTemplates?.includePersona,
+      includeCharCard: p.promptTemplates?.includeCharCard,
+      contextFilter: p.contextFilter,
+      selectedEntries: p.selectedEntries,
+      loreBudgetChars: p.loreBudgetChars,
+      variablePaths: p.variablePaths
+    });
+    out.push({
+      id,
+      name,
+      actionMode,
+      autoOption: normalizeAutoOption(p.autoOption),
+      task: typeof p.task === "string" ? p.task : "",
+      rounds: clampInt(p.rounds, 1, 500, DEFAULT_CHAT_STATE.rounds),
+      stopRules,
+      aiContext
+    });
+  }
+  return out;
+}
+function normalizeGlobalSettings(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const custom = src.customApi && typeof src.customApi === "object" ? src.customApi : {};
+  const mode = typeof src.plannerApiMode === "string" && VALID_API_MODES.has(src.plannerApiMode) ? src.plannerApiMode : DEFAULT_GLOBAL_SETTINGS.plannerApiMode;
+  return {
+    enabled: typeof src.enabled === "boolean" ? src.enabled : DEFAULT_GLOBAL_SETTINGS.enabled,
+    showFloatingBall: typeof src.showFloatingBall === "boolean" ? src.showFloatingBall : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,
+    plannerApiMode: mode,
+    connectionProfileId: typeof src.connectionProfileId === "string" ? src.connectionProfileId.trim() : "",
+    customApi: {
+      apiUrl: typeof custom.apiUrl === "string" ? custom.apiUrl.trim() : "",
+      apiKey: typeof custom.apiKey === "string" ? custom.apiKey : "",
+      model: typeof custom.model === "string" ? custom.model.trim() : ""
+    },
+    plannerPresetMode: typeof src.plannerPresetMode === "string" && VALID_PRESET_MODES.has(src.plannerPresetMode) ? src.plannerPresetMode : DEFAULT_GLOBAL_SETTINGS.plannerPresetMode,
+    plannerPresetName: typeof src.plannerPresetName === "string" && src.plannerPresetName.trim() ? src.plannerPresetName.trim() : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
+    plannerSampling: normalizePlannerSampling(src.plannerSampling, custom),
+    roundDelaySec: clampFloat(src.roundDelaySec, 0, 60, DEFAULT_GLOBAL_SETTINGS.roundDelaySec),
+    waitForMvu: typeof src.waitForMvu === "boolean" ? src.waitForMvu : DEFAULT_GLOBAL_SETTINGS.waitForMvu,
+    mvuWaitTimeoutSec: clampInt(src.mvuWaitTimeoutSec, 5, 180, DEFAULT_GLOBAL_SETTINGS.mvuWaitTimeoutSec),
+    maxRetries: clampInt(src.maxRetries, 0, 10, DEFAULT_GLOBAL_SETTINGS.maxRetries),
+    retryDelaySec: clampInt(src.retryDelaySec, 1, 60, DEFAULT_GLOBAL_SETTINGS.retryDelaySec),
+    promptSkeleton: normalizePromptSkeleton(src.promptSkeleton ?? src.promptTemplates),
+    savedProfiles: normalizeSavedProfiles(src.savedProfiles)
+  };
+}
+function normalizeChatState(raw, legacyGlobalRaw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const leg = legacyGlobalRaw && typeof legacyGlobalRaw === "object" ? legacyGlobalRaw : {};
+  const actionMode = VALID_ACTION_MODES.has(String(src.actionMode)) ? src.actionMode : leg.autoOption?.enabled === true ? "option" : "ai";
+  const autoOption = src.autoOption ? normalizeAutoOption(src.autoOption) : normalizeAutoOption(leg.autoOption);
+  const stopRules = src.stopRules ? normalizeStopRules(src.stopRules) : normalizeStopRules({
+    enableAiStop: src.enableAiStop ?? leg.enableAiStop,
+    stopRegex: src.stopRegex ?? leg.stopRegex,
+    variableStopExpr: src.variableStopExpr ?? leg.variableStopExpr,
+    stallLimitRounds: src.stallLimitRounds ?? leg.stallLimitRounds
+  });
+  const aiContext = src.aiContext ? normalizeAiContext(src.aiContext) : normalizeAiContext({
+    globalRules: leg.promptTemplates?.globalRules,
+    includePersona: leg.promptTemplates?.includePersona,
+    includeCharCard: leg.promptTemplates?.includeCharCard,
+    contextFilter: leg.contextFilter,
+    selectedEntries: src.selectedEntries ?? leg.selectedEntries,
+    loreBudgetChars: leg.loreBudgetChars,
+    variablePaths: leg.variablePaths
+  });
+  return {
+    activeProfileId: typeof src.activeProfileId === "string" ? src.activeProfileId.trim() : "",
+    actionMode,
+    autoOption,
+    task: typeof src.task === "string" ? src.task : typeof leg.defaultTask === "string" ? leg.defaultTask : "",
+    rounds: clampInt(src.rounds ?? leg.defaultRounds, 1, 500, DEFAULT_CHAT_STATE.rounds),
+    stopRules,
+    aiContext
+  };
+}
+function countSelectedEntries(map) {
+  let total = 0;
+  for (const ids of Object.values(map)) {
+    total += ids.length;
+  }
+  return total;
+}
 export {
   AI_STOP_RULE_TEXT,
   CoopRunner,

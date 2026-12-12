@@ -222,9 +222,7 @@ export function normalizeAutoOption(raw: any): AutoOptionSettings {
         ? src.blockPattern
         : DEFAULT_AUTO_OPTION.blockPattern,
     itemPattern:
-      typeof src.itemPattern === 'string' && src.itemPattern.trim()
-        ? src.itemPattern
-        : DEFAULT_AUTO_OPTION.itemPattern,
+      typeof src.itemPattern === 'string' && src.itemPattern.trim() ? src.itemPattern : DEFAULT_AUTO_OPTION.itemPattern,
     selectMode: VALID_AUTO_OPT_MODES.has(String(src.selectMode))
       ? (src.selectMode as AutoOptionSelectMode)
       : DEFAULT_AUTO_OPTION.selectMode,
@@ -254,10 +252,12 @@ export function normalizeAiContext(raw: any): AiContextSettings {
   return {
     globalRules: typeof src.globalRules === 'string' ? src.globalRules : '',
     includePersona: typeof src.includePersona === 'boolean' ? src.includePersona : DEFAULT_AI_CONTEXT.includePersona,
-    includeCharCard: typeof src.includeCharCard === 'boolean' ? src.includeCharCard : DEFAULT_AI_CONTEXT.includeCharCard,
+    includeCharCard:
+      typeof src.includeCharCard === 'boolean' ? src.includeCharCard : DEFAULT_AI_CONTEXT.includeCharCard,
     contextFilter: normalizeContextFilter(src.contextFilter),
     selectedEntries: normalizeSelectedEntries(src.selectedEntries),
-    includeLoreMeta: typeof src.includeLoreMeta === 'boolean' ? src.includeLoreMeta : DEFAULT_AI_CONTEXT.includeLoreMeta,
+    includeLoreMeta:
+      typeof src.includeLoreMeta === 'boolean' ? src.includeLoreMeta : DEFAULT_AI_CONTEXT.includeLoreMeta,
     loreBudgetChars: clampInt(src.loreBudgetChars, 500, 100000, DEFAULT_AI_CONTEXT.loreBudgetChars),
     variablePaths: typeof src.variablePaths === 'string' ? src.variablePaths : '',
   };
@@ -271,9 +271,7 @@ export function normalizePromptSkeleton(raw: any): PromptSkeletonSettings {
         ? src.systemTemplate
         : DEFAULT_SYSTEM_TEMPLATE,
     turnTemplate:
-      typeof src.turnTemplate === 'string' && src.turnTemplate.trim()
-        ? src.turnTemplate
-        : DEFAULT_TURN_TEMPLATE,
+      typeof src.turnTemplate === 'string' && src.turnTemplate.trim() ? src.turnTemplate : DEFAULT_TURN_TEMPLATE,
   };
 }
 
@@ -283,12 +281,7 @@ export function normalizePlannerSampling(
 ): PlannerSamplingSettings {
   const src = raw && typeof raw === 'object' ? raw : {};
   return {
-    maxTokens: clampInt(
-      src.maxTokens ?? legacyCustom?.maxTokens,
-      64,
-      32768,
-      DEFAULT_PLANNER_SAMPLING.maxTokens,
-    ),
+    maxTokens: clampInt(src.maxTokens ?? legacyCustom?.maxTokens, 64, 32768, DEFAULT_PLANNER_SAMPLING.maxTokens),
     temperature:
       src.temperature !== undefined
         ? clampOptionalFloat(src.temperature, 0, 2)
@@ -360,16 +353,15 @@ export function normalizeSavedProfiles(raw: unknown): SavedTestProfile[] {
 export function normalizeGlobalSettings(raw: any): GlobalSettings {
   const src = raw && typeof raw === 'object' ? raw : {};
   const custom = src.customApi && typeof src.customApi === 'object' ? src.customApi : {};
-  const mode = typeof src.plannerApiMode === 'string' && VALID_API_MODES.has(src.plannerApiMode)
-    ? (src.plannerApiMode as PlannerApiMode)
-    : DEFAULT_GLOBAL_SETTINGS.plannerApiMode;
+  const mode =
+    typeof src.plannerApiMode === 'string' && VALID_API_MODES.has(src.plannerApiMode)
+      ? (src.plannerApiMode as PlannerApiMode)
+      : DEFAULT_GLOBAL_SETTINGS.plannerApiMode;
 
   return {
     enabled: typeof src.enabled === 'boolean' ? src.enabled : DEFAULT_GLOBAL_SETTINGS.enabled,
     showFloatingBall:
-      typeof src.showFloatingBall === 'boolean'
-        ? src.showFloatingBall
-        : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,
+      typeof src.showFloatingBall === 'boolean' ? src.showFloatingBall : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,
     plannerApiMode: mode,
     connectionProfileId: typeof src.connectionProfileId === 'string' ? src.connectionProfileId.trim() : '',
     customApi: {
@@ -410,9 +402,7 @@ export function normalizeChatState(raw: any, legacyGlobalRaw?: any): ChatCoopSta
       ? 'option'
       : 'ai';
 
-  const autoOption = src.autoOption
-    ? normalizeAutoOption(src.autoOption)
-    : normalizeAutoOption(leg.autoOption);
+  const autoOption = src.autoOption ? normalizeAutoOption(src.autoOption) : normalizeAutoOption(leg.autoOption);
 
   const stopRules = src.stopRules
     ? normalizeStopRules(src.stopRules)

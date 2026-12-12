@@ -181,14 +181,7 @@ export interface CharacterContext {
 }
 
 export type RunnerPhase =
-  | 'idle'
-  | 'planning'
-  | 'sending_user'
-  | 'waiting_reply'
-  | 'waiting_mvu'
-  | 'cooldown'
-  | 'stopping'
-  | 'error';
+  'idle' | 'planning' | 'sending_user' | 'waiting_reply' | 'waiting_mvu' | 'cooldown' | 'stopping' | 'error';
 
 export type LogLevel = 'info' | 'success' | 'warn' | 'error';
 
@@ -241,11 +234,7 @@ export interface CoopHostAdapter {
   selectPreset(name: string): Promise<boolean> | boolean;
   getConnectionProfiles(): ConnectionProfileView[];
 
-  generatePlan(
-    messages: PlannerMessage[],
-    settings: GlobalSettings,
-    signal: AbortSignal,
-  ): Promise<string>;
+  generatePlan(messages: PlannerMessage[], settings: GlobalSettings, signal: AbortSignal): Promise<string>;
 
   sendUserMessageAndWaitReply(
     actionText: string,

@@ -6,10 +6,7 @@ export interface AutoOptionExtractResult {
   error: string | null;
 }
 
-export function extractAutoOptions(
-  messageText: string,
-  settings: AutoOptionSettings,
-): AutoOptionExtractResult {
+export function extractAutoOptions(messageText: string, settings: AutoOptionSettings): AutoOptionExtractResult {
   const blockPat = settings.blockPattern.trim();
   const itemPat = settings.itemPattern.trim();
   if (!blockPat || !itemPat) {
@@ -49,8 +46,7 @@ export function extractAutoOptions(
   }
 
   const options: string[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = itemRe.exec(blockContent)) !== null) {
+  for (let m = itemRe.exec(blockContent); m !== null; m = itemRe.exec(blockContent)) {
     const picked = (m[1] !== undefined ? m[1] : m[0]).trim();
     if (picked) {
       options.push(picked);

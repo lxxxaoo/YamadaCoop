@@ -19,10 +19,6 @@ import type {
 import { normalizeWorldbookEntries } from '../core/worldbook';
 
 export const EXTENSION_KEY = 'yamada_coop';
-const PROMPT_INJECT_KEY = 'yamada_coop_inject';
-// Verified constants from SillyTavern 1.19.0 public/script.js
-const EXTENSION_PROMPT_TYPE_IN_CHAT = 1;
-const EXTENSION_PROMPT_ROLE_SYSTEM = 0;
 
 interface STContext {
   chat?: any[];
@@ -232,9 +228,7 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
 
     const rawPersona = String(c.powerUserSettings?.persona_description ?? '').trim();
     const personaDescription =
-      rawPersona && typeof c.substituteParams === 'function'
-        ? c.substituteParams(rawPersona)
-        : rawPersona;
+      rawPersona && typeof c.substituteParams === 'function' ? c.substituteParams(rawPersona) : rawPersona;
 
     return {
       chatId: String(chatId),
@@ -397,11 +391,7 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
     }
   }
 
-  async generatePlan(
-    messages: PlannerMessage[],
-    settings: GlobalSettings,
-    signal: AbortSignal,
-  ): Promise<string> {
+  async generatePlan(messages: PlannerMessage[], settings: GlobalSettings, signal: AbortSignal): Promise<string> {
     if (signal.aborted) {
       throw new Error('已取消生成');
     }
@@ -430,7 +420,9 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
           if (fallbackModel) {
             overridePayload.model = fallbackModel;
           } else {
-            throw new Error('该 Connection Profile 未配置模型，请在酒馆 Connection Manager 中为该 Profile 选择一个模型。');
+            throw new Error(
+              '该 Connection Profile 未配置模型，请在酒馆 Connection Manager 中为该 Profile 选择一个模型。',
+            );
           }
         }
 
@@ -457,15 +449,10 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
           );
 
         let res: { content?: string } | string;
-        if (
-          useExistingPreset &&
-          settings.plannerPresetName &&
-          settings.plannerPresetName !== 'profile_default'
-        ) {
+        if (useExistingPreset && settings.plannerPresetName && settings.plannerPresetName !== 'profile_default') {
           const prevPreset = this.getCurrentPresetName();
-          const switched = prevPreset !== settings.plannerPresetName
-            ? await this.selectPreset(settings.plannerPresetName)
-            : false;
+          const switched =
+            prevPreset !== settings.plannerPresetName ? await this.selectPreset(settings.plannerPresetName) : false;
           try {
             res = await runSend();
           } finally {
@@ -641,7 +628,9 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
       if (waitForMvu && !signal.aborted) {
         await this.waitForAsyncMvu(
           () => ({ started: mvuStarted, ended: mvuEnded, zodEnded: mvuZodEnded }),
-          cb => { resolveMvuEnded = cb; },
+          cb => {
+            resolveMvuEnded = cb;
+          },
           mvuTimeoutMs,
           signal,
           options?.onWaitingMvu,
@@ -714,7 +703,13 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
         // Give zod post-handler a short window to finish committing variables
         await sleep(400);
         if (!isExtraRunning()) return;
-      } else if (sawExtra && !runningExtra && !st.started && extraFinishedAt !== null && Date.now() - extraFinishedAt > 1500) {
+      } else if (
+        sawExtra &&
+        !runningExtra &&
+        !st.started &&
+        extraFinishedAt !== null &&
+        Date.now() - extraFinishedAt > 1500
+      ) {
         // Extra analysis finished (or failed) without emitting VARIABLE_UPDATE_STARTED — don't stall until 45s timeout!
         return;
       }
@@ -801,9 +796,7 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
   async updateSelfExtension(): Promise<{ isUpToDate: boolean; shortCommitHash?: string }> {
     const c = this.ctx();
     const headers =
-      typeof c.getRequestHeaders === 'function'
-        ? c.getRequestHeaders()
-        : { 'Content-Type': 'application/json' };
+      typeof c.getRequestHeaders === 'function' ? c.getRequestHeaders() : { 'Content-Type': 'application/json' };
 
     let extensionName = 'YamadaCoop';
     try {

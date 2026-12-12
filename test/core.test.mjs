@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildPlannerMessages,
+  buildSelectedEntriesLore,
   CoopRunner,
+  compileContextRegex,
   DEFAULT_AI_CONTEXT,
   DEFAULT_AUTO_OPTION,
   DEFAULT_CHAT_STATE,
@@ -9,9 +12,6 @@ import {
   DEFAULT_GLOBAL_SETTINGS,
   DEFAULT_PROMPT_SKELETON,
   DEFAULT_STOP_RULES,
-  buildPlannerMessages,
-  buildSelectedEntriesLore,
-  compileContextRegex,
   evaluateVariableCondition,
   extractAutoOptions,
   filterContextMessages,
@@ -54,7 +54,7 @@ test('normalizeGlobalSettings & normalizeChatState enforce 3-layer boundaries an
         regexPattern: '<content>([\\s\\S]*?)</content>',
         regexFlags: 'gs',
       },
-      selectedEntries: { '示例世界书': ['101', '101', '102'] },
+      selectedEntries: { 示例世界书: ['101', '101', '102'] },
       promptTemplates: { globalRules: '不超过80字', includePersona: false },
     },
   );
@@ -64,7 +64,7 @@ test('normalizeGlobalSettings & normalizeChatState enforce 3-layer boundaries an
   assert.equal(migratedChat.autoOption.selectMode, 'cycle');
   assert.equal(migratedChat.autoOption.fallbackToAi, true);
   assert.equal(migratedChat.aiContext.contextFilter.historyWindow, 120);
-  assert.deepEqual(migratedChat.aiContext.selectedEntries, { '示例世界书': ['101', '102'] });
+  assert.deepEqual(migratedChat.aiContext.selectedEntries, { 示例世界书: ['101', '102'] });
   assert.equal(migratedChat.aiContext.globalRules, '不超过80字');
   assert.equal(migratedChat.aiContext.includePersona, false);
 
@@ -77,7 +77,7 @@ test('normalizeGlobalSettings & normalizeChatState enforce 3-layer boundaries an
       task: '走和平结局',
       stopRegex: '终局',
       autoOption: { enabled: true, selectMode: 'fixed', fixedIndex: 2 },
-      selectedEntries: { '示例世界书': ['101'] },
+      selectedEntries: { 示例世界书: ['101'] },
     },
   ]);
   assert.equal(saved.length, 1);
@@ -86,7 +86,7 @@ test('normalizeGlobalSettings & normalizeChatState enforce 3-layer boundaries an
   assert.equal(saved[0].autoOption.fixedIndex, 2);
   assert.equal(saved[0].autoOption.fallbackToAi, true);
   assert.equal(saved[0].stopRules.stopRegex, '终局');
-  assert.deepEqual(saved[0].aiContext.selectedEntries, { '示例世界书': ['101'] });
+  assert.deepEqual(saved[0].aiContext.selectedEntries, { 示例世界书: ['101'] });
 });
 
 test('filterContextMessages extracts regex matches and handles fallback vs skip', () => {
@@ -149,7 +149,7 @@ test('filterContextMessages extracts regex matches and handles fallback vs skip'
 test('buildSelectedEntriesLore includes only explicitly checked worldbook entries and optional meta', () => {
   const rawBook = {
     entries: {
-      '101': {
+      101: {
         uid: 101,
         comment: '主线剧情事件',
         key: ['遗迹', '密室'],
@@ -159,8 +159,8 @@ test('buildSelectedEntriesLore includes only explicitly checked worldbook entrie
         probability: 80,
         content: '三幕探索事件详情',
       },
-      '102': { uid: 102, comment: '未勾选条目', key: ['其他'], content: '不应被包含' },
-      '103': { uid: 103, comment: '世界观常驻', constant: true, disable: true, content: '常驻背景' },
+      102: { uid: 102, comment: '未勾选条目', key: ['其他'], content: '不应被包含' },
+      103: { uid: 103, comment: '世界观常驻', constant: true, disable: true, content: '常驻背景' },
     },
   };
   const summaries = summarizeWorldbookEntries(rawBook);
@@ -169,7 +169,7 @@ test('buildSelectedEntriesLore includes only explicitly checked worldbook entrie
 
   const lorePlain = buildSelectedEntriesLore(
     [{ name: '示例世界书', entries: Object.values(rawBook.entries) }],
-    { '示例世界书': ['101'] },
+    { 示例世界书: ['101'] },
     5000,
     { includeMeta: false },
   );
@@ -180,20 +180,24 @@ test('buildSelectedEntriesLore includes only explicitly checked worldbook entrie
 
   const loreWithMeta = buildSelectedEntriesLore(
     [{ name: '示例世界书', entries: Object.values(rawBook.entries) }],
-    { '示例世界书': ['101', '103'] },
+    { 示例世界书: ['101', '103'] },
     5000,
     { includeMeta: true },
   );
   assert.equal(loreWithMeta.selectedCount, 2);
-  assert.match(loreWithMeta.text, /\[元信息\] 触发: 绿灯关键词 \| 主激活词: 遗迹, 密室 \| 副激活词\(全部匹配\): 钥匙, 祭坛 \| 触发概率: 80%/);
+  assert.match(
+    loreWithMeta.text,
+    /\[元信息\] 触发: 绿灯关键词 \| 主激活词: 遗迹, 密室 \| 副激活词\(全部匹配\): 钥匙, 祭坛 \| 触发概率: 80%/,
+  );
   assert.match(loreWithMeta.text, /\[元信息\] 触发: 蓝灯常驻 \| 状态: 已禁用/);
 });
 
 test('renderPromptTemplate & buildPlannerMessages render custom prompts with placeholders', () => {
-  const rendered = renderPromptTemplate(
-    '角色={{char}} {{#if task}}任务={{task}}{{/if}} {{#if missing}}隐藏{{/if}}',
-    { char: '艾琳', task: '善良路线', missing: '' },
-  );
+  const rendered = renderPromptTemplate('角色={{char}} {{#if task}}任务={{task}}{{/if}} {{#if missing}}隐藏{{/if}}', {
+    char: '艾琳',
+    task: '善良路线',
+    missing: '',
+  });
   assert.equal(rendered, '角色=艾琳 任务=善良路线');
 
   const msgs = buildPlannerMessages({
@@ -268,9 +272,7 @@ test('CoopRunner runs multi-round task, feeds regex-extracted context & checked 
       roundCounter++;
       messages.push({ id: messages.length, name: '旅人', role: 'user', message: action });
       const reply =
-        roundCounter === 2
-          ? '<content>【事件归档】和平结局达成。</content>'
-          : '<content>双方守卫停下脚步。</content>';
+        roundCounter === 2 ? '<content>【事件归档】和平结局达成。</content>' : '<content>双方守卫停下脚步。</content>';
       messages.push({ id: messages.length, name: '叙事者', role: 'assistant', message: reply });
     },
     stopGeneration: () => {},
@@ -293,7 +295,7 @@ test('CoopRunner runs multi-round task, feeds regex-extracted context & checked 
         regexFlags: 'gs',
         regexMode: 'group1',
       },
-      selectedEntries: { '示例世界书': ['101'] },
+      selectedEntries: { 示例世界书: ['101'] },
     },
   });
 
@@ -301,7 +303,10 @@ test('CoopRunner runs multi-round task, feeds regex-extracted context & checked 
   assert.equal(res.completedRounds, 2);
   assert.equal(res.matchedStopRegex, true);
   assert.equal(res.stopped, false);
-  assert.equal(receivedPlannerMsgs.some(m => m.content.includes('<thinking>')), false);
+  assert.equal(
+    receivedPlannerMsgs.some(m => m.content.includes('<thinking>')),
+    false,
+  );
   assert.equal(receivedPlannerMsgs[0].content.includes('触发和平结局'), true);
   assert.equal(receivedPlannerMsgs[0].content.includes('无关内容'), false);
 });

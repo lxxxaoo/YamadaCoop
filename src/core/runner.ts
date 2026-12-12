@@ -207,9 +207,7 @@ export class CoopRunner {
     };
   }
 
-  async run(
-    request: RunRequest,
-  ): Promise<{
+  async run(request: RunRequest): Promise<{
     completedRounds: number;
     stopped: boolean;
     matchedStopRegex: boolean;
@@ -229,9 +227,7 @@ export class CoopRunner {
 
     const manualText = (request.manualAction ?? '').trim();
     const rawRounds = request.rounds ?? request.chatState.rounds;
-    const totalRounds = manualText
-      ? 1
-      : Math.max(1, Math.min(500, Math.round(Number(rawRounds) || 1)));
+    const totalRounds = manualText ? 1 : Math.max(1, Math.min(500, Math.round(Number(rawRounds) || 1)));
 
     const initCtxFilter = request.chatState.aiContext.contextFilter;
     if (initCtxFilter.regexEnabled && initCtxFilter.regexPattern.trim()) {
@@ -357,7 +353,9 @@ export class CoopRunner {
 
             if (!pickedDirectly) {
               if (!liveChat.autoOption.fallbackToAi) {
-                throw new Error('纯选项直选模式下未从最新角色回复匹配到任何选项，已停止任务（可在运行页勾选「未命中时回退至 AI」）。');
+                throw new Error(
+                  '纯选项直选模式下未从最新角色回复匹配到任何选项，已停止任务（可在运行页勾选「未命中时回退至 AI」）。',
+                );
               }
               this.pushLog('info', roundNum, '未匹配到选项，按配置回退至 AI 生成');
             }
@@ -369,16 +367,10 @@ export class CoopRunner {
               cachedBooks = await this.loadBooksForSelection(liveAi.selectedEntries);
               cachedBooksSig = booksSig;
             }
-            const selectedLore = buildSelectedEntriesLore(
-              cachedBooks,
-              liveAi.selectedEntries,
-              liveAi.loreBudgetChars,
-              { includeMeta: liveAi.includeLoreMeta },
-            );
-            const varsBefore = formatSelectedVariables(
-              this.host.getLatestVariables(),
-              liveAi.variablePaths,
-            );
+            const selectedLore = buildSelectedEntriesLore(cachedBooks, liveAi.selectedEntries, liveAi.loreBudgetChars, {
+              includeMeta: liveAi.includeLoreMeta,
+            });
+            const varsBefore = formatSelectedVariables(this.host.getLatestVariables(), liveAi.variablePaths);
 
             const plannerMessages = buildPlannerMessages({
               character: currentChar,
@@ -536,10 +528,7 @@ export class CoopRunner {
           }
 
           const latestVars = this.host.getLatestVariables();
-          if (
-            liveStop.variableStopExpr.trim() &&
-            evaluateVariableCondition(latestVars, liveStop.variableStopExpr)
-          ) {
+          if (liveStop.variableStopExpr.trim() && evaluateVariableCondition(latestVars, liveStop.variableStopExpr)) {
             matchedStopRegex = true;
             stopReason = '命中变量停止条件';
             break;
@@ -561,12 +550,7 @@ export class CoopRunner {
           }
         }
 
-        if (
-          i + 1 < totalRounds &&
-          liveGlobal.roundDelaySec > 0 &&
-          !this.stopRequested &&
-          !signal.aborted
-        ) {
+        if (i + 1 < totalRounds && liveGlobal.roundDelaySec > 0 && !this.stopRequested && !signal.aborted) {
           this.emit({
             phase: 'cooldown',
             currentRound: roundNum,
@@ -596,7 +580,12 @@ export class CoopRunner {
     } catch (err) {
       const stopped = this.stopRequested || signal.aborted;
       if (stopped) {
-        this.pushLog('warn', completedRounds, `已手动停止（完成 ${completedRounds}/${totalRounds} 轮）`, Date.now() - runStartedAt);
+        this.pushLog(
+          'warn',
+          completedRounds,
+          `已手动停止（完成 ${completedRounds}/${totalRounds} 轮）`,
+          Date.now() - runStartedAt,
+        );
         this.emit({
           busy: false,
           phase: 'idle',

@@ -1,6 +1,6 @@
 import { filterContextMessages } from '../core/context';
 import { extractAutoOptions } from '../core/options';
-import { CoopRunner } from '../core/runner';
+import type { CoopRunner } from '../core/runner';
 import {
   countSelectedEntries,
   DEFAULT_PROMPT_SKELETON,
@@ -29,7 +29,7 @@ import type {
 } from '../core/types';
 import { formatSelectedVariables } from '../core/variables';
 import { summarizeWorldbookEntries } from '../core/worldbook';
-import { formatDetailedError, SillyTavernHostAdapter } from '../host/sillytavern';
+import { formatDetailedError, type SillyTavernHostAdapter } from '../host/sillytavern';
 
 export type RunnerTab = 'run' | 'action' | 'logs';
 export type ConfigTab = 'engine' | 'skeleton';
@@ -72,11 +72,7 @@ function estimateTokensRough(text: string): number {
 }
 
 function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 function makeProfileId(): string {
@@ -97,8 +93,6 @@ export class YamadaCoopUI {
   private root: HTMLDivElement | null = null;
   private configContainer: HTMLDivElement | null = null;
   private isOpen = false;
-  private activeRunnerTab: RunnerTab = 'run';
-  private activeConfigTab: ConfigTab = 'engine';
   private globalSettings: GlobalSettings;
   private chatState: ChatCoopState;
   private unsubRunner: (() => void) | null = null;
@@ -1229,8 +1223,7 @@ export class YamadaCoopUI {
   // ==================== Mount Native ST Extensions Drawer ====================
 
   private mountSTExtensionConfig(): void {
-    const parent =
-      document.getElementById('extensions_settings2') ?? document.getElementById('extensions_settings');
+    const parent = document.getElementById('extensions_settings2') ?? document.getElementById('extensions_settings');
     if (!parent) return;
 
     document.getElementById(EXTENSION_DRAWER_ID)?.remove();
@@ -1643,9 +1636,7 @@ export class YamadaCoopUI {
   // ==================== State Sync & Dynamic Layout ====================
 
   private updateGlobalSettings(patch: Partial<GlobalSettings>): void {
-    this.globalSettings = this.host.writeGlobalSettings(
-      normalizeGlobalSettings({ ...this.globalSettings, ...patch }),
-    );
+    this.globalSettings = this.host.writeGlobalSettings(normalizeGlobalSettings({ ...this.globalSettings, ...patch }));
   }
 
   private updateChatState(patch: Partial<ChatCoopState>): void {
@@ -1670,10 +1661,10 @@ export class YamadaCoopUI {
     if (this.plannerPresetModeSelect) this.plannerPresetModeSelect.value = g.plannerPresetMode;
     if (this.plannerPresetNameSelect) this.plannerPresetNameSelect.value = g.plannerPresetName;
     if (this.samplingMaxTokensInput) this.samplingMaxTokensInput.value = String(g.plannerSampling.maxTokens);
-    if (this.samplingTempInput) this.samplingTempInput.value = g.plannerSampling.temperature ?? '' as any;
-    if (this.samplingTopPInput) this.samplingTopPInput.value = g.plannerSampling.topP ?? '' as any;
-    if (this.samplingFreqPenInput) this.samplingFreqPenInput.value = g.plannerSampling.frequencyPenalty ?? '' as any;
-    if (this.samplingPresPenInput) this.samplingPresPenInput.value = g.plannerSampling.presencePenalty ?? '' as any;
+    if (this.samplingTempInput) this.samplingTempInput.value = g.plannerSampling.temperature ?? ('' as any);
+    if (this.samplingTopPInput) this.samplingTopPInput.value = g.plannerSampling.topP ?? ('' as any);
+    if (this.samplingFreqPenInput) this.samplingFreqPenInput.value = g.plannerSampling.frequencyPenalty ?? ('' as any);
+    if (this.samplingPresPenInput) this.samplingPresPenInput.value = g.plannerSampling.presencePenalty ?? ('' as any);
 
     if (this.roundDelayInput) this.roundDelayInput.value = String(g.roundDelaySec);
     if (this.maxRetriesInput) this.maxRetriesInput.value = String(g.maxRetries);
@@ -1849,7 +1840,6 @@ export class YamadaCoopUI {
   }
 
   private switchRunnerTab(tab: RunnerTab): void {
-    this.activeRunnerTab = tab;
     this.root?.querySelectorAll<HTMLButtonElement>('[data-yc-rtab]').forEach(btn => {
       btn.classList.toggle('yc-active', btn.dataset.ycRtab === tab);
     });
@@ -1863,7 +1853,6 @@ export class YamadaCoopUI {
   }
 
   private switchConfigTab(tab: ConfigTab): void {
-    this.activeConfigTab = tab;
     this.configContainer?.querySelectorAll<HTMLButtonElement>('[data-yc-ctab]').forEach(btn => {
       btn.classList.toggle('yc-active', btn.dataset.ycCtab === tab);
     });
@@ -2159,9 +2148,7 @@ export class YamadaCoopUI {
     const recent = this.host.getRecentMessages(8);
     const lastAssistant = [...recent].reverse().find(m => m.role === 'assistant');
     const strategyDesc =
-      opt.selectMode === 'fixed'
-        ? `固定第 ${opt.fixedIndex} 项`
-        : SELECT_MODE_LABELS[opt.selectMode];
+      opt.selectMode === 'fixed' ? `固定第 ${opt.fixedIndex} 项` : SELECT_MODE_LABELS[opt.selectMode];
 
     if (!lastAssistant) {
       this.optPreviewBadgeEl.textContent = '无角色回复';
@@ -2356,7 +2343,7 @@ export class YamadaCoopUI {
 
   private updateTimerDisplay(): void {
     const snap = this.latestSnapshot;
-    if (!snap || !snap.startedAt) {
+    if (!snap?.startedAt) {
       this.timerEl.classList.add('yc-hidden');
       return;
     }

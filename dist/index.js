@@ -16,8 +16,7 @@ function extractTextWithRegex(text, regex, mode) {
   const matches = [];
   if (regex.global) {
     const re = new RegExp(regex.source, regex.flags);
-    let m;
-    while ((m = re.exec(text)) !== null) {
+    for (let m = re.exec(text); m !== null; m = re.exec(text)) {
       const picked = mode === "group1" && m[1] !== void 0 ? m[1] : m[0];
       if (picked) matches.push(picked);
       if (m[0].length === 0) {
@@ -120,8 +119,7 @@ function extractAutoOptions(messageText, settings) {
     return { matchedBlock: true, options: [], error: null };
   }
   const options = [];
-  let m;
-  while ((m = itemRe.exec(blockContent)) !== null) {
+  for (let m = itemRe.exec(blockContent); m !== null; m = itemRe.exec(blockContent)) {
     const picked = (m[1] !== void 0 ? m[1] : m[0]).trim();
     if (picked) {
       options.push(picked);
@@ -753,7 +751,9 @@ var CoopRunner = class {
             }
             if (!pickedDirectly) {
               if (!liveChat.autoOption.fallbackToAi) {
-                throw new Error("\u7EAF\u9009\u9879\u76F4\u9009\u6A21\u5F0F\u4E0B\u672A\u4ECE\u6700\u65B0\u89D2\u8272\u56DE\u590D\u5339\u914D\u5230\u4EFB\u4F55\u9009\u9879\uFF0C\u5DF2\u505C\u6B62\u4EFB\u52A1\uFF08\u53EF\u5728\u8FD0\u884C\u9875\u52FE\u9009\u300C\u672A\u547D\u4E2D\u65F6\u56DE\u9000\u81F3 AI\u300D\uFF09\u3002");
+                throw new Error(
+                  "\u7EAF\u9009\u9879\u76F4\u9009\u6A21\u5F0F\u4E0B\u672A\u4ECE\u6700\u65B0\u89D2\u8272\u56DE\u590D\u5339\u914D\u5230\u4EFB\u4F55\u9009\u9879\uFF0C\u5DF2\u505C\u6B62\u4EFB\u52A1\uFF08\u53EF\u5728\u8FD0\u884C\u9875\u52FE\u9009\u300C\u672A\u547D\u4E2D\u65F6\u56DE\u9000\u81F3 AI\u300D\uFF09\u3002"
+                );
               }
               this.pushLog("info", roundNum, "\u672A\u5339\u914D\u5230\u9009\u9879\uFF0C\u6309\u914D\u7F6E\u56DE\u9000\u81F3 AI \u751F\u6210");
             }
@@ -764,16 +764,10 @@ var CoopRunner = class {
               cachedBooks = await this.loadBooksForSelection(liveAi.selectedEntries);
               cachedBooksSig = booksSig;
             }
-            const selectedLore = buildSelectedEntriesLore(
-              cachedBooks,
-              liveAi.selectedEntries,
-              liveAi.loreBudgetChars,
-              { includeMeta: liveAi.includeLoreMeta }
-            );
-            const varsBefore = formatSelectedVariables(
-              this.host.getLatestVariables(),
-              liveAi.variablePaths
-            );
+            const selectedLore = buildSelectedEntriesLore(cachedBooks, liveAi.selectedEntries, liveAi.loreBudgetChars, {
+              includeMeta: liveAi.includeLoreMeta
+            });
+            const varsBefore = formatSelectedVariables(this.host.getLatestVariables(), liveAi.variablePaths);
             const plannerMessages = buildPlannerMessages({
               character: currentChar,
               filteredMessages: filtered.messages,
@@ -956,7 +950,12 @@ var CoopRunner = class {
     } catch (err) {
       const stopped = this.stopRequested || signal.aborted;
       if (stopped) {
-        this.pushLog("warn", completedRounds, `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09`, Date.now() - runStartedAt);
+        this.pushLog(
+          "warn",
+          completedRounds,
+          `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09`,
+          Date.now() - runStartedAt
+        );
         this.emit({
           busy: false,
           phase: "idle",
@@ -1196,12 +1195,7 @@ function normalizePromptSkeleton(raw) {
 function normalizePlannerSampling(raw, legacyCustom) {
   const src = raw && typeof raw === "object" ? raw : {};
   return {
-    maxTokens: clampInt(
-      src.maxTokens ?? legacyCustom?.maxTokens,
-      64,
-      32768,
-      DEFAULT_PLANNER_SAMPLING.maxTokens
-    ),
+    maxTokens: clampInt(src.maxTokens ?? legacyCustom?.maxTokens, 64, 32768, DEFAULT_PLANNER_SAMPLING.maxTokens),
     temperature: src.temperature !== void 0 ? clampOptionalFloat(src.temperature, 0, 2) : legacyCustom?.temperature !== void 0 ? clampOptionalFloat(legacyCustom.temperature, 0, 2) : DEFAULT_PLANNER_SAMPLING.temperature,
     topP: clampOptionalFloat(src.topP, 0, 1),
     frequencyPenalty: clampOptionalFloat(src.frequencyPenalty, -2, 2),
@@ -1602,7 +1596,9 @@ var SillyTavernHostAdapter = class {
           if (fallbackModel) {
             overridePayload.model = fallbackModel;
           } else {
-            throw new Error("\u8BE5 Connection Profile \u672A\u914D\u7F6E\u6A21\u578B\uFF0C\u8BF7\u5728\u9152\u9986 Connection Manager \u4E2D\u4E3A\u8BE5 Profile \u9009\u62E9\u4E00\u4E2A\u6A21\u578B\u3002");
+            throw new Error(
+              "\u8BE5 Connection Profile \u672A\u914D\u7F6E\u6A21\u578B\uFF0C\u8BF7\u5728\u9152\u9986 Connection Manager \u4E2D\u4E3A\u8BE5 Profile \u9009\u62E9\u4E00\u4E2A\u6A21\u578B\u3002"
+            );
           }
         }
         if (!useExistingPreset) {
@@ -1982,8 +1978,6 @@ var YamadaCoopUI = class {
   root = null;
   configContainer = null;
   isOpen = false;
-  activeRunnerTab = "run";
-  activeConfigTab = "engine";
   globalSettings;
   chatState;
   unsubRunner = null;
@@ -3400,9 +3394,7 @@ var YamadaCoopUI = class {
   }
   // ==================== State Sync & Dynamic Layout ====================
   updateGlobalSettings(patch) {
-    this.globalSettings = this.host.writeGlobalSettings(
-      normalizeGlobalSettings({ ...this.globalSettings, ...patch })
-    );
+    this.globalSettings = this.host.writeGlobalSettings(normalizeGlobalSettings({ ...this.globalSettings, ...patch }));
   }
   updateChatState(patch) {
     this.chatState = this.host.writeChatState(normalizeChatState({ ...this.chatState, ...patch }));
@@ -3569,7 +3561,6 @@ var YamadaCoopUI = class {
     }
   }
   switchRunnerTab(tab) {
-    this.activeRunnerTab = tab;
     this.root?.querySelectorAll("[data-yc-rtab]").forEach((btn) => {
       btn.classList.toggle("yc-active", btn.dataset.ycRtab === tab);
     });
@@ -3582,7 +3573,6 @@ var YamadaCoopUI = class {
     }
   }
   switchConfigTab(tab) {
-    this.activeConfigTab = tab;
     this.configContainer?.querySelectorAll("[data-yc-ctab]").forEach((btn) => {
       btn.classList.toggle("yc-active", btn.dataset.ycCtab === tab);
     });
@@ -4002,7 +3992,7 @@ var YamadaCoopUI = class {
   }
   updateTimerDisplay() {
     const snap = this.latestSnapshot;
-    if (!snap || !snap.startedAt) {
+    if (!snap?.startedAt) {
       this.timerEl.classList.add("yc-hidden");
       return;
     }

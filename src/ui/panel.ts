@@ -4,6 +4,7 @@ import {
   countSelectedEntries,
   DEFAULT_SYSTEM_TEMPLATE,
   DEFAULT_TURN_TEMPLATE,
+  normalizeSavedProfiles,
   resolveEffectiveRunConfig,
 } from '../core/settings';
 import type {
@@ -16,6 +17,7 @@ import type {
   RegexExtractMode,
   RegexNoMatchBehavior,
   RunnerSnapshot,
+  SavedTestProfile,
   WorldbookBindTag,
   WorldbookEntrySummary,
 } from '../core/types';
@@ -60,6 +62,7 @@ export class YamadaCoopUI {
   private activeConfigTab: ConfigTab = 'api';
   private activeRunnerTab: RunnerTab = 'task';
   private regexPreviewRaw = false;
+  private regexDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   private worldbookNames: string[] = [];
   private boundWorldbooks: BoundWorldbookInfo[] = [];
@@ -80,8 +83,10 @@ export class YamadaCoopUI {
   private runnerPaneContext!: HTMLElement;
 
   // Task tab refs
+  private savedProfileSelect!: HTMLSelectElement;
   private historyEl!: HTMLElement;
   private taskInput!: HTMLTextAreaElement;
+  private enableAiStopCheck!: HTMLInputElement;
   private stopRegexInput!: HTMLInputElement;
   private manualInput!: HTMLTextAreaElement;
   private roundsInput!: HTMLInputElement;
@@ -99,6 +104,7 @@ export class YamadaCoopUI {
   private roleFilterSelect!: HTMLSelectElement;
   private maxCharsInput!: HTMLInputElement;
   private regexEnabledCheck!: HTMLInputElement;
+  private regexAssistantOnlyCheck!: HTMLInputElement;
   private regexFieldsWrap!: HTMLElement;
   private regexPatternInput!: HTMLInputElement;
   private regexFlagsInput!: HTMLInputElement;
@@ -129,6 +135,7 @@ export class YamadaCoopUI {
   private profileWrap!: HTMLElement;
   private profileSelect!: HTMLSelectElement;
   private customApiWrap!: HTMLElement;
+  private maxTokensWrap!: HTMLElement;
   private apiUrlInput!: HTMLInputElement;
   private apiKeyInput!: HTMLInputElement;
   private apiModelInput!: HTMLInputElement;
@@ -219,18 +226,16 @@ export class YamadaCoopUI {
     );
     this.unsubscribers.push(
       this.host.onHostEvent('MESSAGE_RECEIVED', () => {
-        if (this.isOpen) {
-          this.refreshChatView();
-          this.updateRegexPreview();
-        }
+        if (!this.isOpen) return;
+        if (this.activeRunnerTab === 'task') this.refreshChatView();
+        else this.updateRegexPreview();
       }),
     );
     this.unsubscribers.push(
       this.host.onHostEvent('MESSAGE_SENT', () => {
-        if (this.isOpen) {
-          this.refreshChatView();
-          this.updateRegexPreview();
-        }
+        if (!this.isOpen) return;
+        if (this.activeRunnerTab === 'task') this.refreshChatView();
+        else this.updateRegexPreview();
       }),
     );
 
@@ -442,19 +447,20 @@ export class YamadaCoopUI {
     }
 
     const urlField = el('label', { class: 'yc-field' });
-    urlField.append(el('span', { class: 'yc-label' }, 'API 地址（OpenAI 兼容）'), this.apiUrlInput);
+    urlField.append(el('span', { class: 'yc-label' }, 'API 地址（OpenAI 兼容，需支持 CORS）'), this.apiUrlInput);
     const keyField = el('label', { class: 'yc-field' });
     keyField.append(el('span', { class: 'yc-label' }, 'API Key'), this.apiKeyInput);
     const modelField = el('label', { class: 'yc-field' });
     modelField.append(el('span', { class: 'yc-label' }, '模型名称'), this.apiModelInput);
-    const paramGrid = el('div', { class: 'yc-grid-2' });
-    const tokField = el('label', { class: 'yc-field' });
-    tokField.append(el('span', { class: 'yc-label' }, 'Max Tokens'), this.apiMaxTokensInput);
     const tempField = el('label', { class: 'yc-field' });
     tempField.append(el('span', { class: 'yc-label' }, 'Temperature'), this.apiTempInput);
-    paramGrid.append(tokField, tempField);
-    this.customApiWrap.append(urlField, keyField, modelField, paramGrid);
+    this.customApiWrap.append(urlField, keyField, modelField, tempField);
     secApi.append(this.customApiWrap);
+
+    // Shared Max Tokens (visible for BOTH Connection Profile and Custom API)
+    this.maxTokensWrap = el('label', { class: 'yc-field yc-hidden' });
+    this.maxTokensWrap.append(el('span', { class: 'yc-label' }, 'Max Tokens（建议推理模型 ≥ 2048）'), this.apiMaxTokensInput);
+    secApi.append(this.maxTokensWrap);
 
     const testRow = el('div', { class: 'yc-row-between' });
     this.testApiBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '测试当前连接');
@@ -512,6 +518,15 @@ export class YamadaCoopUI {
     showBallLabel.append(this.showBallCheck, '显示右下角悬浮按钮');
     secRun.append(showBallLabel);
 
+    // Saved profiles import / export
+    const ioRow = el('div', { class: 'yc-row-gap', style: 'margin-top:4px;' });
+    const exportBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '导出全部方案 JSON');
+    exportBtn.addEventListener('click', () => this.handleExportProfiles());
+    const importBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '导入方案 JSON');
+    importBtn.addEventListener('click', () => this.handleImportProfiles());
+    ioRow.append(exportBtn, importBtn);
+    secRun.append(ioRow);
+
     pane.append(secApi, secRun);
     return pane;
   }
@@ -556,7 +571,7 @@ export class YamadaCoopUI {
       el(
         'p',
         { class: 'yc-hint' },
-        '可用变量：{{user}} {{char}} {{task}} {{worldbook}} {{variables}} {{char_card}} {{round}} {{total_rounds}}，支持 {{#if 变量}}...{{/if}}。',
+        '可用变量：{{user}} {{char}} {{task}} {{worldbook}} {{variables}} {{ai_stop_rule}} {{char_card}} {{char_description}} {{char_personality}} {{scenario}} {{round}} {{total_rounds}}，支持 {{#if 变量}}...{{/if}}。',
       ),
     );
 
@@ -625,6 +640,19 @@ export class YamadaCoopUI {
   private buildRunnerTaskPane(): HTMLElement {
     const pane = el('div', { class: 'yc-runner-pane yc-runner-pane-task' });
 
+    // Saved Test Profiles bar (save / switch / delete)
+    const profileBar = el('div', { class: 'yc-row-gap', style: 'flex-shrink:0;' });
+    this.savedProfileSelect = el('select', { class: 'yc-select', style: 'flex:1;min-width:0;height:28px;font-size:12px;' });
+    this.savedProfileSelect.addEventListener('change', () => {
+      const id = this.savedProfileSelect.value;
+      if (id) this.applySavedProfile(id);
+    });
+    const saveProfBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button', title: '将当前任务、正则、世界书、Prompt 与 API 保存为命名方案' }, '保存方案');
+    saveProfBtn.addEventListener('click', () => this.handleSaveProfile());
+    const delProfBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button', title: '删除当前选中的方案' }, '删');
+    delProfBtn.addEventListener('click', () => this.handleDeleteProfile());
+    profileBar.append(this.savedProfileSelect, saveProfBtn, delProfBtn);
+
     const ctxBox = el('div', { class: 'yc-context-box' });
     const boxHead = el('div', { class: 'yc-box-head' });
     boxHead.append(el('span', undefined, '最近对话速览'));
@@ -674,11 +702,16 @@ export class YamadaCoopUI {
     }
     taskMetaRow.append(roundsWrap, chips);
 
+    const aiStopLabel = el('label', { class: 'yc-check' });
+    this.enableAiStopCheck = el('input', { type: 'checkbox' });
+    this.enableAiStopCheck.addEventListener('change', () => this.saveGlobalFromForm());
+    aiStopLabel.append(this.enableAiStopCheck, '允许 AI 主动判定停止（输出 [YAMADA_STOP: 原因]）');
+
     const stopField = el('label', { class: 'yc-field' });
     this.stopRegexInput = el('input', {
       class: 'yc-input',
       type: 'text',
-      placeholder: '可选停止条件正则（角色回复命中即停，如：往事归档|终局）',
+      placeholder: '可选硬停止正则（匹配提取后回复，如：往事归档|终局）',
     });
     this.stopRegexInput.addEventListener('change', () => this.saveChatFromForm());
     stopField.append(this.stopRegexInput);
@@ -712,8 +745,8 @@ export class YamadaCoopUI {
     btnGroup.append(this.dryRunBtn, this.stopBtn, this.runBtn);
     actionRow.append(this.statusBar, btnGroup);
 
-    controls.append(taskField, taskMetaRow, stopField, this.manualInput, actionRow);
-    pane.append(ctxBox, controls);
+    controls.append(taskField, taskMetaRow, aiStopLabel, stopField, this.manualInput, actionRow);
+    pane.append(profileBar, ctxBox, controls);
     return pane;
   }
 
@@ -773,6 +806,15 @@ export class YamadaCoopUI {
     secRegex.append(regexToggle);
 
     this.regexFieldsWrap = el('div', { class: 'yc-field yc-hidden', style: 'gap:8px;' });
+
+    const scopeOnlyLabel = el('label', { class: 'yc-check' });
+    this.regexAssistantOnlyCheck = el('input', { type: 'checkbox' });
+    this.regexAssistantOnlyCheck.addEventListener('change', () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    scopeOnlyLabel.append(this.regexAssistantOnlyCheck, '仅对角色回复 (assistant) 应用正则（避免误删玩家发言）');
+
     const patField = el('label', { class: 'yc-field' });
     patField.append(el('span', { class: 'yc-label' }, '正则表达式（例如：<content>([\\s\\S]*?)</content>）'));
     this.regexPatternInput = el('input', {
@@ -780,20 +822,21 @@ export class YamadaCoopUI {
       type: 'text',
       placeholder: '<content>([\\s\\S]*?)</content>',
     });
-    this.regexPatternInput.addEventListener('input', () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
+    const onRegexInputDebounced = () => {
+      if (this.regexDebounceTimer) clearTimeout(this.regexDebounceTimer);
+      this.regexDebounceTimer = setTimeout(() => {
+        this.saveGlobalFromForm();
+        this.updateRegexPreview();
+      }, 250);
+    };
+    this.regexPatternInput.addEventListener('input', onRegexInputDebounced);
     patField.append(this.regexPatternInput);
 
     const regexGrid = el('div', { class: 'yc-grid-2' });
     const flagsField = el('label', { class: 'yc-field' });
     flagsField.append(el('span', { class: 'yc-label' }, 'Flags'));
     this.regexFlagsInput = el('input', { class: 'yc-input', type: 'text', placeholder: 'gs' });
-    this.regexFlagsInput.addEventListener('input', () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
+    this.regexFlagsInput.addEventListener('input', onRegexInputDebounced);
     flagsField.append(this.regexFlagsInput);
 
     const modeField = el('label', { class: 'yc-field' });
@@ -822,7 +865,7 @@ export class YamadaCoopUI {
       this.updateRegexPreview();
     });
     noMatchField.append(this.regexNoMatchSelect);
-    this.regexFieldsWrap.append(patField, regexGrid, noMatchField);
+    this.regexFieldsWrap.append(scopeOnlyLabel, patField, regexGrid, noMatchField);
     secRegex.append(this.regexFieldsWrap);
 
     // Live Preview Box right underneath regex config!
@@ -871,7 +914,12 @@ export class YamadaCoopUI {
     selectAllBtn.addEventListener('click', () => this.batchToggleFilteredEntries(true));
     const clearBookBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '清空本书');
     clearBookBtn.addEventListener('click', () => this.batchToggleFilteredEntries(false));
-    bookRow.append(this.bookSelect, selectAllBtn, clearBookBtn);
+    const clearAllBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button', title: '清空所有世界书的勾选条目' }, '清空全部');
+    clearAllBtn.addEventListener('click', () => {
+      this.writeActiveEntriesMap({});
+      this.renderEntryList();
+    });
+    bookRow.append(this.bookSelect, selectAllBtn, clearBookBtn, clearAllBtn);
     secEntries.append(bookRow);
 
     this.entrySearchInput = el('input', {
@@ -1053,13 +1101,16 @@ export class YamadaCoopUI {
     // Runner Task fields
     this.taskInput.value = c.task;
     this.roundsInput.value = String(eff.rounds);
+    this.enableAiStopCheck.checked = g.enableAiStop;
     this.stopRegexInput.value = c.stopRegex;
+    this.renderSavedProfilesSelect();
 
     // Runner Context fields
     this.historyWindowInput.value = String(g.contextFilter.historyWindow);
     this.roleFilterSelect.value = g.contextFilter.roleFilter;
     this.maxCharsInput.value = String(g.contextFilter.maxCharsPerMessage);
     this.regexEnabledCheck.checked = g.contextFilter.regexEnabled;
+    this.regexAssistantOnlyCheck.checked = g.contextFilter.regexApplyScope === 'assistant_only';
     this.regexPatternInput.value = g.contextFilter.regexPattern;
     this.regexFlagsInput.value = g.contextFilter.regexFlags;
     this.regexModeSelect.value = g.contextFilter.regexMode;
@@ -1104,12 +1155,14 @@ export class YamadaCoopUI {
   private toggleApiModeSections(mode: PlannerApiMode): void {
     this.profileWrap?.classList.toggle('yc-hidden', mode !== 'profile');
     this.customApiWrap?.classList.toggle('yc-hidden', mode !== 'custom');
+    this.maxTokensWrap?.classList.toggle('yc-hidden', mode === 'tavern');
   }
 
   private saveGlobalFromForm(): void {
     const next: GlobalSettings = {
       ...this.globalSettings,
       enabled: this.enabledMasterCheck ? this.enabledMasterCheck.checked : this.globalSettings.enabled,
+      enableAiStop: this.enableAiStopCheck ? this.enableAiStopCheck.checked : this.globalSettings.enableAiStop,
       loreBudgetChars: Number(this.loreBudgetInput.value) || 12000,
       variablePaths: this.variablePathsInput.value,
       variableStopExpr: this.variableStopInput.value,
@@ -1119,6 +1172,7 @@ export class YamadaCoopUI {
         roleFilter: this.roleFilterSelect.value as ContextRoleFilter,
         maxCharsPerMessage: Number(this.maxCharsInput.value) || 0,
         regexEnabled: this.regexEnabledCheck.checked,
+        regexApplyScope: this.regexAssistantOnlyCheck.checked ? 'assistant_only' : 'all',
         regexPattern: this.regexPatternInput.value,
         regexFlags: this.regexFlagsInput.value || 'gs',
         regexMode: this.regexModeSelect.value as RegexExtractMode,
@@ -1311,7 +1365,13 @@ export class YamadaCoopUI {
 
     const totalSelected = countSelectedEntries(map);
     const scope = this.chatState.useCustomEntries ? '本聊天独立配置' : '全局默认配置';
-    this.entryCountHint.textContent = `已勾选 ${totalSelected} 条世界书条目（${scope}）；仅作为测试 AI 可见资料，不改角色卡绑定。`;
+    const breakdown = Object.entries(map)
+      .filter(([, ids]) => ids.length > 0)
+      .map(([book, ids]) => `${book}(${ids.length})`)
+      .join('、');
+    this.entryCountHint.textContent = breakdown
+      ? `已勾选 ${totalSelected} 条（${scope}）：${breakdown}`
+      : `已勾选 0 条（${scope}）；仅作为测试 AI 可见资料，不改角色卡绑定。`;
   }
 
   private async handleTestApi(): Promise<void> {
@@ -1341,7 +1401,9 @@ export class YamadaCoopUI {
       : '未打开角色或群聊';
 
     const raw = this.host.getRecentMessages(this.globalSettings.contextFilter.historyWindow);
-    const list = raw.filter(m => !m.isHidden && m.message.trim());
+    const list = this.globalSettings.contextFilter.regexEnabled
+      ? filterContextMessages(raw, this.globalSettings.contextFilter).messages
+      : raw.filter(m => !m.isHidden && m.message.trim());
     this.renderMessages(list);
   }
 
@@ -1467,11 +1529,169 @@ export class YamadaCoopUI {
         rounds,
         globalSettings: this.globalSettings,
         chatState: this.chatState,
+        getLatestConfig: () => ({
+          globalSettings: this.globalSettings,
+          chatState: this.chatState,
+        }),
       });
       this.refreshChatView();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       notifyToast(msg, 'error');
     }
+  }
+
+  // ==================== Saved Test Profiles ====================
+  private renderSavedProfilesSelect(): void {
+    if (!this.savedProfileSelect) return;
+    this.savedProfileSelect.innerHTML = '';
+    this.savedProfileSelect.append(el('option', { value: '' }, '已保存方案（选择即可切换）…'));
+    for (const p of this.globalSettings.savedProfiles) {
+      this.savedProfileSelect.append(el('option', { value: p.id }, `${p.name} (${p.rounds}轮)`));
+    }
+    const valid = this.globalSettings.savedProfiles.some(p => p.id === this.globalSettings.activeProfileId);
+    this.savedProfileSelect.value = valid ? this.globalSettings.activeProfileId : '';
+  }
+
+  private handleSaveProfile(): void {
+    this.saveChatFromForm();
+    this.saveGlobalFromForm();
+
+    const current = this.globalSettings.savedProfiles.find(
+      p => p.id === this.globalSettings.activeProfileId,
+    );
+    const defaultName = current?.name || `测试方案 ${this.globalSettings.savedProfiles.length + 1}`;
+    const inputName = window.prompt('输入方案名称（同名将覆盖已有方案）：', defaultName);
+    if (!inputName || !inputName.trim()) return;
+    const name = inputName.trim();
+
+    const eff = resolveEffectiveRunConfig(this.globalSettings, this.chatState);
+    const existing = this.globalSettings.savedProfiles.find(p => p.name === name);
+    const id = existing?.id || `prof_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+    const snapshot: SavedTestProfile = {
+      id,
+      name,
+      task: eff.task,
+      rounds: Math.max(1, Math.min(500, Math.round(Number(this.roundsInput.value) || eff.rounds))),
+      stopRegex: eff.stopRegex,
+      enableAiStop: this.globalSettings.enableAiStop,
+      contextFilter: { ...this.globalSettings.contextFilter },
+      selectedEntries: JSON.parse(JSON.stringify(eff.selectedEntries)),
+      variablePaths: this.globalSettings.variablePaths,
+      variableStopExpr: this.globalSettings.variableStopExpr,
+      stallLimitRounds: this.globalSettings.stallLimitRounds,
+      promptTemplates: { ...this.globalSettings.promptTemplates },
+      plannerApiMode: this.globalSettings.plannerApiMode,
+      connectionProfileId: this.globalSettings.connectionProfileId,
+      replyPreset: this.globalSettings.replyPreset,
+    };
+
+    const nextProfiles = existing
+      ? this.globalSettings.savedProfiles.map(p => (p.id === id ? snapshot : p))
+      : [...this.globalSettings.savedProfiles, snapshot];
+
+    this.globalSettings = this.host.writeGlobalSettings({
+      ...this.globalSettings,
+      savedProfiles: nextProfiles,
+      activeProfileId: id,
+    });
+    this.renderSavedProfilesSelect();
+    notifyToast(`已保存方案「${name}」`, 'success');
+  }
+
+  private applySavedProfile(id: string): void {
+    const profile = this.globalSettings.savedProfiles.find(p => p.id === id);
+    if (!profile) return;
+
+    this.globalSettings = this.host.writeGlobalSettings({
+      ...this.globalSettings,
+      activeProfileId: profile.id,
+      enableAiStop: profile.enableAiStop,
+      contextFilter: { ...profile.contextFilter },
+      selectedEntries: JSON.parse(JSON.stringify(profile.selectedEntries)),
+      variablePaths: profile.variablePaths,
+      variableStopExpr: profile.variableStopExpr,
+      stallLimitRounds: profile.stallLimitRounds,
+      promptTemplates: { ...profile.promptTemplates },
+      plannerApiMode: profile.plannerApiMode,
+      connectionProfileId: profile.connectionProfileId,
+      replyPreset: profile.replyPreset,
+    });
+
+    this.chatState = this.host.writeChatState({
+      ...this.chatState,
+      task: profile.task,
+      rounds: profile.rounds,
+      stopRegex: profile.stopRegex,
+      useCustomEntries: false,
+    });
+
+    this.syncSettingsToForm();
+    this.refreshChatView();
+    this.updateRegexPreview();
+    notifyToast(`已切换方案「${profile.name}」`, 'info');
+  }
+
+  private handleDeleteProfile(): void {
+    const id = this.savedProfileSelect.value;
+    if (!id) return;
+    const target = this.globalSettings.savedProfiles.find(p => p.id === id);
+    if (!target) return;
+    if (!window.confirm(`确定删除方案「${target.name}」吗？`)) return;
+
+    this.globalSettings = this.host.writeGlobalSettings({
+      ...this.globalSettings,
+      savedProfiles: this.globalSettings.savedProfiles.filter(p => p.id !== id),
+      activeProfileId: '',
+    });
+    this.renderSavedProfilesSelect();
+    notifyToast(`已删除方案「${target.name}」`, 'info');
+  }
+
+  private handleExportProfiles(): void {
+    const json = JSON.stringify(
+      { format: 'yamada-coop-profiles', version: 1, profiles: this.globalSettings.savedProfiles },
+      null,
+      2,
+    );
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'yamada-coop-profiles.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  private handleImportProfiles(): void {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        const incoming = normalizeSavedProfiles(Array.isArray(parsed) ? parsed : parsed?.profiles);
+        if (incoming.length === 0) {
+          notifyToast('文件中没有有效的测试方案', 'error');
+          return;
+        }
+        const byName = new Map(this.globalSettings.savedProfiles.map(p => [p.name, p]));
+        for (const item of incoming) {
+          byName.set(item.name, item);
+        }
+        this.globalSettings = this.host.writeGlobalSettings({
+          ...this.globalSettings,
+          savedProfiles: [...byName.values()],
+        });
+        this.renderSavedProfilesSelect();
+        notifyToast(`已导入 ${incoming.length} 个测试方案`, 'success');
+      } catch (err) {
+        notifyToast(`导入失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    });
+    input.click();
   }
 }

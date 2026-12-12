@@ -5,14 +5,19 @@ import type {
   GlobalSettings,
   PlannerApiMode,
   PromptTemplateSettings,
+  RegexApplyScope,
   RegexExtractMode,
   RegexNoMatchBehavior,
+  SavedTestProfile,
   SelectedEntriesMap,
 } from './types';
 
 export const DEFAULT_SYSTEM_TEMPLATE = `你是自动化测试与代玩助手，现在只扮演玩家「{{user}}」，不要代替「{{char}}」或任何 NPC 行动、说话或决定结果。
 请严格遵循本次任务目标，结合当前剧情与可见资料，输出自然、具体的下一步玩家行动，推动剧情向前发展。
 输出要求：只输出将要直接发送给角色的一段玩家行动正文；不要写解释、不要加“玩家：”或角色名前缀、不要输出思考过程。
+{{#if ai_stop_rule}}
+{{ai_stop_rule}}
+{{/if}}
 
 {{#if task}}
 【本次任务】
@@ -38,6 +43,7 @@ export const DEFAULT_CONTEXT_FILTER: ContextFilterSettings = {
   roleFilter: 'all',
   maxCharsPerMessage: 0,
   regexEnabled: false,
+  regexApplyScope: 'assistant_only',
   regexPattern: '',
   regexFlags: 'gs',
   regexMode: 'group1',
@@ -58,7 +64,7 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
     apiUrl: '',
     apiKey: '',
     model: '',
-    maxTokens: 1024,
+    maxTokens: 2048,
     temperature: 0.7,
   },
   replyPreset: 'in_use',
@@ -67,6 +73,7 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   waitForMvu: true,
   mvuWaitTimeoutSec: 45,
   maxRetries: 1,
+  enableAiStop: true,
   variablePaths: '',
   variableStopExpr: '',
   stallLimitRounds: 0,
@@ -76,6 +83,8 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   contextFilter: { ...DEFAULT_CONTEXT_FILTER },
   promptTemplates: { ...DEFAULT_PROMPT_TEMPLATES },
   selectedEntries: {},
+  savedProfiles: [],
+  activeProfileId: '',
   showFloatingBall: true,
   ballBottom: 24,
   ballRight: 20,
@@ -91,6 +100,7 @@ export const DEFAULT_CHAT_STATE: ChatCoopState = {
 
 const VALID_MODES = new Set<string>(['tavern', 'profile', 'custom']);
 const VALID_ROLES = new Set<string>(['all', 'dialog', 'assistant_only']);
+const VALID_REGEX_SCOPES = new Set<string>(['assistant_only', 'all']);
 const VALID_REGEX_MODES = new Set<string>(['full_match', 'group1']);
 const VALID_NO_MATCH = new Set<string>(['fallback_original', 'skip_message']);
 
@@ -140,6 +150,9 @@ export function normalizeContextFilter(raw: Partial<ContextFilterSettings> | nul
       : DEFAULT_CONTEXT_FILTER.roleFilter,
     maxCharsPerMessage: clampInt(src.maxCharsPerMessage, 0, 50000, DEFAULT_CONTEXT_FILTER.maxCharsPerMessage),
     regexEnabled: Boolean(src.regexEnabled),
+    regexApplyScope: VALID_REGEX_SCOPES.has(String(src.regexApplyScope))
+      ? (src.regexApplyScope as RegexApplyScope)
+      : DEFAULT_CONTEXT_FILTER.regexApplyScope,
     regexPattern: typeof src.regexPattern === 'string' ? src.regexPattern : '',
     regexFlags: cleanFlags || 'gs',
     regexMode: VALID_REGEX_MODES.has(String(src.regexMode))
@@ -169,6 +182,41 @@ export function normalizePromptTemplates(raw: Partial<PromptTemplateSettings> | 
   };
 }
 
+export function normalizeSavedProfiles(raw: unknown): SavedTestProfile[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: SavedTestProfile[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const p = item as Partial<SavedTestProfile>;
+    const id = typeof p.id === 'string' && p.id.trim() ? p.id.trim() : '';
+    const name = typeof p.name === 'string' && p.name.trim() ? p.name.trim() : '';
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name,
+      task: typeof p.task === 'string' ? p.task : '',
+      rounds: clampInt(p.rounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
+      stopRegex: typeof p.stopRegex === 'string' ? p.stopRegex : '',
+      enableAiStop: typeof p.enableAiStop === 'boolean' ? p.enableAiStop : true,
+      contextFilter: normalizeContextFilter(p.contextFilter),
+      selectedEntries: normalizeSelectedEntries(p.selectedEntries),
+      variablePaths: typeof p.variablePaths === 'string' ? p.variablePaths : '',
+      variableStopExpr: typeof p.variableStopExpr === 'string' ? p.variableStopExpr : '',
+      stallLimitRounds: clampInt(p.stallLimitRounds, 0, 50, 0),
+      promptTemplates: normalizePromptTemplates(p.promptTemplates),
+      plannerApiMode:
+        typeof p.plannerApiMode === 'string' && VALID_MODES.has(p.plannerApiMode)
+          ? (p.plannerApiMode as PlannerApiMode)
+          : DEFAULT_GLOBAL_SETTINGS.plannerApiMode,
+      connectionProfileId: typeof p.connectionProfileId === 'string' ? p.connectionProfileId.trim() : '',
+      replyPreset: typeof p.replyPreset === 'string' && p.replyPreset.trim() ? p.replyPreset.trim() : 'in_use',
+    });
+  }
+  return out;
+}
+
 export function normalizeGlobalSettings(raw: Partial<GlobalSettings> | null | undefined): GlobalSettings {
   const src = raw && typeof raw === 'object' ? raw : {};
   const custom: Partial<GlobalSettings['customApi']> =
@@ -196,6 +244,7 @@ export function normalizeGlobalSettings(raw: Partial<GlobalSettings> | null | un
     waitForMvu: typeof src.waitForMvu === 'boolean' ? src.waitForMvu : DEFAULT_GLOBAL_SETTINGS.waitForMvu,
     mvuWaitTimeoutSec: clampInt(src.mvuWaitTimeoutSec, 5, 180, DEFAULT_GLOBAL_SETTINGS.mvuWaitTimeoutSec),
     maxRetries: clampInt(src.maxRetries, 0, 3, DEFAULT_GLOBAL_SETTINGS.maxRetries),
+    enableAiStop: typeof src.enableAiStop === 'boolean' ? src.enableAiStop : DEFAULT_GLOBAL_SETTINGS.enableAiStop,
     variablePaths: typeof src.variablePaths === 'string' ? src.variablePaths : '',
     variableStopExpr: typeof src.variableStopExpr === 'string' ? src.variableStopExpr : '',
     stallLimitRounds: clampInt(src.stallLimitRounds, 0, 50, DEFAULT_GLOBAL_SETTINGS.stallLimitRounds),
@@ -205,6 +254,8 @@ export function normalizeGlobalSettings(raw: Partial<GlobalSettings> | null | un
     contextFilter: normalizeContextFilter(src.contextFilter),
     promptTemplates: normalizePromptTemplates(src.promptTemplates),
     selectedEntries: normalizeSelectedEntries(src.selectedEntries),
+    savedProfiles: normalizeSavedProfiles(src.savedProfiles),
+    activeProfileId: typeof src.activeProfileId === 'string' ? src.activeProfileId.trim() : '',
     showFloatingBall: typeof src.showFloatingBall === 'boolean'
       ? src.showFloatingBall
       : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,

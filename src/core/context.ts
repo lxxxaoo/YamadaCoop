@@ -88,12 +88,15 @@ export function filterContextMessages(
     }
 
     if (filter.regexEnabled && compiled.regex) {
-      const extracted = extractTextWithRegex(text, compiled.regex, filter.regexMode);
-      if (extracted !== null) {
-        text = extracted;
-      } else if (filter.regexNoMatch === 'skip_message') {
-        skippedCount++;
-        continue;
+      const shouldApply = filter.regexApplyScope === 'all' || msg.role === 'assistant';
+      if (shouldApply) {
+        const extracted = extractTextWithRegex(text, compiled.regex, filter.regexMode);
+        if (extracted !== null) {
+          text = extracted;
+        } else if (filter.regexNoMatch === 'skip_message') {
+          skippedCount++;
+          continue;
+        }
       }
     }
 

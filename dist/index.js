@@ -58,12 +58,15 @@ function filterContextMessages(rawMessages, filter) {
       continue;
     }
     if (filter.regexEnabled && compiled.regex) {
-      const extracted = extractTextWithRegex(text, compiled.regex, filter.regexMode);
-      if (extracted !== null) {
-        text = extracted;
-      } else if (filter.regexNoMatch === "skip_message") {
-        skippedCount++;
-        continue;
+      const shouldApply = filter.regexApplyScope === "all" || msg.role === "assistant";
+      if (shouldApply) {
+        const extracted = extractTextWithRegex(text, compiled.regex, filter.regexMode);
+        if (extracted !== null) {
+          text = extracted;
+        } else if (filter.regexNoMatch === "skip_message") {
+          skippedCount++;
+          continue;
+        }
       }
     }
     if (filter.maxCharsPerMessage > 0 && text.length > filter.maxCharsPerMessage) {
@@ -82,6 +85,7 @@ function filterContextMessages(rawMessages, filter) {
 }
 
 // src/core/planner.ts
+var AI_STOP_RULE_TEXT = "\u505C\u6B62\u5224\u5B9A\uFF1A\u5F53\u4F60\u786E\u8BA4\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\u5DF2\u8FBE\u6210\u3001\u76EE\u6807\u4E8B\u4EF6\u5206\u652F\u5DF2\u7ED3\u675F\uFF0C\u6216\u5267\u60C5\u5DF2\u660E\u786E\u65E0\u6CD5\u7EE7\u7EED\u63A8\u8FDB\u65F6\uFF0C\u8BF7\u4E0D\u8981\u8F93\u51FA\u73A9\u5BB6\u884C\u52A8\uFF0C\u53EA\u8F93\u51FA [YAMADA_STOP: \u7B80\u77ED\u539F\u56E0] \u5373\u53EF\u81EA\u52A8\u7ED3\u675F\u4EFB\u52A1\u3002";
 function renderPromptTemplate(template, vars) {
   let out = template.replace(
     /\{\{#if\s+([a-zA-Z0-9_]+)\s*\}\}([\s\S]*?)\{\{\/if\}\}/g,
@@ -107,7 +111,17 @@ ${character.scenario.trim()}`);
   return parts.join("\n\n");
 }
 function buildPlannerMessages(input) {
-  const { character, filteredMessages, task, loreText, variablesText = "", round, totalRounds, templates } = input;
+  const {
+    character,
+    filteredMessages,
+    task,
+    loreText,
+    variablesText = "",
+    enableAiStop = true,
+    round,
+    totalRounds,
+    templates
+  } = input;
   const userName = character.userName || "\u73A9\u5BB6";
   const charName = character.characterName || "\u89D2\u8272";
   const charCard = templates.includeCharCard ? buildCharacterCardSummary(character) : "";
@@ -117,6 +131,7 @@ function buildPlannerMessages(input) {
     task: task.trim(),
     worldbook: loreText.trim(),
     variables: variablesText.trim(),
+    ai_stop_rule: enableAiStop ? AI_STOP_RULE_TEXT : "",
     char_card: charCard,
     char_description: character.description.trim(),
     char_personality: character.personality.trim(),
@@ -124,7 +139,12 @@ function buildPlannerMessages(input) {
     round: String(round),
     total_rounds: String(totalRounds)
   };
-  const systemText = renderPromptTemplate(templates.systemTemplate, vars);
+  let systemText = renderPromptTemplate(templates.systemTemplate, vars);
+  if (enableAiStop && !templates.systemTemplate.includes("ai_stop_rule")) {
+    systemText = systemText ? `${systemText}
+
+${AI_STOP_RULE_TEXT}` : AI_STOP_RULE_TEXT;
+  }
   const turnText = renderPromptTemplate(templates.turnTemplate, vars);
   const messages = [];
   if (systemText) {
@@ -139,6 +159,17 @@ function buildPlannerMessages(input) {
     messages.push({ role: "user", content: turnText });
   }
   return messages;
+}
+function parseAiStopSignal(raw) {
+  const cleaned = String(raw ?? "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  const match = cleaned.match(/\[\s*YAMADA_STOP(?:\s*[:：]\s*([^\]]*))?\s*\]/i);
+  if (!match) {
+    return { shouldStop: false, reason: "" };
+  }
+  return {
+    shouldStop: true,
+    reason: (match[1] ?? "").trim() || "AI \u5224\u5B9A\u4EFB\u52A1\u5DF2\u5B8C\u6210"
+  };
 }
 function sanitizePlannedAction(raw, userName = "") {
   let text = String(raw ?? "").trim();
@@ -156,6 +187,9 @@ function sanitizePlannedAction(raw, userName = "") {
 var DEFAULT_SYSTEM_TEMPLATE = `\u4F60\u662F\u81EA\u52A8\u5316\u6D4B\u8BD5\u4E0E\u4EE3\u73A9\u52A9\u624B\uFF0C\u73B0\u5728\u53EA\u626E\u6F14\u73A9\u5BB6\u300C{{user}}\u300D\uFF0C\u4E0D\u8981\u4EE3\u66FF\u300C{{char}}\u300D\u6216\u4EFB\u4F55 NPC \u884C\u52A8\u3001\u8BF4\u8BDD\u6216\u51B3\u5B9A\u7ED3\u679C\u3002
 \u8BF7\u4E25\u683C\u9075\u5FAA\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\uFF0C\u7ED3\u5408\u5F53\u524D\u5267\u60C5\u4E0E\u53EF\u89C1\u8D44\u6599\uFF0C\u8F93\u51FA\u81EA\u7136\u3001\u5177\u4F53\u7684\u4E0B\u4E00\u6B65\u73A9\u5BB6\u884C\u52A8\uFF0C\u63A8\u52A8\u5267\u60C5\u5411\u524D\u53D1\u5C55\u3002
 \u8F93\u51FA\u8981\u6C42\uFF1A\u53EA\u8F93\u51FA\u5C06\u8981\u76F4\u63A5\u53D1\u9001\u7ED9\u89D2\u8272\u7684\u4E00\u6BB5\u73A9\u5BB6\u884C\u52A8\u6B63\u6587\uFF1B\u4E0D\u8981\u5199\u89E3\u91CA\u3001\u4E0D\u8981\u52A0\u201C\u73A9\u5BB6\uFF1A\u201D\u6216\u89D2\u8272\u540D\u524D\u7F00\u3001\u4E0D\u8981\u8F93\u51FA\u601D\u8003\u8FC7\u7A0B\u3002
+{{#if ai_stop_rule}}
+{{ai_stop_rule}}
+{{/if}}
 
 {{#if task}}
 \u3010\u672C\u6B21\u4EFB\u52A1\u3011
@@ -179,6 +213,7 @@ var DEFAULT_CONTEXT_FILTER = {
   roleFilter: "all",
   maxCharsPerMessage: 0,
   regexEnabled: false,
+  regexApplyScope: "assistant_only",
   regexPattern: "",
   regexFlags: "gs",
   regexMode: "group1",
@@ -197,7 +232,7 @@ var DEFAULT_GLOBAL_SETTINGS = {
     apiUrl: "",
     apiKey: "",
     model: "",
-    maxTokens: 1024,
+    maxTokens: 2048,
     temperature: 0.7
   },
   replyPreset: "in_use",
@@ -206,6 +241,7 @@ var DEFAULT_GLOBAL_SETTINGS = {
   waitForMvu: true,
   mvuWaitTimeoutSec: 45,
   maxRetries: 1,
+  enableAiStop: true,
   variablePaths: "",
   variableStopExpr: "",
   stallLimitRounds: 0,
@@ -215,6 +251,8 @@ var DEFAULT_GLOBAL_SETTINGS = {
   contextFilter: { ...DEFAULT_CONTEXT_FILTER },
   promptTemplates: { ...DEFAULT_PROMPT_TEMPLATES },
   selectedEntries: {},
+  savedProfiles: [],
+  activeProfileId: "",
   showFloatingBall: true,
   ballBottom: 24,
   ballRight: 20
@@ -228,6 +266,7 @@ var DEFAULT_CHAT_STATE = {
 };
 var VALID_MODES = /* @__PURE__ */ new Set(["tavern", "profile", "custom"]);
 var VALID_ROLES = /* @__PURE__ */ new Set(["all", "dialog", "assistant_only"]);
+var VALID_REGEX_SCOPES = /* @__PURE__ */ new Set(["assistant_only", "all"]);
 var VALID_REGEX_MODES = /* @__PURE__ */ new Set(["full_match", "group1"]);
 var VALID_NO_MATCH = /* @__PURE__ */ new Set(["fallback_original", "skip_message"]);
 function clampInt(value, min, max, fallback) {
@@ -270,6 +309,7 @@ function normalizeContextFilter(raw) {
     roleFilter: VALID_ROLES.has(String(src.roleFilter)) ? src.roleFilter : DEFAULT_CONTEXT_FILTER.roleFilter,
     maxCharsPerMessage: clampInt(src.maxCharsPerMessage, 0, 5e4, DEFAULT_CONTEXT_FILTER.maxCharsPerMessage),
     regexEnabled: Boolean(src.regexEnabled),
+    regexApplyScope: VALID_REGEX_SCOPES.has(String(src.regexApplyScope)) ? src.regexApplyScope : DEFAULT_CONTEXT_FILTER.regexApplyScope,
     regexPattern: typeof src.regexPattern === "string" ? src.regexPattern : "",
     regexFlags: cleanFlags || "gs",
     regexMode: VALID_REGEX_MODES.has(String(src.regexMode)) ? src.regexMode : DEFAULT_CONTEXT_FILTER.regexMode,
@@ -283,6 +323,37 @@ function normalizePromptTemplates(raw) {
     turnTemplate: typeof src.turnTemplate === "string" && src.turnTemplate.trim() ? src.turnTemplate : DEFAULT_TURN_TEMPLATE,
     includeCharCard: typeof src.includeCharCard === "boolean" ? src.includeCharCard : DEFAULT_PROMPT_TEMPLATES.includeCharCard
   };
+}
+function normalizeSavedProfiles(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const p = item;
+    const id = typeof p.id === "string" && p.id.trim() ? p.id.trim() : "";
+    const name = typeof p.name === "string" && p.name.trim() ? p.name.trim() : "";
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name,
+      task: typeof p.task === "string" ? p.task : "",
+      rounds: clampInt(p.rounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
+      stopRegex: typeof p.stopRegex === "string" ? p.stopRegex : "",
+      enableAiStop: typeof p.enableAiStop === "boolean" ? p.enableAiStop : true,
+      contextFilter: normalizeContextFilter(p.contextFilter),
+      selectedEntries: normalizeSelectedEntries(p.selectedEntries),
+      variablePaths: typeof p.variablePaths === "string" ? p.variablePaths : "",
+      variableStopExpr: typeof p.variableStopExpr === "string" ? p.variableStopExpr : "",
+      stallLimitRounds: clampInt(p.stallLimitRounds, 0, 50, 0),
+      promptTemplates: normalizePromptTemplates(p.promptTemplates),
+      plannerApiMode: typeof p.plannerApiMode === "string" && VALID_MODES.has(p.plannerApiMode) ? p.plannerApiMode : DEFAULT_GLOBAL_SETTINGS.plannerApiMode,
+      connectionProfileId: typeof p.connectionProfileId === "string" ? p.connectionProfileId.trim() : "",
+      replyPreset: typeof p.replyPreset === "string" && p.replyPreset.trim() ? p.replyPreset.trim() : "in_use"
+    });
+  }
+  return out;
 }
 function normalizeGlobalSettings(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
@@ -305,6 +376,7 @@ function normalizeGlobalSettings(raw) {
     waitForMvu: typeof src.waitForMvu === "boolean" ? src.waitForMvu : DEFAULT_GLOBAL_SETTINGS.waitForMvu,
     mvuWaitTimeoutSec: clampInt(src.mvuWaitTimeoutSec, 5, 180, DEFAULT_GLOBAL_SETTINGS.mvuWaitTimeoutSec),
     maxRetries: clampInt(src.maxRetries, 0, 3, DEFAULT_GLOBAL_SETTINGS.maxRetries),
+    enableAiStop: typeof src.enableAiStop === "boolean" ? src.enableAiStop : DEFAULT_GLOBAL_SETTINGS.enableAiStop,
     variablePaths: typeof src.variablePaths === "string" ? src.variablePaths : "",
     variableStopExpr: typeof src.variableStopExpr === "string" ? src.variableStopExpr : "",
     stallLimitRounds: clampInt(src.stallLimitRounds, 0, 50, DEFAULT_GLOBAL_SETTINGS.stallLimitRounds),
@@ -314,6 +386,8 @@ function normalizeGlobalSettings(raw) {
     contextFilter: normalizeContextFilter(src.contextFilter),
     promptTemplates: normalizePromptTemplates(src.promptTemplates),
     selectedEntries: normalizeSelectedEntries(src.selectedEntries),
+    savedProfiles: normalizeSavedProfiles(src.savedProfiles),
+    activeProfileId: typeof src.activeProfileId === "string" ? src.activeProfileId.trim() : "",
     showFloatingBall: typeof src.showFloatingBall === "boolean" ? src.showFloatingBall : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,
     ballBottom: clampInt(src.ballBottom, 12, 600, DEFAULT_GLOBAL_SETTINGS.ballBottom),
     ballRight: clampInt(src.ballRight, 12, 600, DEFAULT_GLOBAL_SETTINGS.ballRight)
@@ -606,9 +680,6 @@ var CoopRunner = class {
       }
     }
   }
-  /**
-   * Builds the exact planner prompt messages without calling any API or mutating chat.
-   */
   async buildDryRun(request) {
     const charCtx = this.host.getCharacterContext() ?? {
       chatId: "preview",
@@ -636,6 +707,7 @@ var CoopRunner = class {
       task: effective.task,
       loreText: selectedLore.text,
       variablesText: varsFormatted.text,
+      enableAiStop: request.globalSettings.enableAiStop,
       round: 1,
       totalRounds,
       templates: request.globalSettings.promptTemplates
@@ -654,7 +726,7 @@ var CoopRunner = class {
   }
   async run(request) {
     if (this.snapshot.busy) {
-      return { completedRounds: 0, stopped: false, matchedStopRegex: false };
+      return { completedRounds: 0, stopped: false, matchedStopRegex: false, stoppedByAi: false };
     }
     const startChar = this.host.getCharacterContext();
     if (!startChar) {
@@ -662,9 +734,9 @@ var CoopRunner = class {
       this.emit({ phase: "error", lastError: msg, statusText: msg });
       throw new Error(msg);
     }
-    const effective = resolveEffectiveRunConfig(request.globalSettings, request.chatState);
+    const initialEffective = resolveEffectiveRunConfig(request.globalSettings, request.chatState);
     const manualText = (request.manualAction ?? "").trim();
-    const rawRounds = request.rounds ?? effective.rounds;
+    const rawRounds = request.rounds ?? initialEffective.rounds;
     const totalRounds = manualText ? 1 : Math.max(1, Math.min(500, Math.round(Number(rawRounds) || 1)));
     if (request.globalSettings.contextFilter.regexEnabled && request.globalSettings.contextFilter.regexPattern.trim()) {
       const check = compileContextRegex(
@@ -677,21 +749,20 @@ var CoopRunner = class {
         throw new Error(msg);
       }
     }
-    let stopRe = null;
-    if (effective.stopRegex) {
-      const check = compileContextRegex(effective.stopRegex, "i");
+    if (initialEffective.stopRegex) {
+      const check = compileContextRegex(initialEffective.stopRegex, "i");
       if (check.error) {
         const msg = `\u505C\u6B62\u6761\u4EF6\u6B63\u5219\u8BED\u6CD5\u9519\u8BEF\uFF1A${check.error}`;
         this.emit({ phase: "error", lastError: msg, statusText: msg });
         throw new Error(msg);
       }
-      stopRe = check.regex;
     }
     this.stopRequested = false;
     this.abortController = new AbortController();
     const signal = this.abortController.signal;
     let completedRounds = 0;
     let matchedStopRegex = false;
+    let stoppedByAi = false;
     let stopReason = "";
     let prevVarSnap = formatSelectedVariables(
       this.host.getLatestVariables(),
@@ -708,91 +779,105 @@ var CoopRunner = class {
       statusText: `\u51C6\u5907\u5F00\u59CB\uFF08\u5171 ${totalRounds} \u8F6E\uFF09\u2026`
     });
     try {
-      const books = await this.loadBooksForSelection(effective.selectedEntries);
+      const books = await this.loadBooksForSelection(initialEffective.selectedEntries);
       const selectedLore = buildSelectedEntriesLore(
         books,
-        effective.selectedEntries,
+        initialEffective.selectedEntries,
         request.globalSettings.loreBudgetChars
       );
-      for (let i = 0; i < totalRounds; i++) {
-        if (this.stopRequested || signal.aborted) break;
-        const currentChar = this.host.getCharacterContext();
-        if (!currentChar || currentChar.chatId !== startChar.chatId) {
-          throw new Error("\u68C0\u6D4B\u5230\u5F53\u524D\u804A\u5929\u5DF2\u5207\u6362\uFF0C\u5DF2\u81EA\u52A8\u4E2D\u6B62\u4EFB\u52A1\u3002");
-        }
-        const roundNum = i + 1;
-        const rawRecent = this.host.getRecentMessages(request.globalSettings.contextFilter.historyWindow);
-        const filtered = filterContextMessages(rawRecent, request.globalSettings.contextFilter);
-        const varsBefore = formatSelectedVariables(
-          this.host.getLatestVariables(),
-          request.globalSettings.variablePaths
-        );
-        let action = "";
-        if (i === 0 && manualText) {
-          action = manualText;
-          this.emit({
-            phase: "sending_user",
-            currentRound: roundNum,
-            lastPlannedAction: action,
-            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u624B\u52A8\u884C\u52A8\u2026`
-          });
-        } else {
-          const plannerMessages = buildPlannerMessages({
-            character: currentChar,
-            filteredMessages: filtered.messages,
-            task: effective.task,
-            loreText: selectedLore.text,
-            variablesText: varsBefore.text,
-            round: roundNum,
-            totalRounds,
-            templates: request.globalSettings.promptTemplates
-          });
-          const maxAttempts = 1 + Math.max(0, Math.min(3, request.globalSettings.maxRetries));
-          let rawPlan = "";
-          let lastErr = null;
-          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-            if (this.stopRequested || signal.aborted) break;
+      await this.withReplyPreset(request.globalSettings.replyPreset, async () => {
+        for (let i = 0; i < totalRounds; i++) {
+          if (this.stopRequested || signal.aborted) break;
+          const currentChar = this.host.getCharacterContext();
+          if (!currentChar || currentChar.chatId !== startChar.chatId) {
+            throw new Error("\u68C0\u6D4B\u5230\u5F53\u524D\u804A\u5929\u5DF2\u5207\u6362\uFF0C\u5DF2\u81EA\u52A8\u4E2D\u6B62\u4EFB\u52A1\u3002");
+          }
+          const live = request.getLatestConfig ? request.getLatestConfig() : request;
+          const liveGlobal = live.globalSettings;
+          const liveChat = live.chatState;
+          const effective = resolveEffectiveRunConfig(liveGlobal, liveChat);
+          const stopRe = effective.stopRegex ? compileContextRegex(effective.stopRegex, "i").regex : null;
+          const roundNum = i + 1;
+          const rawRecent = this.host.getRecentMessages(liveGlobal.contextFilter.historyWindow);
+          const filtered = filterContextMessages(rawRecent, liveGlobal.contextFilter);
+          const varsBefore = formatSelectedVariables(
+            this.host.getLatestVariables(),
+            liveGlobal.variablePaths
+          );
+          let action = "";
+          if (i === 0 && manualText) {
+            action = manualText;
             this.emit({
-              phase: "planning",
+              phase: "sending_user",
               currentRound: roundNum,
-              statusText: attempt === 1 ? `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1AAI \u89C4\u5212\u73A9\u5BB6\u884C\u52A8\u2026` : `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u91CD\u8BD5\u89C4\u5212 (${attempt}/${maxAttempts})\u2026`
+              lastPlannedAction: action,
+              statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u624B\u52A8\u884C\u52A8\u2026`
             });
-            try {
-              rawPlan = await this.host.generatePlan(plannerMessages, request.globalSettings, signal);
-              lastErr = null;
-              break;
-            } catch (err) {
-              lastErr = err;
-              if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
+          } else {
+            const plannerMessages = buildPlannerMessages({
+              character: currentChar,
+              filteredMessages: filtered.messages,
+              task: effective.task,
+              loreText: selectedLore.text,
+              variablesText: varsBefore.text,
+              enableAiStop: liveGlobal.enableAiStop,
+              round: roundNum,
+              totalRounds,
+              templates: liveGlobal.promptTemplates
+            });
+            const maxAttempts = 1 + Math.max(0, Math.min(3, liveGlobal.maxRetries));
+            let rawPlan = "";
+            let lastErr = null;
+            for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+              if (this.stopRequested || signal.aborted) break;
+              this.emit({
+                phase: "planning",
+                currentRound: roundNum,
+                statusText: attempt === 1 ? `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1AAI \u89C4\u5212\u73A9\u5BB6\u884C\u52A8\u2026` : `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u91CD\u8BD5\u89C4\u5212 (${attempt}/${maxAttempts})\u2026`
+              });
+              try {
+                rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
+                lastErr = null;
+                break;
+              } catch (err) {
+                lastErr = err;
+                if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
+                  break;
+                }
+                await abortableSleep(1500 * attempt, signal);
+              }
+            }
+            if (this.stopRequested || signal.aborted) break;
+            if (lastErr) throw lastErr;
+            if (liveGlobal.enableAiStop) {
+              const aiStop = parseAiStopSignal(rawPlan);
+              if (aiStop.shouldStop) {
+                stoppedByAi = true;
+                matchedStopRegex = true;
+                stopReason = `AI \u5224\u5B9A\u505C\u6B62\uFF1A${aiStop.reason}`;
                 break;
               }
-              await abortableSleep(1500 * attempt, signal);
             }
+            action = sanitizePlannedAction(rawPlan, currentChar.userName);
+            if (!action) {
+              throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
+            }
+            this.emit({
+              phase: "sending_user",
+              currentRound: roundNum,
+              lastPlannedAction: action,
+              statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u73A9\u5BB6\u884C\u52A8\u2026`
+            });
           }
           if (this.stopRequested || signal.aborted) break;
-          if (lastErr) throw lastErr;
-          action = sanitizePlannedAction(rawPlan, currentChar.userName);
-          if (!action) {
-            throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
-          }
           this.emit({
-            phase: "sending_user",
+            phase: "waiting_reply",
             currentRound: roundNum,
-            lastPlannedAction: action,
-            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u73A9\u5BB6\u884C\u52A8\u2026`
+            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u89D2\u8272\u56DE\u590D\u2026`
           });
-        }
-        if (this.stopRequested || signal.aborted) break;
-        this.emit({
-          phase: "waiting_reply",
-          currentRound: roundNum,
-          statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u89D2\u8272\u56DE\u590D\u2026`
-        });
-        await this.withReplyPreset(
-          request.globalSettings.replyPreset,
-          () => this.host.sendUserMessageAndWaitReply(action, signal, {
-            waitForMvu: request.globalSettings.waitForMvu,
-            mvuWaitTimeoutSec: request.globalSettings.mvuWaitTimeoutSec,
+          await this.host.sendUserMessageAndWaitReply(action, signal, {
+            waitForMvu: liveGlobal.waitForMvu,
+            mvuWaitTimeoutSec: liveGlobal.mvuWaitTimeoutSec,
             onWaitingMvu: () => {
               this.emit({
                 phase: "waiting_mvu",
@@ -800,49 +885,53 @@ var CoopRunner = class {
                 statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u5F02\u6B65 MVU \u53D8\u91CF\u66F4\u65B0\u2026`
               });
             }
-          })
-        );
-        completedRounds = roundNum;
-        if (!this.stopRequested && !signal.aborted) {
-          if (stopRe) {
-            const latest = this.host.getRecentMessages(4);
-            const lastAssistant = [...latest].reverse().find((m) => m.role === "assistant");
-            if (lastAssistant && stopRe.test(lastAssistant.message)) {
-              matchedStopRegex = true;
-              stopReason = "\u547D\u4E2D\u56DE\u590D\u505C\u6B62\u6B63\u5219";
-              break;
-            }
-          }
-          const latestVars = this.host.getLatestVariables();
-          if (request.globalSettings.variableStopExpr.trim() && evaluateVariableCondition(latestVars, request.globalSettings.variableStopExpr)) {
-            matchedStopRegex = true;
-            stopReason = "\u547D\u4E2D\u53D8\u91CF\u505C\u6B62\u6761\u4EF6";
-            break;
-          }
-          if (request.globalSettings.stallLimitRounds > 0 && request.globalSettings.variablePaths.trim()) {
-            const afterSnap = formatSelectedVariables(latestVars, request.globalSettings.variablePaths).snapshotKey;
-            if (afterSnap && afterSnap === prevVarSnap) {
-              unchangedStreak++;
-              if (unchangedStreak >= request.globalSettings.stallLimitRounds) {
+          });
+          completedRounds = roundNum;
+          if (!this.stopRequested && !signal.aborted) {
+            if (stopRe) {
+              const latestRaw = this.host.getRecentMessages(4);
+              const latestFiltered = filterContextMessages(latestRaw, {
+                ...liveGlobal.contextFilter,
+                roleFilter: "assistant_only"
+              });
+              const lastAssistant = latestFiltered.messages.at(-1);
+              if (lastAssistant && stopRe.test(lastAssistant.message)) {
                 matchedStopRegex = true;
-                stopReason = `\u76D1\u6D4B\u53D8\u91CF\u8FDE\u7EED ${unchangedStreak} \u8F6E\u65E0\u53D8\u5316\uFF0C\u5DF2\u81EA\u52A8\u6682\u505C`;
+                stopReason = "\u547D\u4E2D\u56DE\u590D\u505C\u6B62\u6B63\u5219";
                 break;
               }
-            } else {
-              unchangedStreak = 0;
-              prevVarSnap = afterSnap;
+            }
+            const latestVars = this.host.getLatestVariables();
+            if (liveGlobal.variableStopExpr.trim() && evaluateVariableCondition(latestVars, liveGlobal.variableStopExpr)) {
+              matchedStopRegex = true;
+              stopReason = "\u547D\u4E2D\u53D8\u91CF\u505C\u6B62\u6761\u4EF6";
+              break;
+            }
+            if (liveGlobal.stallLimitRounds > 0 && liveGlobal.variablePaths.trim()) {
+              const afterSnap = formatSelectedVariables(latestVars, liveGlobal.variablePaths).snapshotKey;
+              if (afterSnap && afterSnap === prevVarSnap) {
+                unchangedStreak++;
+                if (unchangedStreak >= liveGlobal.stallLimitRounds) {
+                  matchedStopRegex = true;
+                  stopReason = `\u76D1\u6D4B\u53D8\u91CF\u8FDE\u7EED ${unchangedStreak} \u8F6E\u65E0\u53D8\u5316\uFF0C\u5DF2\u81EA\u52A8\u6682\u505C`;
+                  break;
+                }
+              } else {
+                unchangedStreak = 0;
+                prevVarSnap = afterSnap;
+              }
             }
           }
+          if (i + 1 < totalRounds && liveGlobal.roundDelaySec > 0 && !this.stopRequested && !signal.aborted) {
+            this.emit({
+              phase: "cooldown",
+              currentRound: roundNum,
+              statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\u5B8C\u6210\uFF0C\u7B49\u5F85 ${liveGlobal.roundDelaySec}s\u2026`
+            });
+            await abortableSleep(liveGlobal.roundDelaySec * 1e3, signal);
+          }
         }
-        if (i + 1 < totalRounds && request.globalSettings.roundDelaySec > 0 && !this.stopRequested && !signal.aborted) {
-          this.emit({
-            phase: "cooldown",
-            currentRound: roundNum,
-            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\u5B8C\u6210\uFF0C\u7B49\u5F85 ${request.globalSettings.roundDelaySec}s\u2026`
-          });
-          await abortableSleep(request.globalSettings.roundDelaySec * 1e3, signal);
-        }
-      }
+      });
       const stopped = this.stopRequested || signal.aborted;
       const doneStatus = matchedStopRegex ? `${stopReason || "\u5DF2\u547D\u4E2D\u505C\u6B62\u6761\u4EF6"}\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : stopped ? `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : `\u4EFB\u52A1\u5B8C\u6210\uFF08\u5171 ${completedRounds} \u8F6E\uFF09`;
       this.emit({
@@ -851,7 +940,7 @@ var CoopRunner = class {
         matchedStopRegex,
         statusText: doneStatus
       });
-      return { completedRounds, stopped, matchedStopRegex, stopReason };
+      return { completedRounds, stopped, matchedStopRegex, stoppedByAi, stopReason };
     } catch (err) {
       const stopped = this.stopRequested || signal.aborted;
       if (stopped) {
@@ -860,7 +949,7 @@ var CoopRunner = class {
           phase: "idle",
           statusText: `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09`
         });
-        return { completedRounds, stopped: true, matchedStopRegex: false };
+        return { completedRounds, stopped: true, matchedStopRegex: false, stoppedByAi: false };
       }
       const message = err instanceof Error ? err.message : String(err);
       this.emit({
@@ -879,9 +968,6 @@ var CoopRunner = class {
 
 // src/host/sillytavern.ts
 var EXTENSION_KEY = "yamada_coop";
-var PROMPT_INJECT_KEY = "yamada_coop_inject";
-var EXTENSION_PROMPT_TYPE_IN_CHAT = 1;
-var EXTENSION_PROMPT_ROLE_SYSTEM = 0;
 function getSTContext() {
   const st = globalThis.SillyTavern;
   if (st && typeof st.getContext === "function") {
@@ -1156,16 +1242,18 @@ var SillyTavernHostAdapter = class {
         throw new Error("\u5F53\u524D\u9152\u9986\u672A\u542F\u7528 Connection Manager\uFF0C\u65E0\u6CD5\u4F7F\u7528 Profile \u6A21\u5F0F\u3002");
       }
       try {
+        const prof = svc.getProfile?.(profileId);
+        const isTextCompletion = prof?.mode === "tc";
         const res = await svc.sendRequest(
           profileId,
           messages,
-          Math.max(256, settings.customApi.maxTokens || 1024),
+          Math.max(256, settings.customApi.maxTokens || 2048),
           {
             stream: false,
             signal,
             extractData: true,
             includePreset: false,
-            includeInstruct: false
+            includeInstruct: isTextCompletion
           }
         );
         return typeof res === "string" ? res : String(res?.content ?? "");
@@ -1216,28 +1304,6 @@ ${m.content}`).join("\n\n");
     });
     return typeof result === "string" ? result : String(result ?? "");
   }
-  setTemporaryPrompt(content) {
-    const c = getSTContext();
-    c?.setExtensionPrompt?.(
-      PROMPT_INJECT_KEY,
-      content,
-      EXTENSION_PROMPT_TYPE_IN_CHAT,
-      0,
-      false,
-      EXTENSION_PROMPT_ROLE_SYSTEM
-    );
-  }
-  clearTemporaryPrompt() {
-    const c = getSTContext();
-    c?.setExtensionPrompt?.(
-      PROMPT_INJECT_KEY,
-      "",
-      EXTENSION_PROMPT_TYPE_IN_CHAT,
-      0,
-      false,
-      EXTENSION_PROMPT_ROLE_SYSTEM
-    );
-  }
   async sendUserMessageAndWaitReply(actionText, signal, options) {
     if (signal.aborted) return;
     const c = this.ctx();
@@ -1245,18 +1311,27 @@ ${m.content}`).join("\n\n");
     const mvuTimeoutMs = Math.max(5, options?.mvuWaitTimeoutSec ?? 45) * 1e3;
     let mvuStarted = false;
     let mvuEnded = false;
+    let mvuZodEnded = false;
     let resolveMvuEnded = null;
     const onMvuStart = () => {
       mvuStarted = true;
       mvuEnded = false;
+      mvuZodEnded = false;
     };
     const onMvuEnd = () => {
       mvuEnded = true;
       resolveMvuEnded?.();
     };
+    const onMvuZodEnd = () => {
+      mvuEnded = true;
+      mvuZodEnded = true;
+      resolveMvuEnded?.();
+    };
     const offStart = waitForMvu ? this.onHostEvent("mag_variable_update_started", onMvuStart) : () => {
     };
     const offEnd = waitForMvu ? this.onHostEvent("mag_variable_update_ended", onMvuEnd) : () => {
+    };
+    const offZodEnd = waitForMvu ? this.onHostEvent("mag_variable_update_ended_for_zod", onMvuZodEnd) : () => {
     };
     const textarea = document.getElementById("send_textarea");
     const savedDraft = textarea ? textarea.value : null;
@@ -1281,6 +1356,7 @@ ${m.content}`).join("\n\n");
         throw new Error("\u65E0\u6CD5\u53D1\u9001\u7528\u6237\u6D88\u606F\uFF1A\u672A\u627E\u5230 sendMessageAsUser \u6216 slash command \u63A5\u53E3\u3002");
       }
       if (signal.aborted) return;
+      const chatBeforeReply = Array.isArray(c.chat) ? c.chat.length : 0;
       if (typeof c.generate === "function") {
         await c.generate("normal");
       } else if (typeof c.executeSlashCommandsWithOptions === "function") {
@@ -1288,9 +1364,16 @@ ${m.content}`).join("\n\n");
       } else {
         throw new Error("\u65E0\u6CD5\u89E6\u53D1\u89D2\u8272\u56DE\u590D\uFF1A\u672A\u627E\u5230 generate \u63A5\u53E3\u3002");
       }
+      if (signal.aborted) return;
+      const chatAfterReply = Array.isArray(c.chat) ? c.chat : [];
+      const lastMsg = chatAfterReply.at(-1);
+      const gotNewAssistantReply = chatAfterReply.length > chatBeforeReply && lastMsg && !lastMsg.is_user && String(lastMsg.mes ?? lastMsg.message ?? "").trim().length > 0;
+      if (!gotNewAssistantReply) {
+        throw new Error("\u89D2\u8272\u672A\u751F\u6210\u6709\u6548\u56DE\u590D\uFF08\u53EF\u80FD\u88AB API \u62A5\u9519\u3001\u9650\u6D41\u6216\u6269\u5C55\u62E6\u622A\uFF09\uFF0C\u5DF2\u505C\u6B62\u540E\u7EED\u8F6E\u6B21\u3002");
+      }
       if (waitForMvu && !signal.aborted) {
         await this.waitForAsyncMvu(
-          () => ({ started: mvuStarted, ended: mvuEnded }),
+          () => ({ started: mvuStarted, ended: mvuEnded, zodEnded: mvuZodEnded }),
           (cb) => {
             resolveMvuEnded = cb;
           },
@@ -1302,6 +1385,7 @@ ${m.content}`).join("\n\n");
     } finally {
       offStart();
       offEnd();
+      offZodEnd();
       signal.removeEventListener("abort", onAbort);
       if (textarea && savedDraft !== null && textarea.value === "") {
         textarea.value = savedDraft;
@@ -1324,22 +1408,36 @@ ${m.content}`).join("\n\n");
     });
     await sleep(350);
     if (signal.aborted) return;
-    const initial = getState();
-    if (!initial.started && !isExtraRunning()) {
+    let sawExtra = isExtraRunning();
+    if (!getState().started && !sawExtra) {
       await sleep(900);
       if (signal.aborted) return;
-      if (!getState().started && !isExtraRunning()) return;
+      sawExtra = isExtraRunning();
+      if (!getState().started && !sawExtra) return;
     }
     onWaiting?.();
     const deadline = Date.now() + timeoutMs;
+    let extraFinishedAt = null;
     while (!signal.aborted && Date.now() < deadline) {
+      const runningExtra = isExtraRunning();
+      if (runningExtra) {
+        sawExtra = true;
+        extraFinishedAt = null;
+      } else if (sawExtra && extraFinishedAt === null) {
+        extraFinishedAt = Date.now();
+      }
       const st = getState();
-      if (st.ended && !isExtraRunning()) {
-        await sleep(250);
+      if (st.zodEnded && !runningExtra) {
+        await sleep(150);
         if (!isExtraRunning()) return;
+      } else if (st.ended && !runningExtra) {
+        await sleep(400);
+        if (!isExtraRunning()) return;
+      } else if (sawExtra && !runningExtra && !st.started && extraFinishedAt !== null && Date.now() - extraFinishedAt > 1500) {
+        return;
       }
       await new Promise((resolve) => {
-        const remaining = Math.max(100, Math.min(500, deadline - Date.now()));
+        const remaining = Math.max(100, Math.min(400, deadline - Date.now()));
         const timer = setTimeout(() => {
           setResolver(null);
           resolve();
@@ -1420,6 +1518,7 @@ var YamadaCoopUI = class {
   activeConfigTab = "api";
   activeRunnerTab = "task";
   regexPreviewRaw = false;
+  regexDebounceTimer = null;
   worldbookNames = [];
   boundWorldbooks = [];
   activeBookName = "";
@@ -1437,8 +1536,10 @@ var YamadaCoopUI = class {
   runnerPaneTask;
   runnerPaneContext;
   // Task tab refs
+  savedProfileSelect;
   historyEl;
   taskInput;
+  enableAiStopCheck;
   stopRegexInput;
   manualInput;
   roundsInput;
@@ -1455,6 +1556,7 @@ var YamadaCoopUI = class {
   roleFilterSelect;
   maxCharsInput;
   regexEnabledCheck;
+  regexAssistantOnlyCheck;
   regexFieldsWrap;
   regexPatternInput;
   regexFlagsInput;
@@ -1482,6 +1584,7 @@ var YamadaCoopUI = class {
   profileWrap;
   profileSelect;
   customApiWrap;
+  maxTokensWrap;
   apiUrlInput;
   apiKeyInput;
   apiModelInput;
@@ -1551,18 +1654,16 @@ var YamadaCoopUI = class {
     );
     this.unsubscribers.push(
       this.host.onHostEvent("MESSAGE_RECEIVED", () => {
-        if (this.isOpen) {
-          this.refreshChatView();
-          this.updateRegexPreview();
-        }
+        if (!this.isOpen) return;
+        if (this.activeRunnerTab === "task") this.refreshChatView();
+        else this.updateRegexPreview();
       })
     );
     this.unsubscribers.push(
       this.host.onHostEvent("MESSAGE_SENT", () => {
-        if (this.isOpen) {
-          this.refreshChatView();
-          this.updateRegexPreview();
-        }
+        if (!this.isOpen) return;
+        if (this.activeRunnerTab === "task") this.refreshChatView();
+        else this.updateRegexPreview();
       })
     );
     this.applyEnabledState();
@@ -1743,19 +1844,18 @@ var YamadaCoopUI = class {
       inp.addEventListener("change", () => this.saveGlobalFromForm());
     }
     const urlField = el("label", { class: "yc-field" });
-    urlField.append(el("span", { class: "yc-label" }, "API \u5730\u5740\uFF08OpenAI \u517C\u5BB9\uFF09"), this.apiUrlInput);
+    urlField.append(el("span", { class: "yc-label" }, "API \u5730\u5740\uFF08OpenAI \u517C\u5BB9\uFF0C\u9700\u652F\u6301 CORS\uFF09"), this.apiUrlInput);
     const keyField = el("label", { class: "yc-field" });
     keyField.append(el("span", { class: "yc-label" }, "API Key"), this.apiKeyInput);
     const modelField = el("label", { class: "yc-field" });
     modelField.append(el("span", { class: "yc-label" }, "\u6A21\u578B\u540D\u79F0"), this.apiModelInput);
-    const paramGrid = el("div", { class: "yc-grid-2" });
-    const tokField = el("label", { class: "yc-field" });
-    tokField.append(el("span", { class: "yc-label" }, "Max Tokens"), this.apiMaxTokensInput);
     const tempField = el("label", { class: "yc-field" });
     tempField.append(el("span", { class: "yc-label" }, "Temperature"), this.apiTempInput);
-    paramGrid.append(tokField, tempField);
-    this.customApiWrap.append(urlField, keyField, modelField, paramGrid);
+    this.customApiWrap.append(urlField, keyField, modelField, tempField);
     secApi.append(this.customApiWrap);
+    this.maxTokensWrap = el("label", { class: "yc-field yc-hidden" });
+    this.maxTokensWrap.append(el("span", { class: "yc-label" }, "Max Tokens\uFF08\u5EFA\u8BAE\u63A8\u7406\u6A21\u578B \u2265 2048\uFF09"), this.apiMaxTokensInput);
+    secApi.append(this.maxTokensWrap);
     const testRow = el("div", { class: "yc-row-between" });
     this.testApiBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6D4B\u8BD5\u5F53\u524D\u8FDE\u63A5");
     this.testApiBtn.addEventListener("click", () => void this.handleTestApi());
@@ -1803,6 +1903,13 @@ var YamadaCoopUI = class {
     });
     showBallLabel.append(this.showBallCheck, "\u663E\u793A\u53F3\u4E0B\u89D2\u60AC\u6D6E\u6309\u94AE");
     secRun.append(showBallLabel);
+    const ioRow = el("div", { class: "yc-row-gap", style: "margin-top:4px;" });
+    const exportBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5BFC\u51FA\u5168\u90E8\u65B9\u6848 JSON");
+    exportBtn.addEventListener("click", () => this.handleExportProfiles());
+    const importBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5BFC\u5165\u65B9\u6848 JSON");
+    importBtn.addEventListener("click", () => this.handleImportProfiles());
+    ioRow.append(exportBtn, importBtn);
+    secRun.append(ioRow);
     pane.append(secApi, secRun);
     return pane;
   }
@@ -1841,7 +1948,7 @@ var YamadaCoopUI = class {
       el(
         "p",
         { class: "yc-hint" },
-        "\u53EF\u7528\u53D8\u91CF\uFF1A{{user}} {{char}} {{task}} {{worldbook}} {{variables}} {{char_card}} {{round}} {{total_rounds}}\uFF0C\u652F\u6301 {{#if \u53D8\u91CF}}...{{/if}}\u3002"
+        "\u53EF\u7528\u53D8\u91CF\uFF1A{{user}} {{char}} {{task}} {{worldbook}} {{variables}} {{ai_stop_rule}} {{char_card}} {{char_description}} {{char_personality}} {{scenario}} {{round}} {{total_rounds}}\uFF0C\u652F\u6301 {{#if \u53D8\u91CF}}...{{/if}}\u3002"
       )
     );
     const secDef = el("section", { class: "yc-section" });
@@ -1899,6 +2006,17 @@ var YamadaCoopUI = class {
   }
   buildRunnerTaskPane() {
     const pane = el("div", { class: "yc-runner-pane yc-runner-pane-task" });
+    const profileBar = el("div", { class: "yc-row-gap", style: "flex-shrink:0;" });
+    this.savedProfileSelect = el("select", { class: "yc-select", style: "flex:1;min-width:0;height:28px;font-size:12px;" });
+    this.savedProfileSelect.addEventListener("change", () => {
+      const id = this.savedProfileSelect.value;
+      if (id) this.applySavedProfile(id);
+    });
+    const saveProfBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button", title: "\u5C06\u5F53\u524D\u4EFB\u52A1\u3001\u6B63\u5219\u3001\u4E16\u754C\u4E66\u3001Prompt \u4E0E API \u4FDD\u5B58\u4E3A\u547D\u540D\u65B9\u6848" }, "\u4FDD\u5B58\u65B9\u6848");
+    saveProfBtn.addEventListener("click", () => this.handleSaveProfile());
+    const delProfBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button", title: "\u5220\u9664\u5F53\u524D\u9009\u4E2D\u7684\u65B9\u6848" }, "\u5220");
+    delProfBtn.addEventListener("click", () => this.handleDeleteProfile());
+    profileBar.append(this.savedProfileSelect, saveProfBtn, delProfBtn);
     const ctxBox = el("div", { class: "yc-context-box" });
     const boxHead = el("div", { class: "yc-box-head" });
     boxHead.append(el("span", void 0, "\u6700\u8FD1\u5BF9\u8BDD\u901F\u89C8"));
@@ -1942,11 +2060,15 @@ var YamadaCoopUI = class {
       chips.append(chip);
     }
     taskMetaRow.append(roundsWrap, chips);
+    const aiStopLabel = el("label", { class: "yc-check" });
+    this.enableAiStopCheck = el("input", { type: "checkbox" });
+    this.enableAiStopCheck.addEventListener("change", () => this.saveGlobalFromForm());
+    aiStopLabel.append(this.enableAiStopCheck, "\u5141\u8BB8 AI \u4E3B\u52A8\u5224\u5B9A\u505C\u6B62\uFF08\u8F93\u51FA [YAMADA_STOP: \u539F\u56E0]\uFF09");
     const stopField = el("label", { class: "yc-field" });
     this.stopRegexInput = el("input", {
       class: "yc-input",
       type: "text",
-      placeholder: "\u53EF\u9009\u505C\u6B62\u6761\u4EF6\u6B63\u5219\uFF08\u89D2\u8272\u56DE\u590D\u547D\u4E2D\u5373\u505C\uFF0C\u5982\uFF1A\u5F80\u4E8B\u5F52\u6863|\u7EC8\u5C40\uFF09"
+      placeholder: "\u53EF\u9009\u786C\u505C\u6B62\u6B63\u5219\uFF08\u5339\u914D\u63D0\u53D6\u540E\u56DE\u590D\uFF0C\u5982\uFF1A\u5F80\u4E8B\u5F52\u6863|\u7EC8\u5C40\uFF09"
     });
     this.stopRegexInput.addEventListener("change", () => this.saveChatFromForm());
     stopField.append(this.stopRegexInput);
@@ -1973,8 +2095,8 @@ var YamadaCoopUI = class {
     this.runBtn.addEventListener("click", () => void this.handleRun());
     btnGroup.append(this.dryRunBtn, this.stopBtn, this.runBtn);
     actionRow.append(this.statusBar, btnGroup);
-    controls.append(taskField, taskMetaRow, stopField, this.manualInput, actionRow);
-    pane.append(ctxBox, controls);
+    controls.append(taskField, taskMetaRow, aiStopLabel, stopField, this.manualInput, actionRow);
+    pane.append(profileBar, ctxBox, controls);
     return pane;
   }
   buildRunnerContextPane() {
@@ -2024,6 +2146,13 @@ var YamadaCoopUI = class {
     regexToggle.append(this.regexEnabledCheck, "\u542F\u7528\u6B63\u5219\u63D0\u53D6\uFF08\u5265\u79BB\u72B6\u6001\u680F / \u53D8\u91CF\u5757\uFF0C\u53EA\u4FDD\u7559\u6B63\u6587\uFF09");
     secRegex.append(regexToggle);
     this.regexFieldsWrap = el("div", { class: "yc-field yc-hidden", style: "gap:8px;" });
+    const scopeOnlyLabel = el("label", { class: "yc-check" });
+    this.regexAssistantOnlyCheck = el("input", { type: "checkbox" });
+    this.regexAssistantOnlyCheck.addEventListener("change", () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    scopeOnlyLabel.append(this.regexAssistantOnlyCheck, "\u4EC5\u5BF9\u89D2\u8272\u56DE\u590D (assistant) \u5E94\u7528\u6B63\u5219\uFF08\u907F\u514D\u8BEF\u5220\u73A9\u5BB6\u53D1\u8A00\uFF09");
     const patField = el("label", { class: "yc-field" });
     patField.append(el("span", { class: "yc-label" }, "\u6B63\u5219\u8868\u8FBE\u5F0F\uFF08\u4F8B\u5982\uFF1A<content>([\\s\\S]*?)</content>\uFF09"));
     this.regexPatternInput = el("input", {
@@ -2031,19 +2160,20 @@ var YamadaCoopUI = class {
       type: "text",
       placeholder: "<content>([\\s\\S]*?)</content>"
     });
-    this.regexPatternInput.addEventListener("input", () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
+    const onRegexInputDebounced = () => {
+      if (this.regexDebounceTimer) clearTimeout(this.regexDebounceTimer);
+      this.regexDebounceTimer = setTimeout(() => {
+        this.saveGlobalFromForm();
+        this.updateRegexPreview();
+      }, 250);
+    };
+    this.regexPatternInput.addEventListener("input", onRegexInputDebounced);
     patField.append(this.regexPatternInput);
     const regexGrid = el("div", { class: "yc-grid-2" });
     const flagsField = el("label", { class: "yc-field" });
     flagsField.append(el("span", { class: "yc-label" }, "Flags"));
     this.regexFlagsInput = el("input", { class: "yc-input", type: "text", placeholder: "gs" });
-    this.regexFlagsInput.addEventListener("input", () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
+    this.regexFlagsInput.addEventListener("input", onRegexInputDebounced);
     flagsField.append(this.regexFlagsInput);
     const modeField = el("label", { class: "yc-field" });
     modeField.append(el("span", { class: "yc-label" }, "\u63D0\u53D6\u5185\u5BB9"));
@@ -2070,7 +2200,7 @@ var YamadaCoopUI = class {
       this.updateRegexPreview();
     });
     noMatchField.append(this.regexNoMatchSelect);
-    this.regexFieldsWrap.append(patField, regexGrid, noMatchField);
+    this.regexFieldsWrap.append(scopeOnlyLabel, patField, regexGrid, noMatchField);
     secRegex.append(this.regexFieldsWrap);
     const previewBox = el("div", { class: "yc-regex-preview-box" });
     const previewHead = el("div", { class: "yc-box-head" });
@@ -2113,7 +2243,12 @@ var YamadaCoopUI = class {
     selectAllBtn.addEventListener("click", () => this.batchToggleFilteredEntries(true));
     const clearBookBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6E05\u7A7A\u672C\u4E66");
     clearBookBtn.addEventListener("click", () => this.batchToggleFilteredEntries(false));
-    bookRow.append(this.bookSelect, selectAllBtn, clearBookBtn);
+    const clearAllBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button", title: "\u6E05\u7A7A\u6240\u6709\u4E16\u754C\u4E66\u7684\u52FE\u9009\u6761\u76EE" }, "\u6E05\u7A7A\u5168\u90E8");
+    clearAllBtn.addEventListener("click", () => {
+      this.writeActiveEntriesMap({});
+      this.renderEntryList();
+    });
+    bookRow.append(this.bookSelect, selectAllBtn, clearBookBtn, clearAllBtn);
     secEntries.append(bookRow);
     this.entrySearchInput = el("input", {
       class: "yc-input",
@@ -2266,11 +2401,14 @@ var YamadaCoopUI = class {
     const eff = resolveEffectiveRunConfig(g, c);
     this.taskInput.value = c.task;
     this.roundsInput.value = String(eff.rounds);
+    this.enableAiStopCheck.checked = g.enableAiStop;
     this.stopRegexInput.value = c.stopRegex;
+    this.renderSavedProfilesSelect();
     this.historyWindowInput.value = String(g.contextFilter.historyWindow);
     this.roleFilterSelect.value = g.contextFilter.roleFilter;
     this.maxCharsInput.value = String(g.contextFilter.maxCharsPerMessage);
     this.regexEnabledCheck.checked = g.contextFilter.regexEnabled;
+    this.regexAssistantOnlyCheck.checked = g.contextFilter.regexApplyScope === "assistant_only";
     this.regexPatternInput.value = g.contextFilter.regexPattern;
     this.regexFlagsInput.value = g.contextFilter.regexFlags;
     this.regexModeSelect.value = g.contextFilter.regexMode;
@@ -2309,11 +2447,13 @@ var YamadaCoopUI = class {
   toggleApiModeSections(mode) {
     this.profileWrap?.classList.toggle("yc-hidden", mode !== "profile");
     this.customApiWrap?.classList.toggle("yc-hidden", mode !== "custom");
+    this.maxTokensWrap?.classList.toggle("yc-hidden", mode === "tavern");
   }
   saveGlobalFromForm() {
     const next = {
       ...this.globalSettings,
       enabled: this.enabledMasterCheck ? this.enabledMasterCheck.checked : this.globalSettings.enabled,
+      enableAiStop: this.enableAiStopCheck ? this.enableAiStopCheck.checked : this.globalSettings.enableAiStop,
       loreBudgetChars: Number(this.loreBudgetInput.value) || 12e3,
       variablePaths: this.variablePathsInput.value,
       variableStopExpr: this.variableStopInput.value,
@@ -2323,6 +2463,7 @@ var YamadaCoopUI = class {
         roleFilter: this.roleFilterSelect.value,
         maxCharsPerMessage: Number(this.maxCharsInput.value) || 0,
         regexEnabled: this.regexEnabledCheck.checked,
+        regexApplyScope: this.regexAssistantOnlyCheck.checked ? "assistant_only" : "all",
         regexPattern: this.regexPatternInput.value,
         regexFlags: this.regexFlagsInput.value || "gs",
         regexMode: this.regexModeSelect.value,
@@ -2490,7 +2631,8 @@ var YamadaCoopUI = class {
     }
     const totalSelected = countSelectedEntries(map);
     const scope = this.chatState.useCustomEntries ? "\u672C\u804A\u5929\u72EC\u7ACB\u914D\u7F6E" : "\u5168\u5C40\u9ED8\u8BA4\u914D\u7F6E";
-    this.entryCountHint.textContent = `\u5DF2\u52FE\u9009 ${totalSelected} \u6761\u4E16\u754C\u4E66\u6761\u76EE\uFF08${scope}\uFF09\uFF1B\u4EC5\u4F5C\u4E3A\u6D4B\u8BD5 AI \u53EF\u89C1\u8D44\u6599\uFF0C\u4E0D\u6539\u89D2\u8272\u5361\u7ED1\u5B9A\u3002`;
+    const breakdown = Object.entries(map).filter(([, ids]) => ids.length > 0).map(([book, ids]) => `${book}(${ids.length})`).join("\u3001");
+    this.entryCountHint.textContent = breakdown ? `\u5DF2\u52FE\u9009 ${totalSelected} \u6761\uFF08${scope}\uFF09\uFF1A${breakdown}` : `\u5DF2\u52FE\u9009 0 \u6761\uFF08${scope}\uFF09\uFF1B\u4EC5\u4F5C\u4E3A\u6D4B\u8BD5 AI \u53EF\u89C1\u8D44\u6599\uFF0C\u4E0D\u6539\u89D2\u8272\u5361\u7ED1\u5B9A\u3002`;
   }
   async handleTestApi() {
     this.saveGlobalFromForm();
@@ -2515,7 +2657,7 @@ var YamadaCoopUI = class {
     const charCtx = this.host.getCharacterContext();
     this.subtitleEl.textContent = charCtx ? `${charCtx.characterName} \xB7 \u73A9\u5BB6\uFF1A${charCtx.userName}` : "\u672A\u6253\u5F00\u89D2\u8272\u6216\u7FA4\u804A";
     const raw = this.host.getRecentMessages(this.globalSettings.contextFilter.historyWindow);
-    const list = raw.filter((m) => !m.isHidden && m.message.trim());
+    const list = this.globalSettings.contextFilter.regexEnabled ? filterContextMessages(raw, this.globalSettings.contextFilter).messages : raw.filter((m) => !m.isHidden && m.message.trim());
     this.renderMessages(list);
   }
   renderMessages(messages) {
@@ -2623,13 +2765,154 @@ ${m.content}`);
         manualAction: manualText,
         rounds,
         globalSettings: this.globalSettings,
-        chatState: this.chatState
+        chatState: this.chatState,
+        getLatestConfig: () => ({
+          globalSettings: this.globalSettings,
+          chatState: this.chatState
+        })
       });
       this.refreshChatView();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       notifyToast(msg, "error");
     }
+  }
+  // ==================== Saved Test Profiles ====================
+  renderSavedProfilesSelect() {
+    if (!this.savedProfileSelect) return;
+    this.savedProfileSelect.innerHTML = "";
+    this.savedProfileSelect.append(el("option", { value: "" }, "\u5DF2\u4FDD\u5B58\u65B9\u6848\uFF08\u9009\u62E9\u5373\u53EF\u5207\u6362\uFF09\u2026"));
+    for (const p of this.globalSettings.savedProfiles) {
+      this.savedProfileSelect.append(el("option", { value: p.id }, `${p.name} (${p.rounds}\u8F6E)`));
+    }
+    const valid = this.globalSettings.savedProfiles.some((p) => p.id === this.globalSettings.activeProfileId);
+    this.savedProfileSelect.value = valid ? this.globalSettings.activeProfileId : "";
+  }
+  handleSaveProfile() {
+    this.saveChatFromForm();
+    this.saveGlobalFromForm();
+    const current = this.globalSettings.savedProfiles.find(
+      (p) => p.id === this.globalSettings.activeProfileId
+    );
+    const defaultName = current?.name || `\u6D4B\u8BD5\u65B9\u6848 ${this.globalSettings.savedProfiles.length + 1}`;
+    const inputName = window.prompt("\u8F93\u5165\u65B9\u6848\u540D\u79F0\uFF08\u540C\u540D\u5C06\u8986\u76D6\u5DF2\u6709\u65B9\u6848\uFF09\uFF1A", defaultName);
+    if (!inputName || !inputName.trim()) return;
+    const name = inputName.trim();
+    const eff = resolveEffectiveRunConfig(this.globalSettings, this.chatState);
+    const existing = this.globalSettings.savedProfiles.find((p) => p.name === name);
+    const id = existing?.id || `prof_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const snapshot = {
+      id,
+      name,
+      task: eff.task,
+      rounds: Math.max(1, Math.min(500, Math.round(Number(this.roundsInput.value) || eff.rounds))),
+      stopRegex: eff.stopRegex,
+      enableAiStop: this.globalSettings.enableAiStop,
+      contextFilter: { ...this.globalSettings.contextFilter },
+      selectedEntries: JSON.parse(JSON.stringify(eff.selectedEntries)),
+      variablePaths: this.globalSettings.variablePaths,
+      variableStopExpr: this.globalSettings.variableStopExpr,
+      stallLimitRounds: this.globalSettings.stallLimitRounds,
+      promptTemplates: { ...this.globalSettings.promptTemplates },
+      plannerApiMode: this.globalSettings.plannerApiMode,
+      connectionProfileId: this.globalSettings.connectionProfileId,
+      replyPreset: this.globalSettings.replyPreset
+    };
+    const nextProfiles = existing ? this.globalSettings.savedProfiles.map((p) => p.id === id ? snapshot : p) : [...this.globalSettings.savedProfiles, snapshot];
+    this.globalSettings = this.host.writeGlobalSettings({
+      ...this.globalSettings,
+      savedProfiles: nextProfiles,
+      activeProfileId: id
+    });
+    this.renderSavedProfilesSelect();
+    notifyToast(`\u5DF2\u4FDD\u5B58\u65B9\u6848\u300C${name}\u300D`, "success");
+  }
+  applySavedProfile(id) {
+    const profile = this.globalSettings.savedProfiles.find((p) => p.id === id);
+    if (!profile) return;
+    this.globalSettings = this.host.writeGlobalSettings({
+      ...this.globalSettings,
+      activeProfileId: profile.id,
+      enableAiStop: profile.enableAiStop,
+      contextFilter: { ...profile.contextFilter },
+      selectedEntries: JSON.parse(JSON.stringify(profile.selectedEntries)),
+      variablePaths: profile.variablePaths,
+      variableStopExpr: profile.variableStopExpr,
+      stallLimitRounds: profile.stallLimitRounds,
+      promptTemplates: { ...profile.promptTemplates },
+      plannerApiMode: profile.plannerApiMode,
+      connectionProfileId: profile.connectionProfileId,
+      replyPreset: profile.replyPreset
+    });
+    this.chatState = this.host.writeChatState({
+      ...this.chatState,
+      task: profile.task,
+      rounds: profile.rounds,
+      stopRegex: profile.stopRegex,
+      useCustomEntries: false
+    });
+    this.syncSettingsToForm();
+    this.refreshChatView();
+    this.updateRegexPreview();
+    notifyToast(`\u5DF2\u5207\u6362\u65B9\u6848\u300C${profile.name}\u300D`, "info");
+  }
+  handleDeleteProfile() {
+    const id = this.savedProfileSelect.value;
+    if (!id) return;
+    const target = this.globalSettings.savedProfiles.find((p) => p.id === id);
+    if (!target) return;
+    if (!window.confirm(`\u786E\u5B9A\u5220\u9664\u65B9\u6848\u300C${target.name}\u300D\u5417\uFF1F`)) return;
+    this.globalSettings = this.host.writeGlobalSettings({
+      ...this.globalSettings,
+      savedProfiles: this.globalSettings.savedProfiles.filter((p) => p.id !== id),
+      activeProfileId: ""
+    });
+    this.renderSavedProfilesSelect();
+    notifyToast(`\u5DF2\u5220\u9664\u65B9\u6848\u300C${target.name}\u300D`, "info");
+  }
+  handleExportProfiles() {
+    const json = JSON.stringify(
+      { format: "yamada-coop-profiles", version: 1, profiles: this.globalSettings.savedProfiles },
+      null,
+      2
+    );
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "yamada-coop-profiles.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+  handleImportProfiles() {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".json,application/json";
+    input.addEventListener("change", async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        const incoming = normalizeSavedProfiles(Array.isArray(parsed) ? parsed : parsed?.profiles);
+        if (incoming.length === 0) {
+          notifyToast("\u6587\u4EF6\u4E2D\u6CA1\u6709\u6709\u6548\u7684\u6D4B\u8BD5\u65B9\u6848", "error");
+          return;
+        }
+        const byName = new Map(this.globalSettings.savedProfiles.map((p) => [p.name, p]));
+        for (const item of incoming) {
+          byName.set(item.name, item);
+        }
+        this.globalSettings = this.host.writeGlobalSettings({
+          ...this.globalSettings,
+          savedProfiles: [...byName.values()]
+        });
+        this.renderSavedProfilesSelect();
+        notifyToast(`\u5DF2\u5BFC\u5165 ${incoming.length} \u4E2A\u6D4B\u8BD5\u65B9\u6848`, "success");
+      } catch (err) {
+        notifyToast(`\u5BFC\u5165\u5931\u8D25\uFF1A${err instanceof Error ? err.message : String(err)}`, "error");
+      }
+    });
+    input.click();
   }
 };
 

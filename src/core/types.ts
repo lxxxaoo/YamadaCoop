@@ -1,5 +1,6 @@
 export type PlannerApiMode = 'tavern' | 'profile' | 'custom';
 export type ContextRoleFilter = 'all' | 'dialog' | 'assistant_only';
+export type RegexApplyScope = 'assistant_only' | 'all';
 export type RegexExtractMode = 'full_match' | 'group1';
 export type RegexNoMatchBehavior = 'fallback_original' | 'skip_message';
 
@@ -20,6 +21,8 @@ export interface ContextFilterSettings {
   maxCharsPerMessage: number;
   /** Enable regex extraction on each message before feeding to planner */
   regexEnabled: boolean;
+  /** Whether regex applies only to assistant replies or all messages */
+  regexApplyScope: RegexApplyScope;
   /** Regex pattern to extract matching parts of each message */
   regexPattern: string;
   /** Regex flags (e.g. 'gs', 'gi') */
@@ -42,6 +45,25 @@ export interface PromptTemplateSettings {
 /** Map of worldbookName -> selected entry keys (uid string or entry name) */
 export type SelectedEntriesMap = Record<string, string[]>;
 
+/** Named reusable test configuration profile */
+export interface SavedTestProfile {
+  id: string;
+  name: string;
+  task: string;
+  rounds: number;
+  stopRegex: string;
+  enableAiStop: boolean;
+  contextFilter: ContextFilterSettings;
+  selectedEntries: SelectedEntriesMap;
+  variablePaths: string;
+  variableStopExpr: string;
+  stallLimitRounds: number;
+  promptTemplates: PromptTemplateSettings;
+  plannerApiMode: PlannerApiMode;
+  connectionProfileId: string;
+  replyPreset: string;
+}
+
 export interface GlobalSettings {
   enabled: boolean;
   plannerApiMode: PlannerApiMode;
@@ -56,6 +78,8 @@ export interface GlobalSettings {
   mvuWaitTimeoutSec: number;
   /** Automatic retries per round on transient errors (0-3) */
   maxRetries: number;
+  /** Allow the planner AI to stop the task itself by outputting [YAMADA_STOP: reason] */
+  enableAiStop: boolean;
   /** Optional dot-paths of MVU variables to inject via {{variables}} (newline/comma separated) */
   variablePaths: string;
   /** Optional variable stop expression (e.g. stat_data.事件.雾人新女王.阶段 == 终局) */
@@ -69,6 +93,10 @@ export interface GlobalSettings {
   promptTemplates: PromptTemplateSettings;
   /** Selected specific worldbook entries visible to the planner */
   selectedEntries: SelectedEntriesMap;
+  /** Saved named test profiles for quick switching & re-testing */
+  savedProfiles: SavedTestProfile[];
+  /** Currently selected profile ID (UI convenience) */
+  activeProfileId: string;
   showFloatingBall: boolean;
   ballBottom: number;
   ballRight: number;
@@ -206,9 +234,6 @@ export interface CoopHostAdapter {
     settings: GlobalSettings,
     signal: AbortSignal,
   ): Promise<string>;
-
-  setTemporaryPrompt(content: string): void;
-  clearTemporaryPrompt(): void;
 
   sendUserMessageAndWaitReply(
     actionText: string,

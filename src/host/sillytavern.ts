@@ -66,6 +66,7 @@ interface STContext {
   } | null;
   ConnectionManagerRequestService?: {
     getSupportedProfiles?: () => any[];
+    getProfile?: (profileId: string) => any;
     sendRequest?: (
       profileId: string,
       prompt: any,
@@ -405,17 +406,19 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
         throw new Error('当前酒馆未启用 Connection Manager，无法使用 Profile 模式。');
       }
       try {
-        // Use includePreset: false so preset-specific thinking/sampling overrides don't collide with max_tokens
+        // Detect text-completion profiles so role boundaries aren't lost; keep includePreset: false to avoid thinking-budget conflicts
+        const prof = svc.getProfile?.(profileId);
+        const isTextCompletion = prof?.mode === 'tc';
         const res = await svc.sendRequest(
           profileId,
           messages,
-          Math.max(256, settings.customApi.maxTokens || 1024),
+          Math.max(256, settings.customApi.maxTokens || 2048),
           {
             stream: false,
             signal,
             extractData: true,
             includePreset: false,
-            includeInstruct: false,
+            includeInstruct: isTextCompletion,
           },
         );
         return typeof res === 'string' ? res : String(res?.content ?? '');
@@ -477,30 +480,6 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
     return typeof result === 'string' ? result : String(result ?? '');
   }
 
-  setTemporaryPrompt(content: string): void {
-    const c = getSTContext();
-    c?.setExtensionPrompt?.(
-      PROMPT_INJECT_KEY,
-      content,
-      EXTENSION_PROMPT_TYPE_IN_CHAT,
-      0,
-      false,
-      EXTENSION_PROMPT_ROLE_SYSTEM,
-    );
-  }
-
-  clearTemporaryPrompt(): void {
-    const c = getSTContext();
-    c?.setExtensionPrompt?.(
-      PROMPT_INJECT_KEY,
-      '',
-      EXTENSION_PROMPT_TYPE_IN_CHAT,
-      0,
-      false,
-      EXTENSION_PROMPT_ROLE_SYSTEM,
-    );
-  }
-
   async sendUserMessageAndWaitReply(
     actionText: string,
     signal: AbortSignal,
@@ -514,19 +493,27 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
     const mvuTimeoutMs = Math.max(5, options?.mvuWaitTimeoutSec ?? 45) * 1000;
     let mvuStarted = false;
     let mvuEnded = false;
+    let mvuZodEnded = false;
     let resolveMvuEnded: (() => void) | null = null;
 
     const onMvuStart = () => {
       mvuStarted = true;
       mvuEnded = false;
+      mvuZodEnded = false;
     };
     const onMvuEnd = () => {
       mvuEnded = true;
       resolveMvuEnded?.();
     };
+    const onMvuZodEnd = () => {
+      mvuEnded = true;
+      mvuZodEnded = true;
+      resolveMvuEnded?.();
+    };
 
     const offStart = waitForMvu ? this.onHostEvent('mag_variable_update_started', onMvuStart) : () => {};
     const offEnd = waitForMvu ? this.onHostEvent('mag_variable_update_ended', onMvuEnd) : () => {};
+    const offZodEnd = waitForMvu ? this.onHostEvent('mag_variable_update_ended_for_zod', onMvuZodEnd) : () => {};
 
     // Preserve any unrelated draft text in #send_textarea while calling Generate('normal')
     const textarea = document.getElementById('send_textarea') as HTMLTextAreaElement | null;
@@ -557,6 +544,8 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
 
       if (signal.aborted) return;
 
+      const chatBeforeReply = Array.isArray(c.chat) ? c.chat.length : 0;
+
       if (typeof c.generate === 'function') {
         await c.generate('normal');
       } else if (typeof c.executeSlashCommandsWithOptions === 'function') {
@@ -565,9 +554,23 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
         throw new Error('无法触发角色回复：未找到 generate 接口。');
       }
 
+      if (signal.aborted) return;
+
+      // Verify that SillyTavern actually produced a new non-empty assistant reply
+      const chatAfterReply = Array.isArray(c.chat) ? c.chat : [];
+      const lastMsg = chatAfterReply.at(-1);
+      const gotNewAssistantReply =
+        chatAfterReply.length > chatBeforeReply &&
+        lastMsg &&
+        !lastMsg.is_user &&
+        String(lastMsg.mes ?? lastMsg.message ?? '').trim().length > 0;
+      if (!gotNewAssistantReply) {
+        throw new Error('角色未生成有效回复（可能被 API 报错、限流或扩展拦截），已停止后续轮次。');
+      }
+
       if (waitForMvu && !signal.aborted) {
         await this.waitForAsyncMvu(
-          () => ({ started: mvuStarted, ended: mvuEnded }),
+          () => ({ started: mvuStarted, ended: mvuEnded, zodEnded: mvuZodEnded }),
           cb => { resolveMvuEnded = cb; },
           mvuTimeoutMs,
           signal,
@@ -577,6 +580,7 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
     } finally {
       offStart();
       offEnd();
+      offZodEnd();
       signal.removeEventListener('abort', onAbort);
       if (textarea && savedDraft !== null && textarea.value === '') {
         textarea.value = savedDraft;
@@ -585,7 +589,7 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
   }
 
   private async waitForAsyncMvu(
-    getState: () => { started: boolean; ended: boolean },
+    getState: () => { started: boolean; ended: boolean; zodEnded: boolean },
     setResolver: (cb: (() => void) | null) => void,
     timeoutMs: number,
     signal: AbortSignal,
@@ -595,7 +599,6 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
     const isExtraRunning = () => Boolean(mvuGlobal?.isDuringExtraAnalysis?.());
     const hasMvu = Boolean(mvuGlobal);
 
-    // If MVU is not loaded on this card and no update event fired, skip waiting
     if (!hasMvu && !getState().started) return;
 
     const sleep = (ms: number) =>
@@ -609,30 +612,45 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
         signal.addEventListener('abort', onA, { once: true });
       });
 
-    // Brief grace period to let MVU's MESSAGE_RECEIVED handler kick off async update / extra_analysis
     await sleep(350);
     if (signal.aborted) return;
 
-    const initial = getState();
-    if (!initial.started && !isExtraRunning()) {
-      // Wait up to 900ms more in case async extra_analysis starts slightly delayed
+    let sawExtra = isExtraRunning();
+    if (!getState().started && !sawExtra) {
       await sleep(900);
       if (signal.aborted) return;
-      if (!getState().started && !isExtraRunning()) return;
+      sawExtra = isExtraRunning();
+      if (!getState().started && !sawExtra) return;
     }
 
     onWaiting?.();
     const deadline = Date.now() + timeoutMs;
+    let extraFinishedAt: number | null = null;
 
     while (!signal.aborted && Date.now() < deadline) {
-      const st = getState();
-      if (st.ended && !isExtraRunning()) {
-        // Short settle window to ensure zod/post-handlers finish writing variables
-        await sleep(250);
-        if (!isExtraRunning()) return;
+      const runningExtra = isExtraRunning();
+      if (runningExtra) {
+        sawExtra = true;
+        extraFinishedAt = null;
+      } else if (sawExtra && extraFinishedAt === null) {
+        extraFinishedAt = Date.now();
       }
+
+      const st = getState();
+      if (st.zodEnded && !runningExtra) {
+        await sleep(150);
+        if (!isExtraRunning()) return;
+      } else if (st.ended && !runningExtra) {
+        // Give zod post-handler a short window to finish committing variables
+        await sleep(400);
+        if (!isExtraRunning()) return;
+      } else if (sawExtra && !runningExtra && !st.started && extraFinishedAt !== null && Date.now() - extraFinishedAt > 1500) {
+        // Extra analysis finished (or failed) without emitting VARIABLE_UPDATE_STARTED — don't stall until 45s timeout!
+        return;
+      }
+
       await new Promise<void>(resolve => {
-        const remaining = Math.max(100, Math.min(500, deadline - Date.now()));
+        const remaining = Math.max(100, Math.min(400, deadline - Date.now()));
         const timer = setTimeout(() => {
           setResolver(null);
           resolve();

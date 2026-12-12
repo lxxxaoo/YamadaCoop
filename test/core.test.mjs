@@ -14,6 +14,8 @@ import {
   formatSelectedVariables,
   normalizeChatState,
   normalizeGlobalSettings,
+  normalizeSavedProfiles,
+  parseAiStopSignal,
   renderPromptTemplate,
   resolveEffectiveRunConfig,
   sanitizePlannedAction,
@@ -70,6 +72,7 @@ test('filterContextMessages extracts regex matches and handles fallback vs skip'
   const skipped = filterContextMessages(msgs, {
     ...DEFAULT_CONTEXT_FILTER,
     regexEnabled: true,
+    regexApplyScope: 'all',
     regexPattern: '<content>([\\s\\S]*?)</content>',
     regexFlags: 'gs',
     regexMode: 'group1',
@@ -77,6 +80,19 @@ test('filterContextMessages extracts regex matches and handles fallback vs skip'
   });
   assert.equal(skipped.keptCount, 1);
   assert.equal(skipped.skippedCount, 1);
+
+  // Default assistant_only scope must preserve player messages even with skip_message!
+  const assistantOnly = filterContextMessages(msgs, {
+    ...DEFAULT_CONTEXT_FILTER,
+    regexEnabled: true,
+    regexApplyScope: 'assistant_only',
+    regexPattern: '<content>([\\s\\S]*?)</content>',
+    regexFlags: 'gs',
+    regexMode: 'group1',
+    regexNoMatch: 'skip_message',
+  });
+  assert.equal(assistantOnly.keptCount, 2);
+  assert.equal(assistantOnly.messages[1].message, '我去哨塔打听消息。');
 
   const bad = compileContextRegex('[unclosed', 'g');
   assert.ok(bad.error);
@@ -170,8 +186,6 @@ test('CoopRunner runs multi-round task, feeds regex-extracted context & checked 
       receivedPlannerMsgs = msgs;
       return '我决定理性劝导新女王与高岗镇停火。';
     },
-    setTemporaryPrompt: () => {},
-    clearTemporaryPrompt: () => {},
     sendUserMessageAndWaitReply: async action => {
       roundCounter++;
       messages.push({ id: messages.length, name: 'aoo', role: 'user', message: action });
@@ -250,8 +264,6 @@ test('variables reader, variableStopExpr, Dry-Run, async MVU wait, and retries w
       if (planAttempts === 1) throw new Error('429 rate limit');
       return '继续推进最终幕。';
     },
-    setTemporaryPrompt: () => {},
-    clearTemporaryPrompt: () => {},
     sendUserMessageAndWaitReply: async (_action, _signal, opts) => {
       if (opts?.waitForMvu) {
         opts.onWaitingMvu?.();
@@ -285,4 +297,89 @@ test('variables reader, variableStopExpr, Dry-Run, async MVU wait, and retries w
   assert.equal(waitedMvu, true);
   assert.equal(res.completedRounds, 1);
   assert.equal(res.matchedStopRegex, true);
+});
+
+test('AI self-stop signal stops cleanly before sending user message, stopRegex ignores <thinking>, preset switches once', async () => {
+  assert.deepEqual(parseAiStopSignal('[YAMADA_STOP: 已达成「立王」结局]'), {
+    shouldStop: true,
+    reason: '已达成「立王」结局',
+  });
+  assert.deepEqual(parseAiStopSignal('<think>完成</think>[YAMADA_STOP]'), {
+    shouldStop: true,
+    reason: 'AI 判定任务已完成',
+  });
+  assert.equal(parseAiStopSignal('我推开酒馆大门。').shouldStop, false);
+
+  const presetSwitches = [];
+  let sentCount = 0;
+  let planCalls = 0;
+  const msgs = [{ id: 0, name: '叙事者', role: 'assistant', message: '<content>开场。</content>' }];
+
+  const host = {
+    getCharacterContext: () => ({
+      chatId: 'c-ai-stop',
+      characterName: '命定之诗',
+      userName: 'aoo',
+      description: '',
+      personality: '',
+      scenario: '',
+    }),
+    getRecentMessages: () => [...msgs],
+    getLatestVariables: () => null,
+    getWorldbookNames: () => [],
+    loadWorldbook: async () => [],
+    getPresetNames: () => ['默认', '测试预设'],
+    getCurrentPresetName: () => '默认',
+    selectPreset: name => {
+      presetSwitches.push(name);
+      return true;
+    },
+    getConnectionProfiles: () => [],
+    generatePlan: async () => {
+      planCalls++;
+      if (planCalls === 2) {
+        return '[YAMADA_STOP: 立王结局已触发，测试完成]';
+      }
+      return '继续推进剧情。';
+    },
+    sendUserMessageAndWaitReply: async action => {
+      sentCount++;
+      msgs.push({ id: msgs.length, name: 'aoo', role: 'user', message: action });
+      // Note <thinking> mentions "终局", but <content> does NOT — stopRegex must NOT false-trigger!
+      msgs.push({
+        id: msgs.length,
+        name: '叙事者',
+        role: 'assistant',
+        message: '<thinking>目前还不能进入终局</thinking><content>新女王向你点头致意。</content>',
+      });
+    },
+    stopGeneration: () => {},
+  };
+
+  const runner = new CoopRunner(host);
+  const globalSettings = normalizeGlobalSettings({
+    ...DEFAULT_GLOBAL_SETTINGS,
+    replyPreset: '测试预设',
+    enableAiStop: true,
+    contextFilter: {
+      ...DEFAULT_CONTEXT_FILTER,
+      regexEnabled: true,
+      regexPattern: '<content>([\\s\\S]*?)</content>',
+      regexFlags: 'gs',
+      regexMode: 'group1',
+    },
+  });
+  const chatState = normalizeChatState({ ...DEFAULT_CHAT_STATE, rounds: 10, stopRegex: '终局' });
+
+  const res = await runner.run({ globalSettings, chatState });
+  assert.equal(sentCount, 1); // Round 2 stopped by AI BEFORE sending!
+  assert.equal(res.completedRounds, 1);
+  assert.equal(res.stoppedByAi, true);
+  assert.match(res.stopReason, /立王结局已触发/);
+  // Preset switched ONCE at start and restored ONCE at end (not per round!)
+  assert.deepEqual(presetSwitches, ['测试预设', '默认']);
+
+  const saved = normalizeSavedProfiles([{ id: 'p1', name: '立王方案', rounds: 100, task: '走立王' }]);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].rounds, 100);
 });

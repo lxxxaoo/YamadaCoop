@@ -5,12 +5,16 @@ import type {
   PromptTemplateSettings,
 } from './types';
 
+export const AI_STOP_RULE_TEXT =
+  '停止判定：当你确认本次任务目标已达成、目标事件分支已结束，或剧情已明确无法继续推进时，请不要输出玩家行动，只输出 [YAMADA_STOP: 简短原因] 即可自动结束任务。';
+
 export interface PlannerInput {
   character: CharacterContext;
   filteredMessages: ChatMessageView[];
   task: string;
   loreText: string;
   variablesText?: string;
+  enableAiStop?: boolean;
   round: number;
   totalRounds: number;
   templates: PromptTemplateSettings;
@@ -46,7 +50,17 @@ export function buildCharacterCardSummary(character: CharacterContext): string {
 }
 
 export function buildPlannerMessages(input: PlannerInput): PlannerMessage[] {
-  const { character, filteredMessages, task, loreText, variablesText = '', round, totalRounds, templates } = input;
+  const {
+    character,
+    filteredMessages,
+    task,
+    loreText,
+    variablesText = '',
+    enableAiStop = true,
+    round,
+    totalRounds,
+    templates,
+  } = input;
   const userName = character.userName || '玩家';
   const charName = character.characterName || '角色';
   const charCard = templates.includeCharCard ? buildCharacterCardSummary(character) : '';
@@ -57,6 +71,7 @@ export function buildPlannerMessages(input: PlannerInput): PlannerMessage[] {
     task: task.trim(),
     worldbook: loreText.trim(),
     variables: variablesText.trim(),
+    ai_stop_rule: enableAiStop ? AI_STOP_RULE_TEXT : '',
     char_card: charCard,
     char_description: character.description.trim(),
     char_personality: character.personality.trim(),
@@ -65,7 +80,11 @@ export function buildPlannerMessages(input: PlannerInput): PlannerMessage[] {
     total_rounds: String(totalRounds),
   };
 
-  const systemText = renderPromptTemplate(templates.systemTemplate, vars);
+  let systemText = renderPromptTemplate(templates.systemTemplate, vars);
+  // If user customized systemTemplate without {{ai_stop_rule}}, still append the stop rule when enabled
+  if (enableAiStop && !templates.systemTemplate.includes('ai_stop_rule')) {
+    systemText = systemText ? `${systemText}\n\n${AI_STOP_RULE_TEXT}` : AI_STOP_RULE_TEXT;
+  }
   const turnText = renderPromptTemplate(templates.turnTemplate, vars);
 
   const messages: PlannerMessage[] = [];
@@ -84,6 +103,20 @@ export function buildPlannerMessages(input: PlannerInput): PlannerMessage[] {
   }
 
   return messages;
+}
+
+export function parseAiStopSignal(raw: string): { shouldStop: boolean; reason: string } {
+  const cleaned = String(raw ?? '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim();
+  const match = cleaned.match(/\[\s*YAMADA_STOP(?:\s*[:：]\s*([^\]]*))?\s*\]/i);
+  if (!match) {
+    return { shouldStop: false, reason: '' };
+  }
+  return {
+    shouldStop: true,
+    reason: (match[1] ?? '').trim() || 'AI 判定任务已完成',
+  };
 }
 
 export function sanitizePlannedAction(raw: string, userName = ''): string {

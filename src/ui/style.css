@@ -1272,6 +1272,64 @@
   color: var(--yc-muted);
 }
 
+/* ==================== Suite Results ==================== */
+#yc-root .yc-suite-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#yc-root .yc-suite-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid var(--yc-border);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.24);
+}
+
+#yc-root .yc-suite-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#yc-root .yc-suite-card-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--yc-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#yc-root .yc-suite-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--yc-muted);
+}
+
+#yc-root .yc-suite-assert {
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+#yc-root .yc-suite-assert[data-passed="true"] {
+  color: #9af0b5;
+}
+
+#yc-root .yc-suite-assert[data-passed="false"] {
+  color: #f6b0b0;
+}
+
 .yc-hidden {
   display: none !important;
 }

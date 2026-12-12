@@ -248,4 +248,11 @@ export interface CoopHostAdapter {
   ): Promise<void>;
 
   stopGeneration(): void;
+
+  /** Optional host hooks used by SuiteRunner for checkpointing & native branching */
+  getCurrentChatInfo?(): { chatId: string; messageCount: number; lastMessageId: number } | null;
+  createBranchFromMessage?(mesId: number): Promise<string>;
+  openChatByName?(chatName: string): Promise<void>;
+  rewindToMessage?(mesId: number): Promise<void>;
+  installAlertInterceptor?(onAlert: (message: string) => void): () => void;
 }

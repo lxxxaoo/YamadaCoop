@@ -12,6 +12,7 @@ import {
   DEFAULT_GLOBAL_SETTINGS,
   DEFAULT_PROMPT_SKELETON,
   DEFAULT_STOP_RULES,
+  DEFAULT_SUITE_EXAMPLE_YAML,
   evaluateVariableCondition,
   extractAutoOptions,
   filterContextMessages,
@@ -20,8 +21,10 @@ import {
   normalizeGlobalSettings,
   normalizeSavedProfiles,
   parseAiStopSignal,
+  parseSuiteText,
   pickAutoOption,
   renderPromptTemplate,
+  SuiteRunner,
   sanitizePlannedAction,
   summarizeWorldbookEntries,
 } from '../dist/core.mjs';
@@ -574,4 +577,144 @@ test('option actionMode supports both pure direct mode (error on miss, 0 AI call
   assert.equal(hybridPlannerCalls, 1);
   assert.match(hybridSent[0], /随身装备/);
   assert.equal(hybridSent[1], '回退 AI 生成的行动');
+});
+
+test('SuiteRunner parses YAML/JSON suites, checkpoints, branches natively, applies template overrides, and evaluates assertions', async () => {
+  const parsedExample = parseSuiteText(DEFAULT_SUITE_EXAMPLE_YAML);
+  assert.equal(parsedExample.error, null);
+  assert.equal(parsedExample.summary.checkpointCount, 1);
+  assert.equal(parsedExample.summary.branchCount, 2);
+
+  const badRef = parseSuiteText(
+    `name: bad\nsteps:\n  - type: branch\n    from: missing_cp\n    branches:\n      - name: b1\n        steps: [{ type: send, text: "hi" }]`,
+  );
+  assert.match(badRef.error, /尚未在前面定义/);
+
+  const suiteYaml = `
+name: 多分支回归套件
+defaults:
+  promptSkeleton:
+    systemTemplate: "CUSTOM_SUITE_SYS {{task}}"
+steps:
+  - type: send
+    name: 前置到达入口
+    text: "触发入口"
+  - type: checkpoint
+    id: entry_cp
+  - type: branch
+    from: entry_cp
+    mode: new_branch
+    branches:
+      - name: 路线A
+        steps:
+          - type: run
+            task: "走A线"
+            rounds: 1
+          - type: assert
+            name: A线变量达标
+            expr: "stat_data.route == A"
+      - name: 路线B
+        steps:
+          - type: send
+            text: "走B线"
+          - type: assert
+            name: B线回复校验
+            replyRegex: "已进入B分支"
+`;
+  const parsed = parseSuiteText(suiteYaml);
+  assert.equal(parsed.error, null);
+  assert.equal(parsed.summary.hasSkeletonOverride, true);
+
+  let currentChat = 'root_chat';
+  const chats = {
+    root_chat: {
+      msgs: [{ id: 0, name: '叙事者', role: 'assistant', message: '开场。' }],
+      vars: { stat_data: { route: 'init' } },
+    },
+  };
+  let branchSeq = 0;
+  let sawCustomSkeleton = false;
+  let alertRestored = false;
+
+  const host = {
+    getCharacterContext: () => ({
+      chatId: currentChat,
+      characterName: '测试卡',
+      userName: '玩家',
+      personaDescription: '',
+      description: '',
+      personality: '',
+      scenario: '',
+    }),
+    getRecentMessages: () => [...chats[currentChat].msgs],
+    getLatestVariables: () => chats[currentChat].vars,
+    getWorldbookNames: () => [],
+    loadWorldbook: async () => [],
+    getPresetNames: () => [],
+    getCurrentPresetName: () => null,
+    selectPreset: () => true,
+    getConnectionProfiles: () => [],
+    getCurrentChatInfo: () => ({
+      chatId: currentChat,
+      messageCount: chats[currentChat].msgs.length,
+      lastMessageId: chats[currentChat].msgs.length - 1,
+    }),
+    createBranchFromMessage: async mesId => {
+      branchSeq++;
+      const name = `${currentChat} - Branch #${branchSeq}`;
+      chats[name] = {
+        msgs: chats[currentChat].msgs.slice(0, mesId + 1).map(m => ({ ...m })),
+        vars: JSON.parse(JSON.stringify(chats[currentChat].vars)),
+      };
+      return name;
+    },
+    openChatByName: async name => {
+      currentChat = name;
+    },
+    installAlertInterceptor: () => () => {
+      alertRestored = true;
+    },
+    generatePlan: async msgs => {
+      if (msgs[0].content.includes('CUSTOM_SUITE_SYS 走A线')) {
+        sawCustomSkeleton = true;
+      }
+      return '执行A线行动';
+    },
+    sendUserMessageAndWaitReply: async action => {
+      const c = chats[currentChat];
+      c.msgs.push({ id: c.msgs.length, name: '玩家', role: 'user', message: action });
+      if (action.includes('A线')) {
+        c.vars = { stat_data: { route: 'A' } };
+        c.msgs.push({ id: c.msgs.length, name: '叙事者', role: 'assistant', message: '已进入A分支' });
+      } else if (action.includes('B线')) {
+        c.vars = { stat_data: { route: 'B' } };
+        c.msgs.push({ id: c.msgs.length, name: '叙事者', role: 'assistant', message: '已进入B分支' });
+      } else {
+        c.msgs.push({ id: c.msgs.length, name: '叙事者', role: 'assistant', message: '入口已开启' });
+      }
+    },
+    stopGeneration: () => {},
+  };
+
+  const coopRunner = new CoopRunner(host);
+  const suiteRunner = new SuiteRunner(host, coopRunner);
+  const baseGlobal = normalizeGlobalSettings(DEFAULT_GLOBAL_SETTINGS);
+  const snap = await suiteRunner.run({
+    spec: parsed.spec,
+    globalSettings: baseGlobal,
+    chatState: DEFAULT_CHAT_STATE,
+    interceptAlerts: true,
+  });
+
+  assert.equal(snap.busy, false);
+  assert.equal(sawCustomSkeleton, true);
+  assert.equal(alertRestored, true);
+  assert.equal(baseGlobal.promptSkeleton.systemTemplate, DEFAULT_PROMPT_SKELETON.systemTemplate);
+  assert.equal(currentChat, 'root_chat');
+  assert.equal(snap.results.length, 3);
+  assert.equal(snap.results[0].status, 'pass');
+  assert.equal(snap.results[1].status, 'pass');
+  assert.equal(snap.results[1].branchChatName, 'root_chat - Branch #1');
+  assert.equal(snap.results[2].status, 'pass');
+  assert.equal(snap.results[2].branchChatName, 'root_chat - Branch #2');
 });

@@ -102,6 +102,10 @@ export class CoopRunner {
     };
   }
 
+  appendExternalLog(level: LogLevel, message: string, durationMs?: number): void {
+    this.pushLog(level, this.snapshot.currentRound, message, durationMs);
+  }
+
   private pushLog(level: LogLevel, round: number, message: string, durationMs?: number): void {
     const entry: RunnerLogEntry = {
       timestamp: Date.now(),

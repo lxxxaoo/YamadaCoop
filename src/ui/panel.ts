@@ -8,6 +8,8 @@ import {
   normalizeGlobalSettings,
   normalizeSavedProfiles,
 } from '../core/settings';
+import { DEFAULT_SUITE_EXAMPLE_YAML, parseSuiteText, type SuiteSnapshot } from '../core/suite';
+import type { SuiteRunner } from '../core/suite-runner';
 import type {
   ActionMode,
   AutoOptionSelectMode,
@@ -31,10 +33,11 @@ import { formatSelectedVariables } from '../core/variables';
 import { summarizeWorldbookEntries } from '../core/worldbook';
 import { formatDetailedError, type SillyTavernHostAdapter } from '../host/sillytavern';
 
-export type RunnerTab = 'run' | 'action' | 'logs';
+export type RunnerTab = 'run' | 'action' | 'suite' | 'logs';
 export type ConfigTab = 'engine' | 'skeleton';
 
 const EXTENSION_DRAWER_ID = 'yc-st-extension-settings';
+const SUITE_DRAFT_STORAGE_KEY = 'yamada_coop_suite_draft_v1';
 
 const BIND_TAG_LABELS: Record<WorldbookBindTag, string> = {
   chat: '聊天',
@@ -96,6 +99,7 @@ export class YamadaCoopUI {
   private globalSettings: GlobalSettings;
   private chatState: ChatCoopState;
   private unsubRunner: (() => void) | null = null;
+  private unsubSuite: (() => void) | null = null;
   private unsubLogs: (() => void) | null = null;
   private unsubEvents: (() => void)[] = [];
   private timerInterval: number | null = null;
@@ -196,6 +200,16 @@ export class YamadaCoopUI {
   private logCountBadgeEl!: HTMLSpanElement;
   private logListEl!: HTMLDivElement;
 
+  // Suite tab elements
+  private suiteFileInput!: HTMLInputElement;
+  private suiteScriptInput!: HTMLTextAreaElement;
+  private suiteValidationEl!: HTMLDivElement;
+  private suiteInterceptAlertsCheck!: HTMLInputElement;
+  private suiteStartBtn!: HTMLButtonElement;
+  private suiteStopBtn!: HTMLButtonElement;
+  private suiteStatusEl!: HTMLDivElement;
+  private suiteResultsEl!: HTMLDivElement;
+
   // Dry-run overlay elements
   private dryRunOverlayEl!: HTMLDivElement;
   private dryRunStatsEl!: HTMLDivElement;
@@ -251,6 +265,7 @@ export class YamadaCoopUI {
   constructor(
     private readonly host: SillyTavernHostAdapter,
     private readonly runner: CoopRunner,
+    private readonly suiteRunner: SuiteRunner,
   ) {
     this.globalSettings = this.host.readGlobalSettings();
     this.chatState = this.host.readChatState();
@@ -264,9 +279,11 @@ export class YamadaCoopUI {
     this.bindHostEvents();
 
     this.unsubRunner = this.runner.subscribe(snap => this.renderRunnerSnapshot(snap));
+    this.unsubSuite = this.suiteRunner.subscribe(snap => this.renderSuiteSnapshot(snap));
     this.unsubLogs = this.runner.subscribeLogs(logs => this.renderLogs(logs));
 
     this.syncAllUiFromState();
+    this.loadSavedSuiteDraft();
     void this.refreshWorldbookDropdown(true);
     this.updateVisibilityFromEnabled();
   }
@@ -279,6 +296,8 @@ export class YamadaCoopUI {
     }
     this.unsubRunner?.();
     this.unsubRunner = null;
+    this.unsubSuite?.();
+    this.unsubSuite = null;
     this.unsubLogs?.();
     this.unsubLogs = null;
     for (const off of this.unsubEvents) off();
@@ -406,6 +425,7 @@ export class YamadaCoopUI {
         <div class="yc-tabs" style="padding: 0 14px;">
           <button class="yc-tab yc-active" type="button" data-yc-rtab="run">运行</button>
           <button class="yc-tab" type="button" data-yc-rtab="action">行动配置</button>
+          <button class="yc-tab" type="button" data-yc-rtab="suite">剧本</button>
           <button class="yc-tab" type="button" data-yc-rtab="logs">日志</button>
         </div>
 
@@ -727,7 +747,39 @@ export class YamadaCoopUI {
             </div>
           </div>
 
-          <!-- Tab 3: 日志 -->
+          <!-- Tab 3: 剧本（声明式多分支自动跑测） -->
+          <div class="yc-runner-pane yc-hidden" data-yc-rpane="suite">
+            <div class="yc-row-between">
+              <div class="yc-row-gap">
+                <button id="yc-suite-import-btn" class="yc-btn yc-btn-sm" type="button">导入 YAML/JSON</button>
+                <button id="yc-suite-example-btn" class="yc-btn yc-btn-sm" type="button">加载示例</button>
+                <input id="yc-suite-file-input" type="file" accept=".yaml,.yml,.json,application/json,text/yaml" class="yc-hidden" />
+              </div>
+              <button type="button" class="yc-expand-btn" data-expand="suiteScript">⤢ 放大编辑</button>
+            </div>
+
+            <div class="yc-field">
+              <textarea id="yc-suite-script-input" class="yc-textarea yc-code-textarea" rows="7" placeholder="粘贴或导入 YAML / JSON 测试剧本（支持 defaults 模板覆盖、send、run、checkpoint、branch 原生分支与 assert）…"></textarea>
+              <div id="yc-suite-validation" class="yc-hint">尚未加载剧本</div>
+            </div>
+
+            <label class="yc-check">
+              <input id="yc-suite-intercept-alerts" type="checkbox" checked />
+              <span>挂机时自动拦截 window.alert() 并写入日志（防弹窗阻塞）</span>
+            </label>
+
+            <div class="yc-action-row">
+              <div id="yc-suite-status" class="yc-hint" style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">就绪</div>
+              <div class="yc-btn-group">
+                <button id="yc-suite-stop-btn" class="yc-btn yc-btn-danger" type="button" disabled>停止</button>
+                <button id="yc-suite-start-btn" class="yc-btn yc-btn-primary" type="button">开始剧本</button>
+              </div>
+            </div>
+
+            <div id="yc-suite-results" class="yc-suite-results"></div>
+          </div>
+
+          <!-- Tab 4: 日志 -->
           <div class="yc-runner-pane yc-hidden" data-yc-rpane="logs" style="overflow: hidden;">
             <div class="yc-row-between">
               <span id="yc-log-count" class="yc-badge">0 条记录</span>
@@ -869,6 +921,15 @@ export class YamadaCoopUI {
 
     this.logCountBadgeEl = q('#yc-log-count');
     this.logListEl = q('#yc-log-list');
+
+    this.suiteFileInput = q('#yc-suite-file-input');
+    this.suiteScriptInput = q('#yc-suite-script-input');
+    this.suiteValidationEl = q('#yc-suite-validation');
+    this.suiteInterceptAlertsCheck = q('#yc-suite-intercept-alerts');
+    this.suiteStartBtn = q('#yc-suite-start-btn');
+    this.suiteStopBtn = q('#yc-suite-stop-btn');
+    this.suiteStatusEl = q('#yc-suite-status');
+    this.suiteResultsEl = q('#yc-suite-results');
 
     this.dryRunOverlayEl = q('#yc-dryrun-overlay');
     this.dryRunStatsEl = q('#yc-dryrun-stats');
@@ -1146,6 +1207,25 @@ export class YamadaCoopUI {
       this.renderVariablePreviewHint();
     });
 
+    // Suite Tab
+    root.querySelector('#yc-suite-import-btn')!.addEventListener('click', () => this.suiteFileInput.click());
+    this.suiteFileInput.addEventListener('change', () => void this.handleImportSuiteFile());
+    root.querySelector('#yc-suite-example-btn')!.addEventListener('click', () => {
+      this.setSuiteScriptText(DEFAULT_SUITE_EXAMPLE_YAML);
+    });
+    this.suiteScriptInput.addEventListener('input', () => {
+      this.saveAndValidateSuiteDraft(this.suiteScriptInput.value);
+    });
+    this.suiteStartBtn.addEventListener('click', () => void this.handleStartSuite());
+    this.suiteStopBtn.addEventListener('click', () => this.suiteRunner.stop());
+    this.suiteResultsEl.addEventListener('click', e => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-open-branch]');
+      const targetChat = btn?.dataset.openBranch;
+      if (targetChat) {
+        void this.host.openChatByName(targetChat);
+      }
+    });
+
     // Logs Tab
     root.querySelector('#yc-log-clear-btn')!.addEventListener('click', () => this.runner.clearLogs());
     root.querySelector('#yc-log-copy-btn')!.addEventListener('click', () => {
@@ -1187,6 +1267,18 @@ export class YamadaCoopUI {
               this.updateChatState({
                 aiContext: { ...this.chatState.aiContext, globalRules: next },
               });
+            },
+          });
+        } else if (key === 'suiteScript') {
+          this.openLargeEditor({
+            title: '声明式测试剧本（YAML / JSON）',
+            description:
+              '支持 defaults（含 promptSkeleton 覆盖）、send、run、checkpoint、branch（原生分支）与 assert。',
+            value: this.suiteScriptInput.value,
+            placeholder: this.suiteScriptInput.placeholder,
+            monospace: true,
+            onSave: next => {
+              this.setSuiteScriptText(next);
             },
           });
         }
@@ -2435,6 +2527,135 @@ export class YamadaCoopUI {
     } finally {
       this.stUpdateBtn.disabled = false;
     }
+  }
+
+  // ==================== Suite Helpers ====================
+
+  private loadSavedSuiteDraft(): void {
+    try {
+      const saved = window.localStorage?.getItem(SUITE_DRAFT_STORAGE_KEY) ?? '';
+      if (saved) {
+        this.suiteScriptInput.value = saved;
+        this.validateSuiteText(saved);
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+  }
+
+  private setSuiteScriptText(text: string): void {
+    this.suiteScriptInput.value = text;
+    this.saveAndValidateSuiteDraft(text);
+  }
+
+  private saveAndValidateSuiteDraft(text: string): void {
+    try {
+      window.localStorage?.setItem(SUITE_DRAFT_STORAGE_KEY, text);
+    } catch {
+      // ignore
+    }
+    this.validateSuiteText(text);
+  }
+
+  private validateSuiteText(text: string): void {
+    if (!text.trim()) {
+      this.suiteValidationEl.className = 'yc-hint';
+      this.suiteValidationEl.textContent = '尚未加载剧本';
+      return;
+    }
+    const res = parseSuiteText(text);
+    if (res.error || !res.summary) {
+      this.suiteValidationEl.className = 'yc-hint yc-hint-error';
+      this.suiteValidationEl.textContent = res.error ?? '解析失败';
+      return;
+    }
+    const s = res.summary;
+    const extras = s.hasSkeletonOverride ? ' · 含模板覆盖' : '';
+    this.suiteValidationEl.className = 'yc-hint';
+    this.suiteValidationEl.textContent = `✓ 「${s.name}」：${s.totalSteps} 步 · ${s.checkpointCount} 检查点 · ${s.branchCount} 条分支${extras}`;
+  }
+
+  private async handleImportSuiteFile(): Promise<void> {
+    const file = this.suiteFileInput.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      this.setSuiteScriptText(text);
+    } catch (err) {
+      this.suiteValidationEl.className = 'yc-hint yc-hint-error';
+      this.suiteValidationEl.textContent = `读取文件失败：${formatDetailedError(err)}`;
+    } finally {
+      this.suiteFileInput.value = '';
+    }
+  }
+
+  private async handleStartSuite(): Promise<void> {
+    const parsed = parseSuiteText(this.suiteScriptInput.value);
+    if (parsed.error || !parsed.spec) {
+      this.suiteValidationEl.className = 'yc-hint yc-hint-error';
+      this.suiteValidationEl.textContent = parsed.error ?? '请先导入或填写有效的剧本';
+      return;
+    }
+    try {
+      await this.suiteRunner.run({
+        spec: parsed.spec,
+        globalSettings: this.globalSettings,
+        chatState: this.chatState,
+        interceptAlerts: this.suiteInterceptAlertsCheck.checked,
+      });
+    } catch {
+      // SuiteRunner already updates snapshot and logs
+    }
+  }
+
+  private renderSuiteSnapshot(snap: SuiteSnapshot): void {
+    this.suiteStartBtn.disabled = snap.busy;
+    this.suiteStopBtn.disabled = !snap.busy;
+    this.suiteStatusEl.textContent = snap.statusText || '就绪';
+
+    if (snap.results.length === 0) {
+      this.suiteResultsEl.innerHTML = '';
+      return;
+    }
+
+    const statusBadge = (st: SuiteSnapshot['results'][number]['status']) => {
+      if (st === 'pass') return `<span class="yc-badge" data-state="busy">PASS</span>`;
+      if (st === 'fail') return `<span class="yc-badge" data-state="error">FAIL</span>`;
+      if (st === 'error') return `<span class="yc-badge" data-state="error">出错</span>`;
+      if (st === 'running') return `<span class="yc-badge" data-state="busy">运行中</span>`;
+      if (st === 'stopped') return `<span class="yc-badge">已停止</span>`;
+      return `<span class="yc-badge">等待</span>`;
+    };
+
+    this.suiteResultsEl.innerHTML = snap.results
+      .map(r => {
+        const dur = r.durationMs > 0 ? `${(r.durationMs / 1000).toFixed(1)}s` : '';
+        const jumpBtn = r.branchChatName
+          ? `<button type="button" class="yc-btn yc-btn-sm" data-open-branch="${escapeHtml(r.branchChatName)}">打开聊天</button>`
+          : '';
+        const assertionsHtml = r.assertions
+          .map(
+            a =>
+              `<div class="yc-suite-assert" data-passed="${a.passed ? 'true' : 'false'}">${a.passed ? '✓' : '✗'} ${escapeHtml(a.name)}：${escapeHtml(a.detail)}</div>`,
+          )
+          .join('');
+        const errHtml = r.error ? `<div class="yc-hint yc-hint-error">${escapeHtml(r.error)}</div>` : '';
+        return `
+        <div class="yc-suite-card">
+          <div class="yc-suite-card-head">
+            <span class="yc-suite-card-title">${escapeHtml(r.name)}</span>
+            ${statusBadge(r.status)}
+          </div>
+          <div class="yc-suite-card-meta">
+            <span>执行 ${r.roundsExecuted} 轮${dur ? ` · ${dur}` : ''}</span>
+            ${jumpBtn}
+          </div>
+          ${assertionsHtml}
+          ${errHtml}
+        </div>
+      `;
+      })
+      .join('');
   }
 
   private bindHostEvents(): void {

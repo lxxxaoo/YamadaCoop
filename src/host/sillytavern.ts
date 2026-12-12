@@ -833,6 +833,85 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
       shortCommitHash: typeof data?.shortCommitHash === 'string' ? data.shortCommitHash : undefined,
     };
   }
+
+  getCurrentChatInfo(): { chatId: string; messageCount: number; lastMessageId: number } | null {
+    const c = getSTContext();
+    if (!c) return null;
+    const rawId = (typeof c.getCurrentChatId === 'function' ? c.getCurrentChatId() : c.chatId) || '';
+    const chatId = String(rawId)
+      .replace(/\.jsonl$/i, '')
+      .trim();
+    if (!chatId) return null;
+    const chat = Array.isArray(c.chat) ? c.chat : [];
+    return {
+      chatId,
+      messageCount: chat.length,
+      lastMessageId: chat.length - 1,
+    };
+  }
+
+  async createBranchFromMessage(mesId: number): Promise<string> {
+    const url = new URL('/scripts/bookmarks.js', window.location.origin).href;
+    const mod = await import(/* @vite-ignore */ url);
+    if (typeof mod?.createBranch !== 'function') {
+      throw new Error('当前酒馆未暴露 createBranch 接口。');
+    }
+    const branchName = await mod.createBranch(mesId);
+    if (!branchName || typeof branchName !== 'string') {
+      throw new Error(`无法在楼层 #${mesId} 创建原生分支聊天。`);
+    }
+    return branchName;
+  }
+
+  async openChatByName(chatName: string): Promise<void> {
+    const c = this.ctx();
+    const cleanName = chatName.replace(/\.jsonl$/i, '').trim();
+    if (!cleanName) throw new Error('目标聊天名称为空。');
+
+    if (c.groupId) {
+      const groupUrl = new URL('/scripts/group-chats.js', window.location.origin).href;
+      const groupMod = await import(/* @vite-ignore */ groupUrl);
+      if (typeof groupMod?.openGroupChat !== 'function') {
+        throw new Error('当前酒馆未暴露 openGroupChat 接口。');
+      }
+      await groupMod.openGroupChat(c.groupId, cleanName);
+    } else {
+      const scriptUrl = new URL('/script.js', window.location.origin).href;
+      const scriptMod = await import(/* @vite-ignore */ scriptUrl);
+      if (typeof scriptMod?.openCharacterChat !== 'function') {
+        throw new Error('当前酒馆未暴露 openCharacterChat 接口。');
+      }
+      await scriptMod.openCharacterChat(cleanName);
+    }
+
+    await new Promise(resolve => setTimeout(resolve, 350));
+  }
+
+  async rewindToMessage(mesId: number): Promise<void> {
+    const c = this.ctx();
+    const chat = Array.isArray(c.chat) ? c.chat : [];
+    if (mesId >= chat.length - 1) return;
+    if (typeof c.executeSlashCommandsWithOptions !== 'function') {
+      throw new Error('当前酒馆不支持 slash command，无法原地回退楼层。');
+    }
+    await c.executeSlashCommandsWithOptions(`/cut ${mesId + 1}-${chat.length - 1}`, {
+      handleParserErrors: false,
+    });
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
+
+  installAlertInterceptor(onAlert: (message: string) => void): () => void {
+    if (typeof window === 'undefined' || typeof window.alert !== 'function') {
+      return () => {};
+    }
+    const originalAlert = window.alert;
+    window.alert = (msg?: unknown) => {
+      onAlert(String(msg ?? ''));
+    };
+    return () => {
+      window.alert = originalAlert;
+    };
+  }
 }
 
 export function notifyToast(message: string, kind: 'info' | 'success' | 'error' = 'info'): void {

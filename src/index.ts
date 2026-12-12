@@ -1,4 +1,5 @@
 import { CoopRunner } from './core/runner';
+import { SuiteRunner } from './core/suite-runner';
 import { getSTContext, SillyTavernHostAdapter } from './host/sillytavern';
 import { type ConfigTab, type RunnerTab, YamadaCoopUI } from './ui/panel';
 
@@ -7,6 +8,7 @@ declare global {
     __YAMADA_COOP__?: {
       ui: YamadaCoopUI;
       runner: CoopRunner;
+      suiteRunner: SuiteRunner;
       host: SillyTavernHostAdapter;
       open: (tab?: RunnerTab) => void;
       openConfig: (tab?: ConfigTab) => void;
@@ -21,12 +23,14 @@ function bootstrap(): void {
 
   const host = new SillyTavernHostAdapter();
   const runner = new CoopRunner(host);
-  const ui = new YamadaCoopUI(host, runner);
+  const suiteRunner = new SuiteRunner(host, runner);
+  const ui = new YamadaCoopUI(host, runner, suiteRunner);
   ui.mount();
 
   window.__YAMADA_COOP__ = {
     ui,
     runner,
+    suiteRunner,
     host,
     open: tab => ui.open(tab),
     openConfig: tab => ui.openConfig(tab),

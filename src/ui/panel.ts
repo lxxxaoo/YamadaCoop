@@ -442,7 +442,7 @@ export class YamadaCoopUI {
                     <button type="button" class="yc-expand-btn" data-expand="task">⤢ 放大编辑</button>
                   </span>
                 </label>
-                <textarea id="yc-task-input" class="yc-textarea" rows="4" placeholder="例如：测试雾人的新女王分支，始终选择善意且推动调查的行动，直到真相揭晓…"></textarea>
+                <textarea id="yc-task-input" class="yc-textarea" rows="4" placeholder="例如：测试主线分支，始终选择善意且推动调查的行动，直到事件达成结局…"></textarea>
               </div>
 
               <!-- 选项直选模式主区 -->
@@ -725,7 +725,7 @@ export class YamadaCoopUI {
                   </div>
                   <div class="yc-field">
                     <label class="yc-label" for="yc-var-paths">变量路径（每行一条或逗号分隔，支持点路径）</label>
-                    <textarea id="yc-var-paths" class="yc-textarea" rows="2" placeholder="例如：\n世界.当前时间\n好感度.雾人女王"></textarea>
+                    <textarea id="yc-var-paths" class="yc-textarea" rows="2" placeholder="例如：\n世界.当前时间\n好感度.角色A"></textarea>
                   </div>
                   <div id="yc-var-preview-hint" class="yc-hint">未配置变量路径</div>
                 </div>

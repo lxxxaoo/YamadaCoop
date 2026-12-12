@@ -38,7 +38,7 @@
 <body>
   <div class="st-mock-chat">
     <div class="st-mock-card">
-      <strong>SillyTavern 模拟宿主页面 · 命定之诗事件链测试</strong>
+      <strong>SillyTavern 模拟宿主页面 · 自动化跑测预览</strong>
       <p>用于在浏览器中预览 YamadaCoop 的任务配置、正则上下文提取、世界书条目勾选与 API/Prompt 配置。</p>
     </div>
   </div>
@@ -50,27 +50,25 @@
       {
         name: '叙事者',
         is_user: false,
-        mes: '<thinking>检查灰雾谷事件状态...</thinking>\n<content>灰雾谷边缘的寒风卷着铁锈味吹过高岗镇的木栅栏。哨塔上的无巢者卫兵朝你挥手，远方雾气里隐约传来虫群的低鸣。</content>\n<UpdateVariable>[{"op":"replace","path":"/事件/雾人新女王/阶段","value":"第一幕"}]</UpdateVariable>',
+        mes: '<thinking>检查主线事件状态...</thinking>\n<content>边境小镇的寒风吹过木栅栏，哨塔上的守卫朝你挥手，远方山谷里隐约传来异响。</content>\n<UpdateVariable>[{"op":"replace","path":"/事件/主线任务/阶段","value":"第一幕"}]</UpdateVariable>',
       },
       {
-        name: 'aoo',
+        name: '玩家',
         is_user: true,
-        mes: '我走上哨塔向无巢者卫兵询问高岗镇被围困的经过，并表示愿意协助探明雾人异动的根源。',
+        mes: '我走上哨塔向守卫询问小镇戒严的经过，并表示愿意协助调查异动的根源。',
       },
       {
         name: '叙事者',
         is_user: false,
-        mes: '<thinking>推进第一幕调查分支</thinking>\n<content>无巢者卫兵松了口气，压低声音道：“西巢的商队三天前就断了消息，死刑场那边最近多了不少穿着残破重甲的雾人王子——镇长正在集会所悬赏愿意深入旧巢溶洞的旅人。”</content>\n<UpdateVariable>[{"op":"replace","path":"/事件/雾人新女王/高岗镇","value":"戒备"}]</UpdateVariable>',
+        mes: '<thinking>推进第一幕调查分支</thinking>\n<content>守卫松了口气，压低声音道：“西侧商队三天前就断了消息，镇长正在集会所悬赏愿意深入旧遗迹调查的旅人。”</content>\n<UpdateVariable>[{"op":"replace","path":"/事件/主线任务/小镇状态","value":"戒备"}]</UpdateVariable>',
         swipe_id: 0,
         variables: [
           {
             stat_data: {
               事件: {
-                雾人新女王: {
+                主线任务: {
                   阶段: '第一幕',
-                  高岗镇: '戒备',
-                  西巢状态: '垂暮',
-                  南巢状态: '北上',
+                  小镇状态: '戒备',
                   结局: '',
                 },
               },
@@ -89,81 +87,76 @@
           apiUrl: 'https://api.example.com/v1',
           apiKey: 'sk-demo-masked',
           model: 'deepseek-chat',
-          maxTokens: 1024,
-          temperature: 0.7,
         },
-        replyPreset: '沉浸叙事预设',
-        defaultRounds: 100,
         roundDelaySec: 1,
         waitForMvu: true,
         mvuWaitTimeoutSec: 45,
         maxRetries: 1,
-        variablePaths: 'stat_data.事件.雾人新女王',
-        variableStopExpr: 'stat_data.事件.雾人新女王.阶段 == 终局',
-        stallLimitRounds: 8,
-        loreBudgetChars: 12000,
-        defaultTask: '保持善良选项，推进剧情测试事件链分支',
-        stopRegex: '',
-        contextFilter: {
-          historyWindow: 20,
-          roleFilter: 'all',
-          maxCharsPerMessage: 0,
-          regexEnabled: true,
-          regexPattern: '<content>([\\s\\S]*?)</content>',
-          regexFlags: 'gs',
-          regexMode: 'group1',
-          regexNoMatch: 'fallback_original',
-        },
-        selectedEntries: {
-          '命定之诗': ['101', '102'],
-        },
         showFloatingBall: true,
       },
     };
 
     const chatMetadata = {
       yamada_coop: {
-        task: '保持善良选项运行，主动调查高岗镇与西巢线索，推进《雾人的新女王》走向「立王」结局',
-        rounds: 100,
-        stopRegex: '往事归档|终局',
-        useCustomEntries: false,
-        selectedEntries: {},
+        actionMode: 'ai',
+        task: '保持善良选项运行，主动调查小镇与商队线索，推进主线走向和平结局',
+        rounds: 30,
+        stopRules: {
+          enableAiStop: true,
+          stopRegex: '事件归档|终局',
+          variableStopExpr: 'stat_data.事件.主线任务.阶段 == 终局',
+          stallLimitRounds: 8,
+        },
+        aiContext: {
+          globalRules: '每次输出不超过 100 字。',
+          includePersona: true,
+          includeCharCard: true,
+          includeLoreMeta: true,
+          loreBudgetChars: 12000,
+          variablePaths: 'stat_data.事件.主线任务',
+          contextFilter: {
+            historyWindow: 20,
+            roleFilter: 'all',
+            maxCharsPerMessage: 0,
+            regexEnabled: true,
+            regexApplyScope: 'assistant_only',
+            regexPattern: '<content>([\\s\\S]*?)</content>',
+            regexFlags: 'gs',
+            regexMode: 'group1',
+            regexNoMatch: 'fallback_original',
+          },
+          selectedEntries: {
+            '示例世界书': ['101', '102'],
+          },
+        },
       },
     };
 
     const worldbooks = {
-      '命定之诗': {
+      '示例世界书': {
         entries: {
           '101': {
             uid: 101,
-            comment: '[DLC][剧情事件] 雾人的新女王 (五幕战役：死巢雾人/西巢/南巢/五结局)',
-            key: ['雾人', '灰雾谷', '高岗镇', '新女王'],
-            content: '第一幕：高岗镇围困；第二幕：西巢珀壳商巢交涉；第三幕：旧巢溶洞；五结局：斩首/立王/归西/狂巢/驯母。'.repeat(12),
+            comment: '[主线事件] 边境异动（三幕调查与多结局）',
+            key: ['遗迹', '商队', '异动'],
+            content: '第一幕：小镇戒严；第二幕：遗迹调查；第三幕：和平停火或决战结局。'.repeat(10),
             disable: false,
             constant: false,
           },
           '102': {
             uid: 102,
-            comment: '[地理] 兽精边境 · 灰雾谷与高岗镇风物志',
-            key: ['灰雾谷', '高岗镇'],
-            content: '高岗镇坐落在灰雾谷东侧岩坡上，由无巢者与边境猎手共同守望。'.repeat(6),
+            comment: '[地理] 边境小镇与山谷风物志',
+            key: ['边境小镇', '山谷'],
+            content: '边境小镇坐落在山谷东侧岩坡上，由本地守卫与旅人共同守望。'.repeat(6),
             disable: false,
             constant: false,
           },
           '103': {
             uid: 103,
-            comment: '[事件] 群山回响 - 入口',
-            key: ['群山', '回响'],
-            content: '群山回响主线事件入口条目。'.repeat(5),
+            comment: '[支线] 失落的商队',
+            key: ['商队', '补给'],
+            content: '商队护送任务支线说明。'.repeat(5),
             disable: false,
-            constant: false,
-          },
-          '104': {
-            uid: 104,
-            comment: '[事件] 血姬 - 本体',
-            key: ['当前事件为血姬'],
-            content: '血姬事件本体。'.repeat(8),
-            disable: true,
             constant: false,
           },
         },
@@ -174,7 +167,7 @@
             uid: 201,
             comment: '测试准则：善良阵营决策树',
             key: [],
-            content: '优先保护平民、拒绝血祭、尽量促成和平停火。',
+            content: '优先保护平民、尽量促成和平停火。',
             disable: false,
             constant: true,
           },
@@ -183,7 +176,7 @@
     };
 
     window.__YAMADA_COOP_SEND_USER__ = async text => {
-      chat.push({ name: 'aoo', is_user: true, mes: text });
+      chat.push({ name: '玩家', is_user: true, mes: text });
     };
 
     window.SillyTavern = {
@@ -192,16 +185,16 @@
           chat,
           characters: [
             {
-              name: '命定之诗与黄昏之歌',
-              description: '大型奇幻冒险沙盒',
-              personality: '严密、客观',
-              scenario: '兽精边境 · 高岗镇',
+              name: '示例冒险世界',
+              description: '奇幻冒险沙盒示例',
+              personality: '客观、细腻',
+              scenario: '边境小镇',
             },
           ],
           characterId: '0',
           groupId: null,
-          name1: 'aoo',
-          name2: '命定之诗与黄昏之歌',
+          name1: '玩家',
+          name2: '示例冒险世界',
           getCurrentChatId: () => 'preview-chat-1',
           chatMetadata,
           saveMetadata: async () => {},
@@ -238,7 +231,7 @@
             ],
             sendRequest: async () => ({ content: 'OK' }),
           },
-          generateRaw: async () => '我决定先前往集会所面见镇长，了解高岗镇的防务与西巢商队的去向。',
+          generateRaw: async () => '我决定先前往集会所面见镇长，了解小镇防务与商队的去向。',
           generate: async () => {
             chat.push({
               name: '叙事者',

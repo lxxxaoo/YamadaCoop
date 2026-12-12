@@ -62,8 +62,8 @@ export function formatSelectedVariables(
 
 /**
  * Evaluates simple expressions like:
- *   stat_data.事件.雾人新女王.阶段 == 终局
- *   stat_data.事件.雾人新女王.结局 != ""
+ *   stat_data.事件.主线任务.阶段 == 终局
+ *   stat_data.事件.主线任务.结局 != ""
  *   stat_data.主角.等级 >= 10
  */
 export function evaluateVariableCondition(

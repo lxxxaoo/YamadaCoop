@@ -2277,7 +2277,7 @@ var YamadaCoopUI = class {
                     <button type="button" class="yc-expand-btn" data-expand="task">\u2922 \u653E\u5927\u7F16\u8F91</button>
                   </span>
                 </label>
-                <textarea id="yc-task-input" class="yc-textarea" rows="4" placeholder="\u4F8B\u5982\uFF1A\u6D4B\u8BD5\u96FE\u4EBA\u7684\u65B0\u5973\u738B\u5206\u652F\uFF0C\u59CB\u7EC8\u9009\u62E9\u5584\u610F\u4E14\u63A8\u52A8\u8C03\u67E5\u7684\u884C\u52A8\uFF0C\u76F4\u5230\u771F\u76F8\u63ED\u6653\u2026"></textarea>
+                <textarea id="yc-task-input" class="yc-textarea" rows="4" placeholder="\u4F8B\u5982\uFF1A\u6D4B\u8BD5\u4E3B\u7EBF\u5206\u652F\uFF0C\u59CB\u7EC8\u9009\u62E9\u5584\u610F\u4E14\u63A8\u52A8\u8C03\u67E5\u7684\u884C\u52A8\uFF0C\u76F4\u5230\u4E8B\u4EF6\u8FBE\u6210\u7ED3\u5C40\u2026"></textarea>
               </div>
 
               <!-- \u9009\u9879\u76F4\u9009\u6A21\u5F0F\u4E3B\u533A -->
@@ -2562,7 +2562,7 @@ var YamadaCoopUI = class {
                     <label class="yc-label" for="yc-var-paths">\u53D8\u91CF\u8DEF\u5F84\uFF08\u6BCF\u884C\u4E00\u6761\u6216\u9017\u53F7\u5206\u9694\uFF0C\u652F\u6301\u70B9\u8DEF\u5F84\uFF09</label>
                     <textarea id="yc-var-paths" class="yc-textarea" rows="2" placeholder="\u4F8B\u5982\uFF1A
 \u4E16\u754C.\u5F53\u524D\u65F6\u95F4
-\u597D\u611F\u5EA6.\u96FE\u4EBA\u5973\u738B"></textarea>
+\u597D\u611F\u5EA6.\u89D2\u8272A"></textarea>
                   </div>
                   <div id="yc-var-preview-hint" class="yc-hint">\u672A\u914D\u7F6E\u53D8\u91CF\u8DEF\u5F84</div>
                 </div>

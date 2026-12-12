@@ -353,7 +353,7 @@ export class YamadaCoopUI {
     const wrapper = el('div', { id: ST_SETTINGS_ID, class: 'inline-drawer' });
     const header = el('div', { class: 'inline-drawer-toggle inline-drawer-header' });
     header.append(
-      el('b', undefined, 'YamadaCoop · AI 自动化测试 / 陪玩'),
+      el('b', undefined, 'YamadaCoop v0.6.1 · AI 自动化测试 / 陪玩'),
       el('div', { class: 'inline-drawer-icon fa-solid fa-circle-chevron-down down' }),
     );
 
@@ -371,6 +371,8 @@ export class YamadaCoopUI {
     masterToggle.append(this.enabledMasterCheck, el('strong', undefined, '启用 YamadaCoop'));
 
     const topBtns = el('div', { class: 'yc-row-gap' });
+    const updateBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button', title: '从 GitHub 拉取最新版本' }, '更新');
+    updateBtn.addEventListener('click', () => void this.handleSelfUpdate(updateBtn));
     const refreshApiBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '刷新列表');
     refreshApiBtn.addEventListener('click', () => {
       this.refreshApiCatalogs();
@@ -378,7 +380,7 @@ export class YamadaCoopUI {
     });
     const openRunnerBtn = el('button', { class: 'yc-btn yc-btn-primary yc-btn-sm', type: 'button' }, '打开任务/上下文面板');
     openRunnerBtn.addEventListener('click', () => this.open('task'));
-    topBtns.append(refreshApiBtn, openRunnerBtn);
+    topBtns.append(updateBtn, refreshApiBtn, openRunnerBtn);
     topbar.append(masterToggle, topBtns);
 
     // Global Config sub-tabs (only low-frequency global settings here)
@@ -1372,6 +1374,30 @@ export class YamadaCoopUI {
     this.entryCountHint.textContent = breakdown
       ? `已勾选 ${totalSelected} 条（${scope}）：${breakdown}`
       : `已勾选 0 条（${scope}）；仅作为测试 AI 可见资料，不改角色卡绑定。`;
+  }
+
+  private async handleSelfUpdate(btn: HTMLButtonElement): Promise<void> {
+    btn.disabled = true;
+    const origText = btn.textContent;
+    btn.textContent = '更新中…';
+    try {
+      const res = await this.host.updateSelfExtension();
+      if (res.isUpToDate) {
+        notifyToast('YamadaCoop 已是最新版本', 'success');
+      } else {
+        const hash = res.shortCommitHash ? ` (${res.shortCommitHash})` : '';
+        notifyToast(`已更新到最新版${hash}，请刷新页面生效`, 'success');
+        if (window.confirm(`YamadaCoop 已更新到最新版${hash}，是否立即刷新页面生效？`)) {
+          window.location.reload();
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      notifyToast(`更新失败：${msg}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
   }
 
   private async handleTestApi(): Promise<void> {

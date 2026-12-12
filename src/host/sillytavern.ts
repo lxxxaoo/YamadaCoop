@@ -64,6 +64,7 @@ interface STContext {
     findPreset?: (name: string) => any;
     selectPreset?: (value: any) => Promise<void> | void;
   } | null;
+  getRequestHeaders?: () => Record<string, string>;
   ConnectionManagerRequestService?: {
     getSupportedProfiles?: () => any[];
     getProfile?: (profileId: string) => any;
@@ -685,6 +686,53 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * Calls SillyTavern's native /api/extensions/update endpoint to git-pull YamadaCoop.
+   * Detects the installed folder name from import.meta.url and supports both user-local and global installs.
+   */
+  async updateSelfExtension(): Promise<{ isUpToDate: boolean; shortCommitHash?: string }> {
+    const c = this.ctx();
+    const headers =
+      typeof c.getRequestHeaders === 'function'
+        ? c.getRequestHeaders()
+        : { 'Content-Type': 'application/json' };
+
+    let extensionName = 'third-party/YamadaCoop';
+    try {
+      const urlPath = decodeURIComponent(new URL(import.meta.url).pathname);
+      const m = urlPath.match(/\/scripts\/extensions\/(third-party\/[^/]+)\//);
+      if (m?.[1]) extensionName = m[1];
+    } catch {
+      // Fallback to default folder name
+    }
+
+    const attempt = async (isGlobal: boolean) => {
+      const resp = await fetch('/api/extensions/update', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ extensionName, global: isGlobal }),
+      });
+      return resp;
+    };
+
+    // Try user-local install first; if not found (404), retry as global install
+    let resp = await attempt(false);
+    if (resp.status === 404) {
+      resp = await attempt(true);
+    }
+
+    if (!resp.ok) {
+      const text = await resp.text().catch(() => '');
+      throw new Error(text || `更新失败 (HTTP ${resp.status})`);
+    }
+
+    const data: any = await resp.json();
+    return {
+      isUpToDate: Boolean(data?.isUpToDate),
+      shortCommitHash: typeof data?.shortCommitHash === 'string' ? data.shortCommitHash : undefined,
+    };
   }
 }
 

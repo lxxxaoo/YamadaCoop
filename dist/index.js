@@ -1471,6 +1471,42 @@ ${m.content}`).join("\n\n");
       clearTimeout(timer);
     }
   }
+  /**
+   * Calls SillyTavern's native /api/extensions/update endpoint to git-pull YamadaCoop.
+   * Detects the installed folder name from import.meta.url and supports both user-local and global installs.
+   */
+  async updateSelfExtension() {
+    const c = this.ctx();
+    const headers = typeof c.getRequestHeaders === "function" ? c.getRequestHeaders() : { "Content-Type": "application/json" };
+    let extensionName = "third-party/YamadaCoop";
+    try {
+      const urlPath = decodeURIComponent(new URL(import.meta.url).pathname);
+      const m = urlPath.match(/\/scripts\/extensions\/(third-party\/[^/]+)\//);
+      if (m?.[1]) extensionName = m[1];
+    } catch {
+    }
+    const attempt = async (isGlobal) => {
+      const resp2 = await fetch("/api/extensions/update", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ extensionName, global: isGlobal })
+      });
+      return resp2;
+    };
+    let resp = await attempt(false);
+    if (resp.status === 404) {
+      resp = await attempt(true);
+    }
+    if (!resp.ok) {
+      const text = await resp.text().catch(() => "");
+      throw new Error(text || `\u66F4\u65B0\u5931\u8D25 (HTTP ${resp.status})`);
+    }
+    const data = await resp.json();
+    return {
+      isUpToDate: Boolean(data?.isUpToDate),
+      shortCommitHash: typeof data?.shortCommitHash === "string" ? data.shortCommitHash : void 0
+    };
+  }
 };
 function notifyToast(message, kind = "info") {
   const toastr = globalThis.toastr;
@@ -1765,7 +1801,7 @@ var YamadaCoopUI = class {
     const wrapper = el("div", { id: ST_SETTINGS_ID, class: "inline-drawer" });
     const header = el("div", { class: "inline-drawer-toggle inline-drawer-header" });
     header.append(
-      el("b", void 0, "YamadaCoop \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
+      el("b", void 0, "YamadaCoop v0.6.1 \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
       el("div", { class: "inline-drawer-icon fa-solid fa-circle-chevron-down down" })
     );
     const drawerContent = el("div", { class: "inline-drawer-content" });
@@ -1779,6 +1815,8 @@ var YamadaCoopUI = class {
     });
     masterToggle.append(this.enabledMasterCheck, el("strong", void 0, "\u542F\u7528 YamadaCoop"));
     const topBtns = el("div", { class: "yc-row-gap" });
+    const updateBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button", title: "\u4ECE GitHub \u62C9\u53D6\u6700\u65B0\u7248\u672C" }, "\u66F4\u65B0");
+    updateBtn.addEventListener("click", () => void this.handleSelfUpdate(updateBtn));
     const refreshApiBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0\u5217\u8868");
     refreshApiBtn.addEventListener("click", () => {
       this.refreshApiCatalogs();
@@ -1786,7 +1824,7 @@ var YamadaCoopUI = class {
     });
     const openRunnerBtn = el("button", { class: "yc-btn yc-btn-primary yc-btn-sm", type: "button" }, "\u6253\u5F00\u4EFB\u52A1/\u4E0A\u4E0B\u6587\u9762\u677F");
     openRunnerBtn.addEventListener("click", () => this.open("task"));
-    topBtns.append(refreshApiBtn, openRunnerBtn);
+    topBtns.append(updateBtn, refreshApiBtn, openRunnerBtn);
     topbar.append(masterToggle, topBtns);
     const nav = el("div", { class: "yc-tabs" });
     this.cfgTabApiBtn = el("button", { class: "yc-tab yc-active", type: "button" }, "API \u4E0E\u8FD0\u884C");
@@ -2633,6 +2671,29 @@ var YamadaCoopUI = class {
     const scope = this.chatState.useCustomEntries ? "\u672C\u804A\u5929\u72EC\u7ACB\u914D\u7F6E" : "\u5168\u5C40\u9ED8\u8BA4\u914D\u7F6E";
     const breakdown = Object.entries(map).filter(([, ids]) => ids.length > 0).map(([book, ids]) => `${book}(${ids.length})`).join("\u3001");
     this.entryCountHint.textContent = breakdown ? `\u5DF2\u52FE\u9009 ${totalSelected} \u6761\uFF08${scope}\uFF09\uFF1A${breakdown}` : `\u5DF2\u52FE\u9009 0 \u6761\uFF08${scope}\uFF09\uFF1B\u4EC5\u4F5C\u4E3A\u6D4B\u8BD5 AI \u53EF\u89C1\u8D44\u6599\uFF0C\u4E0D\u6539\u89D2\u8272\u5361\u7ED1\u5B9A\u3002`;
+  }
+  async handleSelfUpdate(btn) {
+    btn.disabled = true;
+    const origText = btn.textContent;
+    btn.textContent = "\u66F4\u65B0\u4E2D\u2026";
+    try {
+      const res = await this.host.updateSelfExtension();
+      if (res.isUpToDate) {
+        notifyToast("YamadaCoop \u5DF2\u662F\u6700\u65B0\u7248\u672C", "success");
+      } else {
+        const hash = res.shortCommitHash ? ` (${res.shortCommitHash})` : "";
+        notifyToast(`\u5DF2\u66F4\u65B0\u5230\u6700\u65B0\u7248${hash}\uFF0C\u8BF7\u5237\u65B0\u9875\u9762\u751F\u6548`, "success");
+        if (window.confirm(`YamadaCoop \u5DF2\u66F4\u65B0\u5230\u6700\u65B0\u7248${hash}\uFF0C\u662F\u5426\u7ACB\u5373\u5237\u65B0\u9875\u9762\u751F\u6548\uFF1F`)) {
+          window.location.reload();
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      notifyToast(`\u66F4\u65B0\u5931\u8D25\uFF1A${msg}`, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
   }
   async handleTestApi() {
     this.saveGlobalFromForm();

@@ -62,6 +62,7 @@ export interface AiContextSettings {
   includeCharCard: boolean;
   contextFilter: ContextFilterSettings;
   selectedEntries: SelectedEntriesMap;
+  includeLoreMeta: boolean;
   loreBudgetChars: number;
   variablePaths: string;
 }
@@ -136,8 +137,11 @@ export interface WorldbookEntryLike {
   enabled?: boolean;
   disable?: boolean;
   constant?: boolean;
+  vectorized?: boolean;
   selective?: boolean;
   selectiveLogic?: number | string;
+  probability?: number;
+  useProbability?: boolean;
   key?: (string | RegExp)[];
   keys?: (string | RegExp)[];
   keysecondary?: (string | RegExp)[];

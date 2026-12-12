@@ -91,6 +91,7 @@ export const DEFAULT_AI_CONTEXT: AiContextSettings = {
   includeCharCard: true,
   contextFilter: { ...DEFAULT_CONTEXT_FILTER },
   selectedEntries: {},
+  includeLoreMeta: true,
   loreBudgetChars: 12000,
   variablePaths: '',
 };
@@ -256,6 +257,7 @@ export function normalizeAiContext(raw: any): AiContextSettings {
     includeCharCard: typeof src.includeCharCard === 'boolean' ? src.includeCharCard : DEFAULT_AI_CONTEXT.includeCharCard,
     contextFilter: normalizeContextFilter(src.contextFilter),
     selectedEntries: normalizeSelectedEntries(src.selectedEntries),
+    includeLoreMeta: typeof src.includeLoreMeta === 'boolean' ? src.includeLoreMeta : DEFAULT_AI_CONTEXT.includeLoreMeta,
     loreBudgetChars: clampInt(src.loreBudgetChars, 500, 100000, DEFAULT_AI_CONTEXT.loreBudgetChars),
     variablePaths: typeof src.variablePaths === 'string' ? src.variablePaths : '',
   };

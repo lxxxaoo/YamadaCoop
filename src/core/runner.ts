@@ -175,6 +175,7 @@ export class CoopRunner {
       books,
       chatState.aiContext.selectedEntries,
       chatState.aiContext.loreBudgetChars,
+      { includeMeta: chatState.aiContext.includeLoreMeta },
     );
 
     const latestVars = this.host.getLatestVariables();
@@ -372,6 +373,7 @@ export class CoopRunner {
               cachedBooks,
               liveAi.selectedEntries,
               liveAi.loreBudgetChars,
+              { includeMeta: liveAi.includeLoreMeta },
             );
             const varsBefore = formatSelectedVariables(
               this.host.getLatestVariables(),

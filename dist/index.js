@@ -376,11 +376,62 @@ function summarizeWorldbookEntries(raw) {
     };
   });
 }
-function buildSelectedEntriesLore(books, selectedEntries, budgetChars = 12e3) {
+function formatSelectiveLogic(logic) {
+  switch (logic) {
+    case 0:
+    case "and_any":
+      return "\u5339\u914D\u4EFB\u610F";
+    case 1:
+    case "not_all":
+      return "\u4E0D\u5168\u5339\u914D";
+    case 2:
+    case "not_any":
+      return "\u5747\u4E0D\u5339\u914D";
+    case 3:
+    case "and_all":
+      return "\u5168\u90E8\u5339\u914D";
+    default:
+      return "\u5339\u914D\u4EFB\u610F";
+  }
+}
+function formatEntryMeta(entry) {
+  const parts = [];
+  const isConstant = entry.constant === true || entry.strategy?.type === "constant";
+  const isVectorized = entry.vectorized === true || entry.strategy?.type === "vectorized";
+  const isDisabled = entry.enabled === false || entry.disable === true;
+  if (isConstant) {
+    parts.push("\u89E6\u53D1: \u84DD\u706F\u5E38\u9A7B");
+  } else if (isVectorized) {
+    parts.push("\u89E6\u53D1: \u5411\u91CF\u5339\u914D");
+  } else {
+    parts.push("\u89E6\u53D1: \u7EFF\u706F\u5173\u952E\u8BCD");
+  }
+  const rawPrimary = entry.strategy?.keys ?? entry.key ?? entry.keys ?? [];
+  const primaryKeys = Array.isArray(rawPrimary) ? rawPrimary.map((k) => String(k).trim()).filter(Boolean) : [];
+  if (primaryKeys.length > 0) {
+    parts.push(`\u4E3B\u6FC0\u6D3B\u8BCD: ${primaryKeys.join(", ")}`);
+  }
+  const rawSecondary = entry.strategy?.keys_secondary?.keys ?? entry.keysecondary ?? [];
+  const secondaryKeys = Array.isArray(rawSecondary) ? rawSecondary.map((k) => String(k).trim()).filter(Boolean) : [];
+  const useSecondary = entry.selective !== false && secondaryKeys.length > 0;
+  if (useSecondary) {
+    const logic = entry.strategy?.keys_secondary?.logic ?? entry.selectiveLogic;
+    parts.push(`\u526F\u6FC0\u6D3B\u8BCD(${formatSelectiveLogic(logic)}): ${secondaryKeys.join(", ")}`);
+  }
+  if (entry.useProbability !== false && typeof entry.probability === "number" && entry.probability >= 0 && entry.probability < 100) {
+    parts.push(`\u89E6\u53D1\u6982\u7387: ${entry.probability}%`);
+  }
+  if (isDisabled) {
+    parts.push("\u72B6\u6001: \u5DF2\u7981\u7528");
+  }
+  return `[\u5143\u4FE1\u606F] ${parts.join(" | ")}`;
+}
+function buildSelectedEntriesLore(books, selectedEntries, budgetChars = 12e3, options) {
   const chunks = [];
   let used = 0;
   let selectedCount = 0;
   let truncated = false;
+  const includeMeta = Boolean(options?.includeMeta);
   for (const book of books) {
     const wantedIds = selectedEntries[book.name];
     if (!wantedIds || wantedIds.length === 0) continue;
@@ -393,8 +444,10 @@ function buildSelectedEntriesLore(books, selectedEntries, budgetChars = 12e3) {
       const body = typeof entry.content === "string" ? entry.content.trim() : "";
       if (!body) continue;
       const title = getEntryTitle(entry, i);
+      const metaLine = includeMeta ? `${formatEntryMeta(entry)}
+` : "";
       const block = `\u3010${book.name} / ${title}\u3011
-${body}`;
+${metaLine}${body}`;
       const sep = chunks.length > 0 ? 2 : 0;
       if (budgetChars > 0 && used + sep + block.length > budgetChars) {
         const remaining = budgetChars - used - sep;
@@ -554,7 +607,8 @@ var CoopRunner = class {
     const selectedLore = buildSelectedEntriesLore(
       books,
       chatState.aiContext.selectedEntries,
-      chatState.aiContext.loreBudgetChars
+      chatState.aiContext.loreBudgetChars,
+      { includeMeta: chatState.aiContext.includeLoreMeta }
     );
     const latestVars = this.host.getLatestVariables();
     const varsFormatted = formatSelectedVariables(latestVars, chatState.aiContext.variablePaths);
@@ -713,7 +767,8 @@ var CoopRunner = class {
             const selectedLore = buildSelectedEntriesLore(
               cachedBooks,
               liveAi.selectedEntries,
-              liveAi.loreBudgetChars
+              liveAi.loreBudgetChars,
+              { includeMeta: liveAi.includeLoreMeta }
             );
             const varsBefore = formatSelectedVariables(
               this.host.getLatestVariables(),
@@ -994,6 +1049,7 @@ var DEFAULT_AI_CONTEXT = {
   includeCharCard: true,
   contextFilter: { ...DEFAULT_CONTEXT_FILTER },
   selectedEntries: {},
+  includeLoreMeta: true,
   loreBudgetChars: 12e3,
   variablePaths: ""
 };
@@ -1125,6 +1181,7 @@ function normalizeAiContext(raw) {
     includeCharCard: typeof src.includeCharCard === "boolean" ? src.includeCharCard : DEFAULT_AI_CONTEXT.includeCharCard,
     contextFilter: normalizeContextFilter(src.contextFilter),
     selectedEntries: normalizeSelectedEntries(src.selectedEntries),
+    includeLoreMeta: typeof src.includeLoreMeta === "boolean" ? src.includeLoreMeta : DEFAULT_AI_CONTEXT.includeLoreMeta,
     loreBudgetChars: clampInt(src.loreBudgetChars, 500, 1e5, DEFAULT_AI_CONTEXT.loreBudgetChars),
     variablePaths: typeof src.variablePaths === "string" ? src.variablePaths : ""
   };
@@ -2009,6 +2066,7 @@ var YamadaCoopUI = class {
   wbSearchInput;
   wbListEl;
   wbSummaryEl;
+  includeLoreMetaCheck;
   loreBudgetInput;
   varPathsInput;
   varPreviewHintEl;
@@ -2485,6 +2543,10 @@ var YamadaCoopUI = class {
                   <div id="yc-wb-list" class="yc-entry-list">
                     <div class="yc-empty">\u8BF7\u5148\u5728\u4E0A\u65B9\u9009\u62E9\u4E00\u672C\u4E16\u754C\u4E66</div>
                   </div>
+                  <label class="yc-check">
+                    <input id="yc-include-lore-meta" type="checkbox" checked />
+                    <span>\u9644\u5E26\u6761\u76EE\u5143\u4FE1\u606F\uFF08\u89E6\u53D1\u65B9\u5F0F / \u4E3B\u526F\u6FC0\u6D3B\u8BCD / \u6982\u7387\uFF09</span>
+                  </label>
                   <div class="yc-field">
                     <label class="yc-label" for="yc-lore-budget">\u4E16\u754C\u4E66\u6CE8\u5165\u5B57\u7B26\u4E0A\u9650</label>
                     <input id="yc-lore-budget" class="yc-input" type="number" min="500" max="100000" value="12000" />
@@ -2631,6 +2693,7 @@ var YamadaCoopUI = class {
     this.wbSearchInput = q("#yc-wb-search");
     this.wbListEl = q("#yc-wb-list");
     this.wbSummaryEl = q("#yc-wb-summary");
+    this.includeLoreMetaCheck = q("#yc-include-lore-meta");
     this.loreBudgetInput = q("#yc-lore-budget");
     this.varPathsInput = q("#yc-var-paths");
     this.varPreviewHintEl = q("#yc-var-preview-hint");
@@ -2860,6 +2923,11 @@ var YamadaCoopUI = class {
       this.updateChatState({ aiContext: { ...this.chatState.aiContext, selectedEntries: {} } });
       this.renderWorldbookEntries();
       this.renderWorldbookSummary();
+    });
+    this.includeLoreMetaCheck.addEventListener("change", () => {
+      this.updateChatState({
+        aiContext: { ...this.chatState.aiContext, includeLoreMeta: this.includeLoreMetaCheck.checked }
+      });
     });
     this.loreBudgetInput.addEventListener("change", () => {
       this.updateChatState({
@@ -3401,6 +3469,7 @@ var YamadaCoopUI = class {
     this.regexPatternInput.value = cf.regexPattern;
     this.regexFlagsInput.value = cf.regexFlags;
     this.regexNoMatchSelect.value = cf.regexNoMatch;
+    this.includeLoreMetaCheck.checked = c.aiContext.includeLoreMeta;
     this.loreBudgetInput.value = String(c.aiContext.loreBudgetChars);
     this.varPathsInput.value = c.aiContext.variablePaths;
     this.pureOptionVarPathInput.value = c.aiContext.variablePaths;

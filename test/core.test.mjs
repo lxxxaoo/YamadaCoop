@@ -146,25 +146,47 @@ test('filterContextMessages extracts regex matches and handles fallback vs skip'
   assert.ok(bad.error);
 });
 
-test('buildSelectedEntriesLore includes only explicitly checked worldbook entries', () => {
+test('buildSelectedEntriesLore includes only explicitly checked worldbook entries and optional meta', () => {
   const rawBook = {
     entries: {
-      '101': { uid: 101, comment: '雾人的新女王', key: ['雾人'], content: '五幕蜂巢族战役详情' },
+      '101': {
+        uid: 101,
+        comment: '雾人的新女王',
+        key: ['雾人', '蜂巢'],
+        selective: true,
+        selectiveLogic: 3,
+        keysecondary: ['女王', '高岗镇'],
+        probability: 80,
+        content: '五幕蜂巢族战役详情',
+      },
       '102': { uid: 102, comment: '未勾选条目', key: ['其他'], content: '不应被包含' },
+      '103': { uid: 103, comment: '世界观常驻', constant: true, disable: true, content: '常驻背景' },
     },
   };
   const summaries = summarizeWorldbookEntries(rawBook);
-  assert.equal(summaries.length, 2);
+  assert.equal(summaries.length, 3);
   assert.equal(summaries[0].id, '101');
 
-  const lore = buildSelectedEntriesLore(
+  const lorePlain = buildSelectedEntriesLore(
     [{ name: '命定之诗', entries: Object.values(rawBook.entries) }],
     { '命定之诗': ['101'] },
     5000,
+    { includeMeta: false },
   );
-  assert.equal(lore.selectedCount, 1);
-  assert.match(lore.text, /五幕蜂巢族战役详情/);
-  assert.doesNotMatch(lore.text, /不应被包含/);
+  assert.equal(lorePlain.selectedCount, 1);
+  assert.match(lorePlain.text, /五幕蜂巢族战役详情/);
+  assert.doesNotMatch(lorePlain.text, /不应被包含/);
+  assert.doesNotMatch(lorePlain.text, /\[元信息\]/);
+
+  const loreWithMeta = buildSelectedEntriesLore(
+    [{ name: '命定之诗', entries: Object.values(rawBook.entries) }],
+    { '命定之诗': ['101', '103'] },
+    5000,
+    { includeMeta: true },
+  );
+  assert.equal(loreWithMeta.selectedCount, 2);
+  assert.match(loreWithMeta.text, /\[元信息\] 触发: 绿灯关键词 \| 主激活词: 雾人, 蜂巢 \| 副激活词\(全部匹配\): 女王, 高岗镇 \| 触发概率: 80%/);
+  assert.match(loreWithMeta.text, /\[元信息\] 触发: 蓝灯常驻 \| 状态: 已禁用/);
 });
 
 test('renderPromptTemplate & buildPlannerMessages render custom prompts with placeholders', () => {

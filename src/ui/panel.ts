@@ -192,6 +192,7 @@ export class YamadaCoopUI {
   private wbSearchInput!: HTMLInputElement;
   private wbListEl!: HTMLDivElement;
   private wbSummaryEl!: HTMLSpanElement;
+  private includeLoreMetaCheck!: HTMLInputElement;
   private loreBudgetInput!: HTMLInputElement;
 
   private varPathsInput!: HTMLTextAreaElement;
@@ -707,6 +708,10 @@ export class YamadaCoopUI {
                   <div id="yc-wb-list" class="yc-entry-list">
                     <div class="yc-empty">请先在上方选择一本世界书</div>
                   </div>
+                  <label class="yc-check">
+                    <input id="yc-include-lore-meta" type="checkbox" checked />
+                    <span>附带条目元信息（触发方式 / 主副激活词 / 概率）</span>
+                  </label>
                   <div class="yc-field">
                     <label class="yc-label" for="yc-lore-budget">世界书注入字符上限</label>
                     <input id="yc-lore-budget" class="yc-input" type="number" min="500" max="100000" value="12000" />
@@ -862,6 +867,7 @@ export class YamadaCoopUI {
     this.wbSearchInput = q('#yc-wb-search');
     this.wbListEl = q('#yc-wb-list');
     this.wbSummaryEl = q('#yc-wb-summary');
+    this.includeLoreMetaCheck = q('#yc-include-lore-meta');
     this.loreBudgetInput = q('#yc-lore-budget');
 
     this.varPathsInput = q('#yc-var-paths');
@@ -1123,6 +1129,11 @@ export class YamadaCoopUI {
       this.updateChatState({ aiContext: { ...this.chatState.aiContext, selectedEntries: {} } });
       this.renderWorldbookEntries();
       this.renderWorldbookSummary();
+    });
+    this.includeLoreMetaCheck.addEventListener('change', () => {
+      this.updateChatState({
+        aiContext: { ...this.chatState.aiContext, includeLoreMeta: this.includeLoreMetaCheck.checked },
+      });
     });
     this.loreBudgetInput.addEventListener('change', () => {
       this.updateChatState({
@@ -1715,6 +1726,7 @@ export class YamadaCoopUI {
     this.regexFlagsInput.value = cf.regexFlags;
     this.regexNoMatchSelect.value = cf.regexNoMatch;
 
+    this.includeLoreMetaCheck.checked = c.aiContext.includeLoreMeta;
     this.loreBudgetInput.value = String(c.aiContext.loreBudgetChars);
     this.varPathsInput.value = c.aiContext.variablePaths;
     this.pureOptionVarPathInput.value = c.aiContext.variablePaths;

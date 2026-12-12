@@ -62,6 +62,77 @@ export interface SelectedLoreBuildResult {
   truncated: boolean;
 }
 
+export interface BuildSelectedLoreOptions {
+  includeMeta?: boolean;
+}
+
+function formatSelectiveLogic(logic: number | string | undefined): string {
+  switch (logic) {
+    case 0:
+    case 'and_any':
+      return '匹配任意';
+    case 1:
+    case 'not_all':
+      return '不全匹配';
+    case 2:
+    case 'not_any':
+      return '均不匹配';
+    case 3:
+    case 'and_all':
+      return '全部匹配';
+    default:
+      return '匹配任意';
+  }
+}
+
+export function formatEntryMeta(entry: WorldbookEntryLike): string {
+  const parts: string[] = [];
+  const isConstant = entry.constant === true || entry.strategy?.type === 'constant';
+  const isVectorized = entry.vectorized === true || entry.strategy?.type === 'vectorized';
+  const isDisabled = entry.enabled === false || entry.disable === true;
+
+  if (isConstant) {
+    parts.push('触发: 蓝灯常驻');
+  } else if (isVectorized) {
+    parts.push('触发: 向量匹配');
+  } else {
+    parts.push('触发: 绿灯关键词');
+  }
+
+  const rawPrimary = entry.strategy?.keys ?? entry.key ?? entry.keys ?? [];
+  const primaryKeys = Array.isArray(rawPrimary)
+    ? rawPrimary.map(k => String(k).trim()).filter(Boolean)
+    : [];
+  if (primaryKeys.length > 0) {
+    parts.push(`主激活词: ${primaryKeys.join(', ')}`);
+  }
+
+  const rawSecondary = entry.strategy?.keys_secondary?.keys ?? entry.keysecondary ?? [];
+  const secondaryKeys = Array.isArray(rawSecondary)
+    ? rawSecondary.map(k => String(k).trim()).filter(Boolean)
+    : [];
+  const useSecondary = entry.selective !== false && secondaryKeys.length > 0;
+  if (useSecondary) {
+    const logic = entry.strategy?.keys_secondary?.logic ?? entry.selectiveLogic;
+    parts.push(`副激活词(${formatSelectiveLogic(logic)}): ${secondaryKeys.join(', ')}`);
+  }
+
+  if (
+    entry.useProbability !== false &&
+    typeof entry.probability === 'number' &&
+    entry.probability >= 0 &&
+    entry.probability < 100
+  ) {
+    parts.push(`触发概率: ${entry.probability}%`);
+  }
+
+  if (isDisabled) {
+    parts.push('状态: 已禁用');
+  }
+
+  return `[元信息] ${parts.join(' | ')}`;
+}
+
 /**
  * Builds the worldbook reference text strictly from the user's explicitly checked entries.
  */
@@ -69,11 +140,13 @@ export function buildSelectedEntriesLore(
   books: WorldbookData[],
   selectedEntries: SelectedEntriesMap,
   budgetChars = 12000,
+  options?: BuildSelectedLoreOptions,
 ): SelectedLoreBuildResult {
   const chunks: string[] = [];
   let used = 0;
   let selectedCount = 0;
   let truncated = false;
+  const includeMeta = Boolean(options?.includeMeta);
 
   for (const book of books) {
     const wantedIds = selectedEntries[book.name];
@@ -90,7 +163,8 @@ export function buildSelectedEntriesLore(
       if (!body) continue;
 
       const title = getEntryTitle(entry, i);
-      const block = `【${book.name} / ${title}】\n${body}`;
+      const metaLine = includeMeta ? `${formatEntryMeta(entry)}\n` : '';
+      const block = `【${book.name} / ${title}】\n${metaLine}${body}`;
       const sep = chunks.length > 0 ? 2 : 0;
 
       if (budgetChars > 0 && used + sep + block.length > budgetChars) {

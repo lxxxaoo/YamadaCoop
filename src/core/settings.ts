@@ -1,4 +1,50 @@
-import type { ChatCoopState, GlobalSettings, PlannerApiMode } from './types';
+import type {
+  ChatCoopState,
+  ContextFilterSettings,
+  ContextRoleFilter,
+  GlobalSettings,
+  PlannerApiMode,
+  PromptTemplateSettings,
+  RegexExtractMode,
+  RegexNoMatchBehavior,
+  SelectedEntriesMap,
+} from './types';
+
+export const DEFAULT_SYSTEM_TEMPLATE = `你是自动化测试与代玩助手，现在只扮演玩家「{{user}}」，不要代替「{{char}}」或任何 NPC 行动、说话或决定结果。
+请严格遵循本次任务目标，结合当前剧情与可见资料，输出自然、具体的下一步玩家行动，推动剧情向前发展。
+输出要求：只输出将要直接发送给角色的一段玩家行动正文；不要写解释、不要加“玩家：”或角色名前缀、不要输出思考过程。
+
+{{#if task}}
+【本次任务】
+{{task}}
+{{/if}}
+{{#if char_card}}
+【角色卡信息】
+{{char_card}}
+{{/if}}
+{{#if worldbook}}
+【可见世界书条目】
+{{worldbook}}
+{{/if}}`;
+
+export const DEFAULT_TURN_TEMPLATE = `当前进度：第 {{round}}/{{total_rounds}} 轮。请直接输出「{{user}}」接下来的下一步行动正文。`;
+
+export const DEFAULT_CONTEXT_FILTER: ContextFilterSettings = {
+  historyWindow: 20,
+  roleFilter: 'all',
+  maxCharsPerMessage: 0,
+  regexEnabled: false,
+  regexPattern: '',
+  regexFlags: 'gs',
+  regexMode: 'group1',
+  regexNoMatch: 'fallback_original',
+};
+
+export const DEFAULT_PROMPT_TEMPLATES: PromptTemplateSettings = {
+  systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
+  turnTemplate: DEFAULT_TURN_TEMPLATE,
+  includeCharCard: true,
+};
 
 export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   enabled: true,
@@ -8,27 +54,35 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
     apiUrl: '',
     apiKey: '',
     model: '',
+    maxTokens: 1024,
+    temperature: 0.7,
   },
   replyPreset: 'in_use',
-  defaultRounds: 3,
-  historyWindow: 20,
-  loreBudgetChars: 6000,
-  defaultDirection: '',
-  playerStyle: '',
-  worldbooks: [],
+  defaultRounds: 10,
+  roundDelaySec: 0,
+  loreBudgetChars: 12000,
+  defaultTask: '',
+  stopRegex: '',
+  contextFilter: { ...DEFAULT_CONTEXT_FILTER },
+  promptTemplates: { ...DEFAULT_PROMPT_TEMPLATES },
+  selectedEntries: {},
   showFloatingBall: true,
   ballBottom: 24,
   ballRight: 20,
 };
 
 export const DEFAULT_CHAT_STATE: ChatCoopState = {
-  direction: '',
-  playerStyle: '',
-  worldbooks: [],
-  useCustomWorldbooks: false,
+  task: '',
+  rounds: null,
+  stopRegex: '',
+  useCustomEntries: false,
+  selectedEntries: {},
 };
 
-const VALID_MODES: ReadonlySet<string> = new Set<PlannerApiMode>(['tavern', 'profile', 'custom']);
+const VALID_MODES = new Set<string>(['tavern', 'profile', 'custom']);
+const VALID_ROLES = new Set<string>(['all', 'dialog', 'assistant_only']);
+const VALID_REGEX_MODES = new Set<string>(['full_match', 'group1']);
+const VALID_NO_MATCH = new Set<string>(['fallback_original', 'skip_message']);
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
   const n = typeof value === 'number' ? value : Number(value);
@@ -36,19 +90,73 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
   return Math.max(min, Math.min(max, Math.round(n)));
 }
 
-function uniqueStrings(list: unknown): string[] {
-  if (!Array.isArray(list)) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of list) {
-    if (typeof item !== 'string') continue;
-    const trimmed = item.trim();
-    if (trimmed && !seen.has(trimmed)) {
-      seen.add(trimmed);
-      out.push(trimmed);
+function clampFloat(value: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+
+export function normalizeSelectedEntries(raw: unknown): SelectedEntriesMap {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: SelectedEntriesMap = {};
+  for (const [book, ids] of Object.entries(raw as Record<string, unknown>)) {
+    const bookName = book.trim();
+    if (!bookName || !Array.isArray(ids)) continue;
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const id of ids) {
+      const s = String(id ?? '').trim();
+      if (s && !seen.has(s)) {
+        seen.add(s);
+        list.push(s);
+      }
+    }
+    if (list.length > 0) {
+      out[bookName] = list;
     }
   }
   return out;
+}
+
+export function normalizeContextFilter(raw: Partial<ContextFilterSettings> | null | undefined): ContextFilterSettings {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const flagsRaw = typeof src.regexFlags === 'string' ? src.regexFlags : DEFAULT_CONTEXT_FILTER.regexFlags;
+  const cleanFlags = [...new Set(flagsRaw.replace(/[^gimsu]/g, '').split(''))].join('');
+
+  return {
+    historyWindow: clampInt(src.historyWindow, 1, 200, DEFAULT_CONTEXT_FILTER.historyWindow),
+    roleFilter: VALID_ROLES.has(String(src.roleFilter))
+      ? (src.roleFilter as ContextRoleFilter)
+      : DEFAULT_CONTEXT_FILTER.roleFilter,
+    maxCharsPerMessage: clampInt(src.maxCharsPerMessage, 0, 50000, DEFAULT_CONTEXT_FILTER.maxCharsPerMessage),
+    regexEnabled: Boolean(src.regexEnabled),
+    regexPattern: typeof src.regexPattern === 'string' ? src.regexPattern : '',
+    regexFlags: cleanFlags || 'gs',
+    regexMode: VALID_REGEX_MODES.has(String(src.regexMode))
+      ? (src.regexMode as RegexExtractMode)
+      : DEFAULT_CONTEXT_FILTER.regexMode,
+    regexNoMatch: VALID_NO_MATCH.has(String(src.regexNoMatch))
+      ? (src.regexNoMatch as RegexNoMatchBehavior)
+      : DEFAULT_CONTEXT_FILTER.regexNoMatch,
+  };
+}
+
+export function normalizePromptTemplates(raw: Partial<PromptTemplateSettings> | null | undefined): PromptTemplateSettings {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    systemTemplate:
+      typeof src.systemTemplate === 'string' && src.systemTemplate.trim()
+        ? src.systemTemplate
+        : DEFAULT_SYSTEM_TEMPLATE,
+    turnTemplate:
+      typeof src.turnTemplate === 'string' && src.turnTemplate.trim()
+        ? src.turnTemplate
+        : DEFAULT_TURN_TEMPLATE,
+    includeCharCard:
+      typeof src.includeCharCard === 'boolean'
+        ? src.includeCharCard
+        : DEFAULT_PROMPT_TEMPLATES.includeCharCard,
+  };
 }
 
 export function normalizeGlobalSettings(raw: Partial<GlobalSettings> | null | undefined): GlobalSettings {
@@ -67,16 +175,20 @@ export function normalizeGlobalSettings(raw: Partial<GlobalSettings> | null | un
       apiUrl: typeof custom.apiUrl === 'string' ? custom.apiUrl.trim() : '',
       apiKey: typeof custom.apiKey === 'string' ? custom.apiKey : '',
       model: typeof custom.model === 'string' ? custom.model.trim() : '',
+      maxTokens: clampInt(custom.maxTokens, 64, 16384, DEFAULT_GLOBAL_SETTINGS.customApi.maxTokens),
+      temperature: clampFloat(custom.temperature, 0, 2, DEFAULT_GLOBAL_SETTINGS.customApi.temperature),
     },
     replyPreset: typeof src.replyPreset === 'string' && src.replyPreset.trim()
       ? src.replyPreset.trim()
       : 'in_use',
-    defaultRounds: clampInt(src.defaultRounds, 1, 50, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
-    historyWindow: clampInt(src.historyWindow, 4, 60, DEFAULT_GLOBAL_SETTINGS.historyWindow),
-    loreBudgetChars: clampInt(src.loreBudgetChars, 500, 24000, DEFAULT_GLOBAL_SETTINGS.loreBudgetChars),
-    defaultDirection: typeof src.defaultDirection === 'string' ? src.defaultDirection : '',
-    playerStyle: typeof src.playerStyle === 'string' ? src.playerStyle : '',
-    worldbooks: uniqueStrings(src.worldbooks),
+    defaultRounds: clampInt(src.defaultRounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
+    roundDelaySec: clampFloat(src.roundDelaySec, 0, 60, DEFAULT_GLOBAL_SETTINGS.roundDelaySec),
+    loreBudgetChars: clampInt(src.loreBudgetChars, 500, 100000, DEFAULT_GLOBAL_SETTINGS.loreBudgetChars),
+    defaultTask: typeof src.defaultTask === 'string' ? src.defaultTask : '',
+    stopRegex: typeof src.stopRegex === 'string' ? src.stopRegex : '',
+    contextFilter: normalizeContextFilter(src.contextFilter),
+    promptTemplates: normalizePromptTemplates(src.promptTemplates),
+    selectedEntries: normalizeSelectedEntries(src.selectedEntries),
     showFloatingBall: typeof src.showFloatingBall === 'boolean'
       ? src.showFloatingBall
       : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,
@@ -87,27 +199,45 @@ export function normalizeGlobalSettings(raw: Partial<GlobalSettings> | null | un
 
 export function normalizeChatState(raw: Partial<ChatCoopState> | null | undefined): ChatCoopState {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const rounds =
+    src.rounds !== null && src.rounds !== undefined && Number.isFinite(Number(src.rounds))
+      ? clampInt(src.rounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds)
+      : null;
+
   return {
-    direction: typeof src.direction === 'string' ? src.direction : '',
-    playerStyle: typeof src.playerStyle === 'string' ? src.playerStyle : '',
-    worldbooks: uniqueStrings(src.worldbooks),
-    useCustomWorldbooks: Boolean(src.useCustomWorldbooks),
+    task: typeof src.task === 'string' ? src.task : '',
+    rounds,
+    stopRegex: typeof src.stopRegex === 'string' ? src.stopRegex : '',
+    useCustomEntries: Boolean(src.useCustomEntries),
+    selectedEntries: normalizeSelectedEntries(src.selectedEntries),
   };
 }
 
-export interface EffectiveCoopConfig {
-  direction: string;
-  playerStyle: string;
-  worldbooks: string[];
+export interface EffectiveRunConfig {
+  task: string;
+  rounds: number;
+  stopRegex: string;
+  selectedEntries: SelectedEntriesMap;
 }
 
-export function resolveEffectiveConfig(
+export function resolveEffectiveRunConfig(
   globalSettings: GlobalSettings,
   chatState: ChatCoopState,
-): EffectiveCoopConfig {
+): EffectiveRunConfig {
   return {
-    direction: chatState.direction.trim() || globalSettings.defaultDirection.trim(),
-    playerStyle: chatState.playerStyle.trim() || globalSettings.playerStyle.trim(),
-    worldbooks: chatState.useCustomWorldbooks ? chatState.worldbooks : globalSettings.worldbooks,
+    task: chatState.task.trim() || globalSettings.defaultTask.trim(),
+    rounds: chatState.rounds ?? globalSettings.defaultRounds,
+    stopRegex: chatState.stopRegex.trim() || globalSettings.stopRegex.trim(),
+    selectedEntries: chatState.useCustomEntries
+      ? chatState.selectedEntries
+      : globalSettings.selectedEntries,
   };
+}
+
+export function countSelectedEntries(map: SelectedEntriesMap): number {
+  let total = 0;
+  for (const ids of Object.values(map)) {
+    total += ids.length;
+  }
+  return total;
 }

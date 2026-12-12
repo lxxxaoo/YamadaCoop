@@ -1,22 +1,39 @@
-import { buildPlannerMessages, buildReplyInjection, sanitizePlannedAction } from './planner';
-import { resolveEffectiveConfig } from './settings';
+import { compileContextRegex, filterContextMessages } from './context';
+import { buildPlannerMessages, sanitizePlannedAction } from './planner';
+import { resolveEffectiveRunConfig } from './settings';
 import type {
   ChatCoopState,
   CoopHostAdapter,
   GlobalSettings,
   RunnerSnapshot,
+  SelectedEntriesMap,
   WorldbookData,
 } from './types';
-import { buildWorldbookLore } from './worldbook';
+import { buildSelectedEntriesLore } from './worldbook';
 
 export interface RunRequest {
   manualAction?: string;
-  rounds: number;
+  rounds?: number;
   globalSettings: GlobalSettings;
   chatState: ChatCoopState;
 }
 
 export type RunnerListener = (snapshot: RunnerSnapshot) => void;
+
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal.aborted) return Promise.resolve();
+  return new Promise(resolve => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 export class CoopRunner {
   private snapshot: RunnerSnapshot = {
@@ -27,6 +44,7 @@ export class CoopRunner {
     statusText: '就绪',
     lastError: null,
     lastPlannedAction: '',
+    matchedStopRegex: false,
   };
 
   private listeners = new Set<RunnerListener>();
@@ -67,7 +85,8 @@ export class CoopRunner {
     }
   }
 
-  private async loadSelectedWorldbooks(names: string[]): Promise<WorldbookData[]> {
+  private async loadBooksForSelection(selectedEntries: SelectedEntriesMap): Promise<WorldbookData[]> {
+    const names = Object.keys(selectedEntries).filter(k => selectedEntries[k]?.length > 0);
     if (names.length === 0) return [];
     const results = await Promise.all(
       names.map(async name => {
@@ -75,7 +94,6 @@ export class CoopRunner {
           const entries = await this.host.loadWorldbook(name);
           return entries ? { name, entries } : null;
         } catch {
-          // Single missing/renamed worldbook should not crash the whole run
           return null;
         }
       }),
@@ -104,29 +122,58 @@ export class CoopRunner {
     }
   }
 
-  async run(request: RunRequest): Promise<{ completedRounds: number; stopped: boolean }> {
+  async run(
+    request: RunRequest,
+  ): Promise<{ completedRounds: number; stopped: boolean; matchedStopRegex: boolean }> {
     if (this.snapshot.busy) {
-      return { completedRounds: 0, stopped: false };
+      return { completedRounds: 0, stopped: false, matchedStopRegex: false };
     }
 
     const startChar = this.host.getCharacterContext();
     if (!startChar) {
-      const msg = '当前没有打开的角色或群聊，无法开始陪玩。';
+      const msg = '当前没有打开的角色或群聊，无法开始任务。';
       this.emit({ phase: 'error', lastError: msg, statusText: msg });
       throw new Error(msg);
     }
 
+    const effective = resolveEffectiveRunConfig(request.globalSettings, request.chatState);
     const manualText = (request.manualAction ?? '').trim();
+    const rawRounds = request.rounds ?? effective.rounds;
     const totalRounds = manualText
       ? 1
-      : Math.max(1, Math.min(50, Math.round(Number(request.rounds) || 1)));
+      : Math.max(1, Math.min(500, Math.round(Number(rawRounds) || 1)));
 
-    const effective = resolveEffectiveConfig(request.globalSettings, request.chatState);
+    // Validate context regex upfront if enabled
+    if (request.globalSettings.contextFilter.regexEnabled && request.globalSettings.contextFilter.regexPattern.trim()) {
+      const check = compileContextRegex(
+        request.globalSettings.contextFilter.regexPattern,
+        request.globalSettings.contextFilter.regexFlags,
+      );
+      if (check.error) {
+        const msg = `上下文提取正则语法错误：${check.error}`;
+        this.emit({ phase: 'error', lastError: msg, statusText: msg });
+        throw new Error(msg);
+      }
+    }
+
+    // Validate stop regex upfront if provided
+    let stopRe: RegExp | null = null;
+    if (effective.stopRegex) {
+      const check = compileContextRegex(effective.stopRegex, 'i');
+      if (check.error) {
+        const msg = `停止条件正则语法错误：${check.error}`;
+        this.emit({ phase: 'error', lastError: msg, statusText: msg });
+        throw new Error(msg);
+      }
+      stopRe = check.regex;
+    }
+
     this.stopRequested = false;
     this.abortController = new AbortController();
     const signal = this.abortController.signal;
 
     let completedRounds = 0;
+    let matchedStopRegex = false;
 
     this.emit({
       busy: true,
@@ -134,23 +181,29 @@ export class CoopRunner {
       currentRound: 0,
       totalRounds,
       lastError: null,
-      statusText: `准备开始（共 ${totalRounds} 楼）…`,
+      matchedStopRegex: false,
+      statusText: `准备开始（共 ${totalRounds} 轮）…`,
     });
 
     try {
-      const books = await this.loadSelectedWorldbooks(effective.worldbooks);
+      const books = await this.loadBooksForSelection(effective.selectedEntries);
+      const selectedLore = buildSelectedEntriesLore(
+        books,
+        effective.selectedEntries,
+        request.globalSettings.loreBudgetChars,
+      );
 
       for (let i = 0; i < totalRounds; i++) {
         if (this.stopRequested || signal.aborted) break;
 
         const currentChar = this.host.getCharacterContext();
         if (!currentChar || currentChar.chatId !== startChar.chatId) {
-          throw new Error('检测到当前聊天已切换，已自动中止陪玩。');
+          throw new Error('检测到当前聊天已切换，已自动中止任务。');
         }
 
         const roundNum = i + 1;
-        const recent = this.host.getRecentMessages(request.globalSettings.historyWindow);
-        const baseScanText = recent.map(m => m.message).join('\n');
+        const rawRecent = this.host.getRecentMessages(request.globalSettings.contextFilter.historyWindow);
+        const filtered = filterContextMessages(rawRecent, request.globalSettings.contextFilter);
 
         let action = '';
         if (i === 0 && manualText) {
@@ -159,88 +212,104 @@ export class CoopRunner {
             phase: 'sending_user',
             currentRound: roundNum,
             lastPlannedAction: action,
-            statusText: `第 ${roundNum}/${totalRounds} 楼：发送手动行动…`,
+            statusText: `第 ${roundNum}/${totalRounds} 轮：发送手动行动…`,
           });
         } else {
           this.emit({
             phase: 'planning',
             currentRound: roundNum,
-            statusText: `第 ${roundNum}/${totalRounds} 楼：规划玩家行动…`,
+            statusText: `第 ${roundNum}/${totalRounds} 轮：AI 规划玩家行动…`,
           });
-          const planLore = buildWorldbookLore(books, baseScanText, request.globalSettings.loreBudgetChars);
+
           const plannerMessages = buildPlannerMessages({
             character: currentChar,
-            recentMessages: recent,
-            direction: effective.direction,
-            playerStyle: effective.playerStyle,
-            loreText: planLore.text,
+            filteredMessages: filtered.messages,
+            task: effective.task,
+            loreText: selectedLore.text,
+            round: roundNum,
+            totalRounds,
+            templates: request.globalSettings.promptTemplates,
           });
+
           const rawPlan = await this.host.generatePlan(plannerMessages, request.globalSettings, signal);
           if (this.stopRequested || signal.aborted) break;
 
           action = sanitizePlannedAction(rawPlan, currentChar.userName);
           if (!action) {
-            throw new Error('AI 未生成有效的玩家行动，请检查模型配置或重试。');
+            throw new Error('AI 未生成有效的玩家行动，请检查 API 或 Prompt 配置。');
           }
+
           this.emit({
             phase: 'sending_user',
             currentRound: roundNum,
             lastPlannedAction: action,
-            statusText: `第 ${roundNum}/${totalRounds} 楼：发送玩家行动…`,
+            statusText: `第 ${roundNum}/${totalRounds} 轮：发送玩家行动…`,
           });
         }
 
         if (this.stopRequested || signal.aborted) break;
 
-        // Re-scan independent worldbooks WITH the newly planned player action!
-        const replyLore = buildWorldbookLore(
-          books,
-          `${baseScanText}\n${action}`,
-          request.globalSettings.loreBudgetChars,
-        );
-        const replyInjection = buildReplyInjection(effective.direction, replyLore.text);
-
         this.emit({
           phase: 'waiting_reply',
           currentRound: roundNum,
-          statusText: `第 ${roundNum}/${totalRounds} 楼：等待角色回复…`,
+          statusText: `第 ${roundNum}/${totalRounds} 轮：等待角色回复…`,
         });
 
-        try {
-          if (replyInjection) {
-            this.host.setTemporaryPrompt(replyInjection);
-          } else {
-            this.host.clearTemporaryPrompt();
-          }
-
-          await this.withReplyPreset(request.globalSettings.replyPreset, () =>
-            this.host.sendUserMessageAndWaitReply(action, signal),
-          );
-        } finally {
-          this.host.clearTemporaryPrompt();
-        }
+        await this.withReplyPreset(request.globalSettings.replyPreset, () =>
+          this.host.sendUserMessageAndWaitReply(action, signal),
+        );
 
         completedRounds = roundNum;
+
+        // Check stop-on-regex against the latest assistant message
+        if (stopRe && !this.stopRequested && !signal.aborted) {
+          const latest = this.host.getRecentMessages(4);
+          const lastAssistant = [...latest].reverse().find(m => m.role === 'assistant');
+          if (lastAssistant && stopRe.test(lastAssistant.message)) {
+            matchedStopRegex = true;
+            break;
+          }
+        }
+
+        // Optional cooldown between rounds
+        if (
+          i + 1 < totalRounds &&
+          request.globalSettings.roundDelaySec > 0 &&
+          !this.stopRequested &&
+          !signal.aborted
+        ) {
+          this.emit({
+            phase: 'cooldown',
+            currentRound: roundNum,
+            statusText: `第 ${roundNum}/${totalRounds} 轮完成，等待 ${request.globalSettings.roundDelaySec}s…`,
+          });
+          await abortableSleep(request.globalSettings.roundDelaySec * 1000, signal);
+        }
       }
 
       const stopped = this.stopRequested || signal.aborted;
+      const doneStatus = matchedStopRegex
+        ? `已命中停止条件（完成 ${completedRounds}/${totalRounds} 轮）`
+        : stopped
+          ? `已手动停止（完成 ${completedRounds}/${totalRounds} 轮）`
+          : `任务完成（共 ${completedRounds} 轮）`;
+
       this.emit({
         busy: false,
         phase: 'idle',
-        statusText: stopped
-          ? `已停止（已完成 ${completedRounds}/${totalRounds} 楼）`
-          : `已完成 ${completedRounds} 楼`,
+        matchedStopRegex,
+        statusText: doneStatus,
       });
-      return { completedRounds, stopped };
+      return { completedRounds, stopped, matchedStopRegex };
     } catch (err) {
       const stopped = this.stopRequested || signal.aborted;
       if (stopped) {
         this.emit({
           busy: false,
           phase: 'idle',
-          statusText: `已停止（已完成 ${completedRounds}/${totalRounds} 楼）`,
+          statusText: `已手动停止（完成 ${completedRounds}/${totalRounds} 轮）`,
         });
-        return { completedRounds, stopped: true };
+        return { completedRounds, stopped: true, matchedStopRegex: false };
       }
       const message = err instanceof Error ? err.message : String(err);
       this.emit({

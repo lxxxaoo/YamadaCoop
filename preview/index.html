@@ -38,8 +38,8 @@
 <body>
   <div class="st-mock-chat">
     <div class="st-mock-card">
-      <strong>SillyTavern 模拟宿主页面</strong>
-      <p>用于在浏览器中预览 YamadaCoop 扩展的悬浮按钮、抽屉面板、响应式布局与交互状态。</p>
+      <strong>SillyTavern 模拟宿主页面 · 命定之诗事件链测试</strong>
+      <p>用于在浏览器中预览 YamadaCoop 的任务配置、正则上下文提取、世界书条目勾选与 API/Prompt 配置。</p>
     </div>
   </div>
   <div id="extensions_settings2" style="display:none"></div>
@@ -48,53 +48,120 @@
     const listeners = new Map();
     const chat = [
       {
-        name: '船长艾琳',
+        name: '叙事者',
         is_user: false,
-        mes: '里斯本港的晨雾尚未散去，咸湿的海风吹动着帆索。她将航海图摊在木桌上，抬眼看向你：“补给只够支撑七天，你是打算先去酒馆打听航路，还是直接去船坞检查船体？”',
+        mes: '<thinking>检查灰雾谷事件状态...</thinking>\n<content>灰雾谷边缘的寒风卷着铁锈味吹过高岗镇的木栅栏。哨塔上的无巢者卫兵朝你挥手，远方雾气里隐约传来虫群的低鸣。</content>\n<UpdateVariable>[{"op":"replace","path":"/事件/雾人新女王/阶段","value":"第一幕"}]</UpdateVariable>',
       },
       {
-        name: '山田',
+        name: 'aoo',
         is_user: true,
-        mes: '我先去码头边的酒馆，找老水手打听最近的洋流和海盗动向。',
+        mes: '我走上哨塔向无巢者卫兵询问高岗镇被围困的经过，并表示愿意协助探明雾人异动的根源。',
       },
       {
-        name: '船长艾琳',
+        name: '叙事者',
         is_user: false,
-        mes: '推开吱呀作响的橡木门，酒馆里弥漫着朗姆酒与烤鱼的味道。吧台角落里，一位独眼老水手正用小刀削着木头，似乎注意到了你的来意。',
+        mes: '<thinking>推进第一幕调查分支</thinking>\n<content>无巢者卫兵松了口气，压低声音道：“西巢的商队三天前就断了消息，死刑场那边最近多了不少穿着残破重甲的雾人王子——镇长正在集会所悬赏愿意深入旧巢溶洞的旅人。”</content>\n<UpdateVariable>[{"op":"replace","path":"/事件/雾人新女王/高岗镇","value":"戒备"}]</UpdateVariable>',
       },
     ];
 
+    const params = new URLSearchParams(location.search);
     const extensionSettings = {
       yamada_coop: {
-        plannerApiMode: new URLSearchParams(location.search).get('mode') || 'profile',
+        plannerApiMode: params.get('mode') || 'profile',
         connectionProfileId: 'prof-deepseek',
         customApi: {
           apiUrl: 'https://api.example.com/v1',
           apiKey: 'sk-demo-masked',
           model: 'deepseek-chat',
+          maxTokens: 1024,
+          temperature: 0.7,
         },
         replyPreset: '沉浸叙事预设',
-        defaultRounds: 3,
-        historyWindow: 20,
-        loreBudgetChars: 6000,
-        defaultDirection: '重视角色互动，慢节奏推进',
-        playerStyle: '第一人称简洁描写，冷静观察',
-        worldbooks: ['大航海时代-地理', '港口事件库'],
+        defaultRounds: 100,
+        roundDelaySec: 1,
+        loreBudgetChars: 12000,
+        defaultTask: '保持善良选项，推进剧情测试事件链分支',
+        stopRegex: '',
+        contextFilter: {
+          historyWindow: 20,
+          roleFilter: 'all',
+          maxCharsPerMessage: 0,
+          regexEnabled: true,
+          regexPattern: '<content>([\\s\\S]*?)</content>',
+          regexFlags: 'gs',
+          regexMode: 'group1',
+          regexNoMatch: 'fallback_original',
+        },
+        selectedEntries: {
+          '命定之诗': ['101', '102'],
+        },
         showFloatingBall: true,
       },
     };
 
     const chatMetadata = {
       yamada_coop: {
-        direction: '探索优先、先收集港口情报再出海',
-        playerStyle: '',
-        worldbooks: ['港口事件库'],
-        useCustomWorldbooks: false,
+        task: '保持善良选项运行，主动调查高岗镇与西巢线索，推进《雾人的新女王》走向「立王」结局',
+        rounds: 100,
+        stopRegex: '往事归档|终局',
+        useCustomEntries: false,
+        selectedEntries: {},
+      },
+    };
+
+    const worldbooks = {
+      '命定之诗': {
+        entries: {
+          '101': {
+            uid: 101,
+            comment: '[DLC][剧情事件] 雾人的新女王 (五幕战役：死巢雾人/西巢/南巢/五结局)',
+            key: ['雾人', '灰雾谷', '高岗镇', '新女王'],
+            content: '第一幕：高岗镇围困；第二幕：西巢珀壳商巢交涉；第三幕：旧巢溶洞；五结局：斩首/立王/归西/狂巢/驯母。'.repeat(12),
+            disable: false,
+            constant: false,
+          },
+          '102': {
+            uid: 102,
+            comment: '[地理] 兽精边境 · 灰雾谷与高岗镇风物志',
+            key: ['灰雾谷', '高岗镇'],
+            content: '高岗镇坐落在灰雾谷东侧岩坡上，由无巢者与边境猎手共同守望。'.repeat(6),
+            disable: false,
+            constant: false,
+          },
+          '103': {
+            uid: 103,
+            comment: '[事件] 群山回响 - 入口',
+            key: ['群山', '回响'],
+            content: '群山回响主线事件入口条目。'.repeat(5),
+            disable: false,
+            constant: false,
+          },
+          '104': {
+            uid: 104,
+            comment: '[事件] 血姬 - 本体',
+            key: ['当前事件为血姬'],
+            content: '血姬事件本体。'.repeat(8),
+            disable: true,
+            constant: false,
+          },
+        },
+      },
+      '独立测试资料': {
+        entries: {
+          '201': {
+            uid: 201,
+            comment: '测试准则：善良阵营决策树',
+            key: [],
+            content: '优先保护平民、拒绝血祭、尽量促成和平停火。',
+            disable: false,
+            constant: true,
+          },
+        },
       },
     };
 
     window.__YAMADA_COOP_SEND_USER__ = async text => {
-      chat.push({ name: '山田', is_user: true, mes: text });
+      chat.push({ name: 'aoo', is_user: true, mes: text });
     };
 
     window.SillyTavern = {
@@ -103,16 +170,16 @@
           chat,
           characters: [
             {
-              name: '船长艾琳 · 大航海时代',
-              description: '经验丰富的远洋船长',
-              personality: '冷静果断',
-              scenario: '16世纪里斯本港',
+              name: '命定之诗与黄昏之歌',
+              description: '大型奇幻冒险沙盒',
+              personality: '严密、客观',
+              scenario: '兽精边境 · 高岗镇',
             },
           ],
           characterId: '0',
           groupId: null,
-          name1: '山田',
-          name2: '船长艾琳 · 大航海时代',
+          name1: 'aoo',
+          name2: '命定之诗与黄昏之歌',
           getCurrentChatId: () => 'preview-chat-1',
           chatMetadata,
           saveMetadata: async () => {},
@@ -134,14 +201,8 @@
             MESSAGE_SENT: 'message_sent',
             APP_READY: 'app_ready',
           },
-          getWorldInfoNames: () => [
-            '大航海时代-地理',
-            '港口事件库',
-            'NPC人物志',
-            '海盗传说与黑市情报（长标题截断测试）',
-            '贸易行情表',
-          ],
-          loadWorldInfo: async () => ({ entries: {} }),
+          getWorldInfoNames: () => Object.keys(worldbooks),
+          loadWorldInfo: async name => worldbooks[name] || null,
           getPresetManager: () => ({
             getAllPresets: () => ['默认叙事预设', '沉浸叙事预设', '轻量快节奏'],
             getSelectedPresetName: () => '默认叙事预设',
@@ -153,14 +214,14 @@
               { id: 'prof-deepseek', name: 'DeepSeek 主力', model: 'deepseek-chat' },
               { id: 'prof-gemini', name: 'Gemini Flash', model: 'gemini-2.5-flash' },
             ],
-            sendRequest: async () => ({ content: '我走近吧台，点了一杯朗姆酒推到独眼老水手面前，低声打听近期航道上的海盗动向。' }),
+            sendRequest: async () => ({ content: 'OK' }),
           },
-          generateRaw: async () => '我走近吧台，点了一杯朗姆酒推到独眼老水手面前，低声打听近期航道上的海盗动向。',
+          generateRaw: async () => '我决定先前往集会所面见镇长，了解高岗镇的防务与西巢商队的去向。',
           generate: async () => {
             chat.push({
-              name: '船长艾琳',
+              name: '叙事者',
               is_user: false,
-              mes: '老水手停下手中的小刀，浑浊的独眼上下打量了你一番，压低声音道：“最近三天，有三艘挂黑帆的快船在圣文森特角一带出没。”',
+              mes: '<content>镇长听完你的来意，将一枚旧铜徽章递到你手中。</content>',
             });
           },
           stopGeneration: () => true,
@@ -175,7 +236,7 @@
     const openTab = params.get('open');
     window.addEventListener('load', () => {
       setTimeout(() => {
-        if (openTab === 'play' || openTab === 'settings') {
+        if (openTab === 'task' || openTab === 'context' || openTab === 'api') {
           window.__YAMADA_COOP__?.open(openTab);
         }
       }, 150);

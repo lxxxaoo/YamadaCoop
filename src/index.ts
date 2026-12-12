@@ -1,6 +1,6 @@
 import { CoopRunner } from './core/runner';
 import { getSTContext, SillyTavernHostAdapter } from './host/sillytavern';
-import { YamadaCoopUI } from './ui/panel';
+import { YamadaCoopUI, type YamadaTab } from './ui/panel';
 
 declare global {
   interface Window {
@@ -8,7 +8,7 @@ declare global {
       ui: YamadaCoopUI;
       runner: CoopRunner;
       host: SillyTavernHostAdapter;
-      open: (tab?: 'play' | 'settings') => void;
+      open: (tab?: YamadaTab) => void;
       close: () => void;
     };
   }

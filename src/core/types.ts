@@ -1,47 +1,74 @@
 export type PlannerApiMode = 'tavern' | 'profile' | 'custom';
+export type ContextRoleFilter = 'all' | 'dialog' | 'assistant_only';
+export type RegexExtractMode = 'full_match' | 'group1';
+export type RegexNoMatchBehavior = 'fallback_original' | 'skip_message';
 
 export interface CustomApiSettings {
   apiUrl: string;
   apiKey: string;
   model: string;
+  maxTokens: number;
+  temperature: number;
 }
+
+export interface ContextFilterSettings {
+  /** Number of recent messages visible to planner (1-200) */
+  historyWindow: number;
+  /** Which message roles to include in planner context */
+  roleFilter: ContextRoleFilter;
+  /** Optional max chars per message (0 = unlimited) */
+  maxCharsPerMessage: number;
+  /** Enable regex extraction on each message before feeding to planner */
+  regexEnabled: boolean;
+  /** Regex pattern to extract matching parts of each message */
+  regexPattern: string;
+  /** Regex flags (e.g. 'gs', 'gi') */
+  regexFlags: string;
+  /** Whether to collect full match or capture group 1 */
+  regexMode: RegexExtractMode;
+  /** What to do when a message has zero regex matches */
+  regexNoMatch: RegexNoMatchBehavior;
+}
+
+export interface PromptTemplateSettings {
+  /** Custom system prompt template with {{placeholders}} */
+  systemTemplate: string;
+  /** Custom turn instruction template appended as the final user turn */
+  turnTemplate: string;
+  /** Include character card description/personality/scenario in context */
+  includeCharCard: boolean;
+}
+
+/** Map of worldbookName -> selected entry keys (uid string or entry name) */
+export type SelectedEntriesMap = Record<string, string[]>;
 
 export interface GlobalSettings {
   enabled: boolean;
-  /** How the player-action planner calls the LLM */
   plannerApiMode: PlannerApiMode;
-  /** SillyTavern Connection Manager profile ID (when plannerApiMode === 'profile') */
   connectionProfileId: string;
-  /** Independent OpenAI-compatible endpoint (when plannerApiMode === 'custom') */
   customApi: CustomApiSettings;
-  /** Optional preset name to switch to during character reply ('in_use' = keep current) */
   replyPreset: string;
-  /** Default rounds for auto-play (1-50) */
   defaultRounds: number;
-  /** Number of recent chat messages fed to planner & worldbook scan */
-  historyWindow: number;
-  /** Max characters of extra worldbook lore injected */
+  roundDelaySec: number;
   loreBudgetChars: number;
-  /** Default play direction when chat has no chat-specific direction */
-  defaultDirection: string;
-  /** Optional player persona / style instructions for the planner */
-  playerStyle: string;
-  /** Default independent worldbooks */
-  worldbooks: string[];
-  /** Show floating launcher button */
+  defaultTask: string;
+  stopRegex: string;
+  contextFilter: ContextFilterSettings;
+  promptTemplates: PromptTemplateSettings;
+  /** Selected specific worldbook entries visible to the planner */
+  selectedEntries: SelectedEntriesMap;
   showFloatingBall: boolean;
-  /** Floating launcher bottom offset (px) */
   ballBottom: number;
-  /** Floating launcher right offset (px) */
   ballRight: number;
 }
 
-/** Per-chat persisted co-op session state (stored in chat_metadata) */
+/** Per-chat persisted co-op / test task state (stored in chat_metadata) */
 export interface ChatCoopState {
-  direction: string;
-  playerStyle: string;
-  worldbooks: string[];
-  useCustomWorldbooks: boolean;
+  task: string;
+  rounds: number | null;
+  stopRegex: string;
+  useCustomEntries: boolean;
+  selectedEntries: SelectedEntriesMap;
 }
 
 export interface ChatMessageView {
@@ -82,6 +109,16 @@ export interface WorldbookEntryLike {
   };
 }
 
+export interface WorldbookEntrySummary {
+  id: string;
+  title: string;
+  keysPreview: string;
+  charCount: number;
+  disabled: boolean;
+  constant: boolean;
+  content: string;
+}
+
 export interface WorldbookData {
   name: string;
   entries: WorldbookEntryLike[];
@@ -101,6 +138,7 @@ export type RunnerPhase =
   | 'planning'
   | 'sending_user'
   | 'waiting_reply'
+  | 'cooldown'
   | 'stopping'
   | 'error';
 
@@ -112,6 +150,7 @@ export interface RunnerSnapshot {
   statusText: string;
   lastError: string | null;
   lastPlannedAction: string;
+  matchedStopRegex: boolean;
 }
 
 export interface PlannerMessage {
@@ -119,9 +158,6 @@ export interface PlannerMessage {
   content: string;
 }
 
-/**
- * Host adapter contract implemented by SillyTavern (or future hosts like Tavern Helper).
- */
 export interface CoopHostAdapter {
   getCharacterContext(): CharacterContext | null;
   getRecentMessages(limit: number): ChatMessageView[];
@@ -132,23 +168,19 @@ export interface CoopHostAdapter {
   selectPreset(name: string): Promise<boolean> | boolean;
   getConnectionProfiles(): ConnectionProfileView[];
 
-  /** Call LLM to plan the next player action */
   generatePlan(
     messages: PlannerMessage[],
     settings: GlobalSettings,
     signal: AbortSignal,
   ): Promise<string>;
 
-  /** Inject temporary prompt for the upcoming character reply (cleared after reply) */
   setTemporaryPrompt(content: string): void;
   clearTemporaryPrompt(): void;
 
-  /** Send player action as user message & trigger SillyTavern's native character reply */
   sendUserMessageAndWaitReply(
     actionText: string,
     signal: AbortSignal,
   ): Promise<void>;
 
-  /** Abort any in-flight host generation */
   stopGeneration(): void;
 }

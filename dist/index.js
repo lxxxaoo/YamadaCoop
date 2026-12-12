@@ -1,73 +1,143 @@
+// src/core/context.ts
+function compileContextRegex(pattern, flags) {
+  const trimmed = pattern.trim();
+  if (!trimmed) return { regex: null, error: null };
+  const cleanFlags = [...new Set(flags.replace(/[^gimsu]/g, "").split(""))].join("");
+  try {
+    return { regex: new RegExp(trimmed, cleanFlags), error: null };
+  } catch (err) {
+    return {
+      regex: null,
+      error: err instanceof Error ? err.message : "\u65E0\u6548\u7684\u6B63\u5219\u8868\u8FBE\u5F0F"
+    };
+  }
+}
+function extractTextWithRegex(text, regex, mode) {
+  const matches = [];
+  if (regex.global) {
+    const re = new RegExp(regex.source, regex.flags);
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const picked = mode === "group1" && m[1] !== void 0 ? m[1] : m[0];
+      if (picked) matches.push(picked);
+      if (m[0].length === 0) {
+        re.lastIndex++;
+      }
+    }
+  } else {
+    const m = regex.exec(text);
+    if (m) {
+      const picked = mode === "group1" && m[1] !== void 0 ? m[1] : m[0];
+      if (picked) matches.push(picked);
+    }
+  }
+  if (matches.length === 0) return null;
+  return matches.join("\n").trim() || null;
+}
+function filterContextMessages(rawMessages, filter) {
+  const compiled = filter.regexEnabled ? compileContextRegex(filter.regexPattern, filter.regexFlags) : { regex: null, error: null };
+  const out = [];
+  let totalChars = 0;
+  let skippedCount = 0;
+  for (const msg of rawMessages) {
+    if (msg.isHidden) {
+      skippedCount++;
+      continue;
+    }
+    if (filter.roleFilter === "dialog" && msg.role === "system") {
+      skippedCount++;
+      continue;
+    }
+    if (filter.roleFilter === "assistant_only" && msg.role !== "assistant") {
+      skippedCount++;
+      continue;
+    }
+    let text = String(msg.message ?? "").trim();
+    if (!text) {
+      skippedCount++;
+      continue;
+    }
+    if (filter.regexEnabled && compiled.regex) {
+      const extracted = extractTextWithRegex(text, compiled.regex, filter.regexMode);
+      if (extracted !== null) {
+        text = extracted;
+      } else if (filter.regexNoMatch === "skip_message") {
+        skippedCount++;
+        continue;
+      }
+    }
+    if (filter.maxCharsPerMessage > 0 && text.length > filter.maxCharsPerMessage) {
+      text = `${text.slice(0, filter.maxCharsPerMessage - 1)}\u2026`;
+    }
+    totalChars += text.length;
+    out.push({ ...msg, message: text });
+  }
+  return {
+    messages: out,
+    regexError: compiled.error,
+    totalChars,
+    keptCount: out.length,
+    skippedCount
+  };
+}
+
 // src/core/planner.ts
-function buildPlannerMessages(input) {
-  const { character, recentMessages, direction, playerStyle, loreText } = input;
-  const userName = character.userName || "\u73A9\u5BB6";
-  const charName = character.characterName || "\u89D2\u8272";
-  const systemParts = [
-    `\u4F60\u662F\u4EE3\u73A9\u52A9\u624B\uFF0C\u73B0\u5728\u53EA\u626E\u6F14\u73A9\u5BB6\u300C${userName}\u300D\uFF0C\u4E0D\u8981\u4EE3\u66FF\u300C${charName}\u300D\u6216\u4EFB\u4F55 NPC \u884C\u52A8\u3001\u8BF4\u8BDD\u6216\u51B3\u5B9A\u7ED3\u679C\u3002`,
-    "\u8BF7\u6839\u636E\u5F53\u524D\u5267\u60C5\u8FDB\u5C55\uFF0C\u81EA\u7136\u3001\u5177\u4F53\u5730\u51B3\u5B9A\u73A9\u5BB6\u4E0B\u4E00\u6B65\u7684\u8A00\u884C\u4E0E\u52A8\u4F5C\uFF0C\u63A8\u52A8\u5267\u60C5\u5411\u524D\u53D1\u5C55\u3002",
-    "\u8F93\u51FA\u8981\u6C42\uFF1A\u53EA\u8F93\u51FA\u5C06\u8981\u76F4\u63A5\u53D1\u9001\u7ED9\u89D2\u8272\u7684\u4E00\u6BB5\u73A9\u5BB6\u884C\u52A8\u6B63\u6587\uFF1B\u4E0D\u8981\u5199\u89E3\u91CA\u3001\u4E0D\u8981\u52A0\u5F15\u53F7\u5305\u88F9\u6574\u6BB5\u3001\u4E0D\u8981\u52A0\u201C\u73A9\u5BB6\uFF1A\u201D\u6216\u89D2\u8272\u540D\u524D\u7F00\u3001\u4E0D\u8981\u8F93\u51FA\u601D\u8003\u8FC7\u7A0B\u3002"
-  ];
-  if (direction.trim()) {
-    systemParts.push(`\u672C\u6B21\u966A\u73A9\u65B9\u5411\uFF1A
-${direction.trim()}`);
-  }
-  if (playerStyle.trim()) {
-    systemParts.push(`\u73A9\u5BB6\u4EBA\u8BBE\u4E0E\u884C\u6587\u98CE\u683C\uFF1A
-${playerStyle.trim()}`);
-  }
-  const contextParts = [];
+function renderPromptTemplate(template, vars) {
+  let out = template.replace(
+    /\{\{#if\s+([a-zA-Z0-9_]+)\s*\}\}([\s\S]*?)\{\{\/if\}\}/g,
+    (_, key, inner) => vars[key]?.trim() ? inner : ""
+  );
+  out = out.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key) => vars[key] ?? "");
+  return out.replace(/\n{3,}/g, "\n\n").trim();
+}
+function buildCharacterCardSummary(character) {
+  const parts = [];
   if (character.description.trim()) {
-    contextParts.push(`\u3010\u89D2\u8272\u8BBE\u5B9A\uFF1A${charName}\u3011
+    parts.push(`\u89D2\u8272\u8BBE\u5B9A\uFF08${character.characterName || "\u89D2\u8272"}\uFF09\uFF1A
 ${character.description.trim()}`);
   }
   if (character.personality.trim()) {
-    contextParts.push(`\u3010\u89D2\u8272\u6027\u683C\u3011
+    parts.push(`\u89D2\u8272\u6027\u683C\uFF1A
 ${character.personality.trim()}`);
   }
   if (character.scenario.trim()) {
-    contextParts.push(`\u3010\u5F53\u524D\u573A\u666F\u3011
+    parts.push(`\u5F53\u524D\u573A\u666F\uFF1A
 ${character.scenario.trim()}`);
   }
-  if (loreText.trim()) {
-    contextParts.push(`\u3010\u72EC\u7ACB\u4E16\u754C\u4E66\u53C2\u8003\u3011
-${loreText.trim()}`);
+  return parts.join("\n\n");
+}
+function buildPlannerMessages(input) {
+  const { character, filteredMessages, task, loreText, round, totalRounds, templates } = input;
+  const userName = character.userName || "\u73A9\u5BB6";
+  const charName = character.characterName || "\u89D2\u8272";
+  const charCard = templates.includeCharCard ? buildCharacterCardSummary(character) : "";
+  const vars = {
+    user: userName,
+    char: charName,
+    task: task.trim(),
+    worldbook: loreText.trim(),
+    char_card: charCard,
+    char_description: character.description.trim(),
+    char_personality: character.personality.trim(),
+    scenario: character.scenario.trim(),
+    round: String(round),
+    total_rounds: String(totalRounds)
+  };
+  const systemText = renderPromptTemplate(templates.systemTemplate, vars);
+  const turnText = renderPromptTemplate(templates.turnTemplate, vars);
+  const messages = [];
+  if (systemText) {
+    messages.push({ role: "system", content: systemText });
   }
-  const messages = [
-    { role: "system", content: systemParts.join("\n\n") }
-  ];
-  if (contextParts.length > 0) {
-    messages.push({ role: "system", content: contextParts.join("\n\n") });
-  }
-  for (const msg of recentMessages) {
-    if (msg.isHidden) continue;
+  for (const msg of filteredMessages) {
     const text = msg.message.trim();
     if (!text) continue;
-    if (msg.role === "user") {
-      messages.push({ role: "user", content: text });
-    } else if (msg.role === "assistant") {
-      messages.push({ role: "assistant", content: text });
-    } else {
-      messages.push({ role: "system", content: text });
-    }
+    messages.push({ role: msg.role, content: text });
   }
-  messages.push({
-    role: "user",
-    content: `\u8BF7\u76F4\u63A5\u8F93\u51FA\u300C${userName}\u300D\u63A5\u4E0B\u6765\u7684\u4E0B\u4E00\u6B65\u884C\u52A8\u6B63\u6587\u3002`
-  });
+  if (turnText) {
+    messages.push({ role: "user", content: turnText });
+  }
   return messages;
-}
-function buildReplyInjection(direction, loreText) {
-  const parts = [];
-  if (direction.trim()) {
-    parts.push(`[YamadaCoop \u966A\u73A9\u65B9\u5411]
-${direction.trim()}`);
-  }
-  if (loreText.trim()) {
-    parts.push(`[YamadaCoop \u72EC\u7ACB\u4E16\u754C\u4E66]
-${loreText.trim()}`);
-  }
-  return parts.join("\n\n");
 }
 function sanitizePlannedAction(raw, userName = "") {
   let text = String(raw ?? "").trim();
@@ -82,6 +152,38 @@ function sanitizePlannedAction(raw, userName = "") {
 }
 
 // src/core/settings.ts
+var DEFAULT_SYSTEM_TEMPLATE = `\u4F60\u662F\u81EA\u52A8\u5316\u6D4B\u8BD5\u4E0E\u4EE3\u73A9\u52A9\u624B\uFF0C\u73B0\u5728\u53EA\u626E\u6F14\u73A9\u5BB6\u300C{{user}}\u300D\uFF0C\u4E0D\u8981\u4EE3\u66FF\u300C{{char}}\u300D\u6216\u4EFB\u4F55 NPC \u884C\u52A8\u3001\u8BF4\u8BDD\u6216\u51B3\u5B9A\u7ED3\u679C\u3002
+\u8BF7\u4E25\u683C\u9075\u5FAA\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\uFF0C\u7ED3\u5408\u5F53\u524D\u5267\u60C5\u4E0E\u53EF\u89C1\u8D44\u6599\uFF0C\u8F93\u51FA\u81EA\u7136\u3001\u5177\u4F53\u7684\u4E0B\u4E00\u6B65\u73A9\u5BB6\u884C\u52A8\uFF0C\u63A8\u52A8\u5267\u60C5\u5411\u524D\u53D1\u5C55\u3002
+\u8F93\u51FA\u8981\u6C42\uFF1A\u53EA\u8F93\u51FA\u5C06\u8981\u76F4\u63A5\u53D1\u9001\u7ED9\u89D2\u8272\u7684\u4E00\u6BB5\u73A9\u5BB6\u884C\u52A8\u6B63\u6587\uFF1B\u4E0D\u8981\u5199\u89E3\u91CA\u3001\u4E0D\u8981\u52A0\u201C\u73A9\u5BB6\uFF1A\u201D\u6216\u89D2\u8272\u540D\u524D\u7F00\u3001\u4E0D\u8981\u8F93\u51FA\u601D\u8003\u8FC7\u7A0B\u3002
+
+{{#if task}}
+\u3010\u672C\u6B21\u4EFB\u52A1\u3011
+{{task}}
+{{/if}}
+{{#if char_card}}
+\u3010\u89D2\u8272\u5361\u4FE1\u606F\u3011
+{{char_card}}
+{{/if}}
+{{#if worldbook}}
+\u3010\u53EF\u89C1\u4E16\u754C\u4E66\u6761\u76EE\u3011
+{{worldbook}}
+{{/if}}`;
+var DEFAULT_TURN_TEMPLATE = `\u5F53\u524D\u8FDB\u5EA6\uFF1A\u7B2C {{round}}/{{total_rounds}} \u8F6E\u3002\u8BF7\u76F4\u63A5\u8F93\u51FA\u300C{{user}}\u300D\u63A5\u4E0B\u6765\u7684\u4E0B\u4E00\u6B65\u884C\u52A8\u6B63\u6587\u3002`;
+var DEFAULT_CONTEXT_FILTER = {
+  historyWindow: 20,
+  roleFilter: "all",
+  maxCharsPerMessage: 0,
+  regexEnabled: false,
+  regexPattern: "",
+  regexFlags: "gs",
+  regexMode: "group1",
+  regexNoMatch: "fallback_original"
+};
+var DEFAULT_PROMPT_TEMPLATES = {
+  systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
+  turnTemplate: DEFAULT_TURN_TEMPLATE,
+  includeCharCard: true
+};
 var DEFAULT_GLOBAL_SETTINGS = {
   enabled: true,
   plannerApiMode: "tavern",
@@ -89,44 +191,87 @@ var DEFAULT_GLOBAL_SETTINGS = {
   customApi: {
     apiUrl: "",
     apiKey: "",
-    model: ""
+    model: "",
+    maxTokens: 1024,
+    temperature: 0.7
   },
   replyPreset: "in_use",
-  defaultRounds: 3,
-  historyWindow: 20,
-  loreBudgetChars: 6e3,
-  defaultDirection: "",
-  playerStyle: "",
-  worldbooks: [],
+  defaultRounds: 10,
+  roundDelaySec: 0,
+  loreBudgetChars: 12e3,
+  defaultTask: "",
+  stopRegex: "",
+  contextFilter: { ...DEFAULT_CONTEXT_FILTER },
+  promptTemplates: { ...DEFAULT_PROMPT_TEMPLATES },
+  selectedEntries: {},
   showFloatingBall: true,
   ballBottom: 24,
   ballRight: 20
 };
 var DEFAULT_CHAT_STATE = {
-  direction: "",
-  playerStyle: "",
-  worldbooks: [],
-  useCustomWorldbooks: false
+  task: "",
+  rounds: null,
+  stopRegex: "",
+  useCustomEntries: false,
+  selectedEntries: {}
 };
 var VALID_MODES = /* @__PURE__ */ new Set(["tavern", "profile", "custom"]);
+var VALID_ROLES = /* @__PURE__ */ new Set(["all", "dialog", "assistant_only"]);
+var VALID_REGEX_MODES = /* @__PURE__ */ new Set(["full_match", "group1"]);
+var VALID_NO_MATCH = /* @__PURE__ */ new Set(["fallback_original", "skip_message"]);
 function clampInt(value, min, max, fallback) {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
 }
-function uniqueStrings(list) {
-  if (!Array.isArray(list)) return [];
-  const seen = /* @__PURE__ */ new Set();
-  const out = [];
-  for (const item of list) {
-    if (typeof item !== "string") continue;
-    const trimmed = item.trim();
-    if (trimmed && !seen.has(trimmed)) {
-      seen.add(trimmed);
-      out.push(trimmed);
+function clampFloat(value, min, max, fallback) {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+function normalizeSelectedEntries(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [book, ids] of Object.entries(raw)) {
+    const bookName = book.trim();
+    if (!bookName || !Array.isArray(ids)) continue;
+    const seen = /* @__PURE__ */ new Set();
+    const list = [];
+    for (const id of ids) {
+      const s = String(id ?? "").trim();
+      if (s && !seen.has(s)) {
+        seen.add(s);
+        list.push(s);
+      }
+    }
+    if (list.length > 0) {
+      out[bookName] = list;
     }
   }
   return out;
+}
+function normalizeContextFilter(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const flagsRaw = typeof src.regexFlags === "string" ? src.regexFlags : DEFAULT_CONTEXT_FILTER.regexFlags;
+  const cleanFlags = [...new Set(flagsRaw.replace(/[^gimsu]/g, "").split(""))].join("");
+  return {
+    historyWindow: clampInt(src.historyWindow, 1, 200, DEFAULT_CONTEXT_FILTER.historyWindow),
+    roleFilter: VALID_ROLES.has(String(src.roleFilter)) ? src.roleFilter : DEFAULT_CONTEXT_FILTER.roleFilter,
+    maxCharsPerMessage: clampInt(src.maxCharsPerMessage, 0, 5e4, DEFAULT_CONTEXT_FILTER.maxCharsPerMessage),
+    regexEnabled: Boolean(src.regexEnabled),
+    regexPattern: typeof src.regexPattern === "string" ? src.regexPattern : "",
+    regexFlags: cleanFlags || "gs",
+    regexMode: VALID_REGEX_MODES.has(String(src.regexMode)) ? src.regexMode : DEFAULT_CONTEXT_FILTER.regexMode,
+    regexNoMatch: VALID_NO_MATCH.has(String(src.regexNoMatch)) ? src.regexNoMatch : DEFAULT_CONTEXT_FILTER.regexNoMatch
+  };
+}
+function normalizePromptTemplates(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    systemTemplate: typeof src.systemTemplate === "string" && src.systemTemplate.trim() ? src.systemTemplate : DEFAULT_SYSTEM_TEMPLATE,
+    turnTemplate: typeof src.turnTemplate === "string" && src.turnTemplate.trim() ? src.turnTemplate : DEFAULT_TURN_TEMPLATE,
+    includeCharCard: typeof src.includeCharCard === "boolean" ? src.includeCharCard : DEFAULT_PROMPT_TEMPLATES.includeCharCard
+  };
 }
 function normalizeGlobalSettings(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
@@ -139,15 +284,19 @@ function normalizeGlobalSettings(raw) {
     customApi: {
       apiUrl: typeof custom.apiUrl === "string" ? custom.apiUrl.trim() : "",
       apiKey: typeof custom.apiKey === "string" ? custom.apiKey : "",
-      model: typeof custom.model === "string" ? custom.model.trim() : ""
+      model: typeof custom.model === "string" ? custom.model.trim() : "",
+      maxTokens: clampInt(custom.maxTokens, 64, 16384, DEFAULT_GLOBAL_SETTINGS.customApi.maxTokens),
+      temperature: clampFloat(custom.temperature, 0, 2, DEFAULT_GLOBAL_SETTINGS.customApi.temperature)
     },
     replyPreset: typeof src.replyPreset === "string" && src.replyPreset.trim() ? src.replyPreset.trim() : "in_use",
-    defaultRounds: clampInt(src.defaultRounds, 1, 50, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
-    historyWindow: clampInt(src.historyWindow, 4, 60, DEFAULT_GLOBAL_SETTINGS.historyWindow),
-    loreBudgetChars: clampInt(src.loreBudgetChars, 500, 24e3, DEFAULT_GLOBAL_SETTINGS.loreBudgetChars),
-    defaultDirection: typeof src.defaultDirection === "string" ? src.defaultDirection : "",
-    playerStyle: typeof src.playerStyle === "string" ? src.playerStyle : "",
-    worldbooks: uniqueStrings(src.worldbooks),
+    defaultRounds: clampInt(src.defaultRounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
+    roundDelaySec: clampFloat(src.roundDelaySec, 0, 60, DEFAULT_GLOBAL_SETTINGS.roundDelaySec),
+    loreBudgetChars: clampInt(src.loreBudgetChars, 500, 1e5, DEFAULT_GLOBAL_SETTINGS.loreBudgetChars),
+    defaultTask: typeof src.defaultTask === "string" ? src.defaultTask : "",
+    stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
+    contextFilter: normalizeContextFilter(src.contextFilter),
+    promptTemplates: normalizePromptTemplates(src.promptTemplates),
+    selectedEntries: normalizeSelectedEntries(src.selectedEntries),
     showFloatingBall: typeof src.showFloatingBall === "boolean" ? src.showFloatingBall : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,
     ballBottom: clampInt(src.ballBottom, 12, 600, DEFAULT_GLOBAL_SETTINGS.ballBottom),
     ballRight: clampInt(src.ballRight, 12, 600, DEFAULT_GLOBAL_SETTINGS.ballRight)
@@ -155,86 +304,32 @@ function normalizeGlobalSettings(raw) {
 }
 function normalizeChatState(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
+  const rounds = src.rounds !== null && src.rounds !== void 0 && Number.isFinite(Number(src.rounds)) ? clampInt(src.rounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds) : null;
   return {
-    direction: typeof src.direction === "string" ? src.direction : "",
-    playerStyle: typeof src.playerStyle === "string" ? src.playerStyle : "",
-    worldbooks: uniqueStrings(src.worldbooks),
-    useCustomWorldbooks: Boolean(src.useCustomWorldbooks)
+    task: typeof src.task === "string" ? src.task : "",
+    rounds,
+    stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
+    useCustomEntries: Boolean(src.useCustomEntries),
+    selectedEntries: normalizeSelectedEntries(src.selectedEntries)
   };
 }
-function resolveEffectiveConfig(globalSettings, chatState) {
+function resolveEffectiveRunConfig(globalSettings, chatState) {
   return {
-    direction: chatState.direction.trim() || globalSettings.defaultDirection.trim(),
-    playerStyle: chatState.playerStyle.trim() || globalSettings.playerStyle.trim(),
-    worldbooks: chatState.useCustomWorldbooks ? chatState.worldbooks : globalSettings.worldbooks
+    task: chatState.task.trim() || globalSettings.defaultTask.trim(),
+    rounds: chatState.rounds ?? globalSettings.defaultRounds,
+    stopRegex: chatState.stopRegex.trim() || globalSettings.stopRegex.trim(),
+    selectedEntries: chatState.useCustomEntries ? chatState.selectedEntries : globalSettings.selectedEntries
   };
+}
+function countSelectedEntries(map) {
+  let total = 0;
+  for (const ids of Object.values(map)) {
+    total += ids.length;
+  }
+  return total;
 }
 
 // src/core/worldbook.ts
-function parsePattern(key) {
-  if (key instanceof RegExp) {
-    return new RegExp(key.source, key.flags.replace(/g/g, ""));
-  }
-  const trimmed = key.trim();
-  if (trimmed.length >= 3 && trimmed.startsWith("/")) {
-    const lastSlash = trimmed.lastIndexOf("/");
-    if (lastSlash > 0) {
-      const source = trimmed.slice(1, lastSlash);
-      const flags = trimmed.slice(lastSlash + 1).replace(/g/g, "");
-      if (/^[imsuxdv]*$/.test(flags)) {
-        try {
-          return new RegExp(source, flags);
-        } catch {
-        }
-      }
-    }
-  }
-  return trimmed;
-}
-function keyMatches(scanText, scanLower, rawKey) {
-  const pattern = parsePattern(rawKey);
-  if (pattern instanceof RegExp) {
-    return pattern.test(scanText);
-  }
-  if (!pattern) return false;
-  return scanLower.includes(pattern.toLocaleLowerCase());
-}
-function resolveSecondaryLogic(entry) {
-  const raw = entry.strategy?.keys_secondary?.logic ?? entry.selectiveLogic;
-  if (raw === "and_all" || raw === 3) return "and_all";
-  if (raw === "not_all" || raw === 1) return "not_all";
-  if (raw === "not_any" || raw === 2) return "not_any";
-  return "and_any";
-}
-function isEntryActive(entry, scanText) {
-  if (!entry || typeof entry !== "object") return false;
-  if (entry.enabled === false || entry.disable === true) return false;
-  const content = typeof entry.content === "string" ? entry.content.trim() : "";
-  if (!content) return false;
-  if (entry.constant === true || entry.strategy?.type === "constant") {
-    return true;
-  }
-  const primaryKeys = entry.strategy?.keys ?? entry.key ?? entry.keys ?? [];
-  if (!Array.isArray(primaryKeys) || primaryKeys.length === 0) {
-    return false;
-  }
-  const scanLower = scanText.toLocaleLowerCase();
-  const primaryHit = primaryKeys.some((k) => keyMatches(scanText, scanLower, k));
-  if (!primaryHit) return false;
-  const secondaryKeys = entry.strategy?.keys_secondary?.keys ?? entry.keysecondary ?? [];
-  if (!Array.isArray(secondaryKeys) || secondaryKeys.length === 0) {
-    return true;
-  }
-  if (entry.selective === false && !entry.strategy?.keys_secondary?.keys?.length) {
-    return true;
-  }
-  const matches = secondaryKeys.map((k) => keyMatches(scanText, scanLower, k));
-  const logic = resolveSecondaryLogic(entry);
-  if (logic === "and_all") return matches.every(Boolean);
-  if (logic === "not_all") return matches.some((m) => !m);
-  if (logic === "not_any") return matches.every((m) => !m);
-  return matches.some(Boolean);
-}
 function normalizeWorldbookEntries(raw) {
   if (Array.isArray(raw)) return raw;
   if (raw && typeof raw === "object") {
@@ -246,38 +341,97 @@ function normalizeWorldbookEntries(raw) {
   }
   return [];
 }
-function buildWorldbookLore(books, scanText, budgetChars = 6e3) {
+function getEntryId(entry, index) {
+  if (entry.uid !== void 0 && entry.uid !== null && String(entry.uid).trim() !== "") {
+    return String(entry.uid);
+  }
+  const label = (entry.comment || entry.name || "").trim();
+  return label ? `name:${label}` : `idx:${index}`;
+}
+function getEntryTitle(entry, index) {
+  const title = (entry.comment || entry.name || "").trim();
+  if (title) return title;
+  const keys = entry.strategy?.keys ?? entry.key ?? entry.keys ?? [];
+  if (Array.isArray(keys) && keys.length > 0) {
+    return `[\u5173\u952E\u8BCD] ${keys.slice(0, 2).map(String).join(", ")}`;
+  }
+  return `\u672A\u547D\u540D\u6761\u76EE #${index + 1}`;
+}
+function summarizeWorldbookEntries(raw) {
+  const entries = normalizeWorldbookEntries(raw);
+  return entries.map((entry, idx) => {
+    const keys = entry.strategy?.keys ?? entry.key ?? entry.keys ?? [];
+    const keysPreview = Array.isArray(keys) ? keys.slice(0, 4).map(String).join(", ") : "";
+    const content = typeof entry.content === "string" ? entry.content : "";
+    return {
+      id: getEntryId(entry, idx),
+      title: getEntryTitle(entry, idx),
+      keysPreview,
+      charCount: content.length,
+      disabled: entry.enabled === false || entry.disable === true,
+      constant: entry.constant === true || entry.strategy?.type === "constant",
+      content
+    };
+  });
+}
+function buildSelectedEntriesLore(books, selectedEntries, budgetChars = 12e3) {
   const chunks = [];
   let used = 0;
-  let matchedCount = 0;
+  let selectedCount = 0;
   let truncated = false;
   for (const book of books) {
+    const wantedIds = selectedEntries[book.name];
+    if (!wantedIds || wantedIds.length === 0) continue;
+    const wantedSet = new Set(wantedIds);
     const entries = normalizeWorldbookEntries(book.entries);
-    for (const entry of entries) {
-      if (!isEntryActive(entry, scanText)) continue;
-      const title = (entry.comment || entry.name || book.name || "\u4E16\u754C\u4E66").trim();
-      const body = (entry.content ?? "").trim();
-      const block = `\u3010${title}\u3011
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const id = getEntryId(entry, i);
+      if (!wantedSet.has(id)) continue;
+      const body = typeof entry.content === "string" ? entry.content.trim() : "";
+      if (!body) continue;
+      const title = getEntryTitle(entry, i);
+      const block = `\u3010${book.name} / ${title}\u3011
 ${body}`;
-      const separator = chunks.length > 0 ? 2 : 0;
-      if (budgetChars > 0 && used + separator + block.length > budgetChars) {
-        const remaining = budgetChars - used - separator;
-        if (remaining > 60) {
+      const sep = chunks.length > 0 ? 2 : 0;
+      if (budgetChars > 0 && used + sep + block.length > budgetChars) {
+        const remaining = budgetChars - used - sep;
+        if (remaining > 80) {
           chunks.push(`${block.slice(0, remaining - 1)}\u2026`);
-          matchedCount++;
+          used += sep + remaining;
+          selectedCount++;
         }
         truncated = true;
-        return { text: chunks.join("\n\n"), matchedCount, truncated };
+        return { text: chunks.join("\n\n"), selectedCount, totalChars: used, truncated };
       }
       chunks.push(block);
-      used += separator + block.length;
-      matchedCount++;
+      used += sep + block.length;
+      selectedCount++;
     }
   }
-  return { text: chunks.join("\n\n"), matchedCount, truncated };
+  return {
+    text: chunks.join("\n\n"),
+    selectedCount,
+    totalChars: used,
+    truncated
+  };
 }
 
 // src/core/runner.ts
+function abortableSleep(ms, signal) {
+  if (ms <= 0 || signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 var CoopRunner = class {
   constructor(host) {
     this.host = host;
@@ -289,7 +443,8 @@ var CoopRunner = class {
     totalRounds: 0,
     statusText: "\u5C31\u7EEA",
     lastError: null,
-    lastPlannedAction: ""
+    lastPlannedAction: "",
+    matchedStopRegex: false
   };
   listeners = /* @__PURE__ */ new Set();
   abortController = null;
@@ -321,7 +476,8 @@ var CoopRunner = class {
     } catch {
     }
   }
-  async loadSelectedWorldbooks(names) {
+  async loadBooksForSelection(selectedEntries) {
+    const names = Object.keys(selectedEntries).filter((k) => selectedEntries[k]?.length > 0);
     if (names.length === 0) return [];
     const results = await Promise.all(
       names.map(async (name) => {
@@ -357,40 +513,69 @@ var CoopRunner = class {
   }
   async run(request) {
     if (this.snapshot.busy) {
-      return { completedRounds: 0, stopped: false };
+      return { completedRounds: 0, stopped: false, matchedStopRegex: false };
     }
     const startChar = this.host.getCharacterContext();
     if (!startChar) {
-      const msg = "\u5F53\u524D\u6CA1\u6709\u6253\u5F00\u7684\u89D2\u8272\u6216\u7FA4\u804A\uFF0C\u65E0\u6CD5\u5F00\u59CB\u966A\u73A9\u3002";
+      const msg = "\u5F53\u524D\u6CA1\u6709\u6253\u5F00\u7684\u89D2\u8272\u6216\u7FA4\u804A\uFF0C\u65E0\u6CD5\u5F00\u59CB\u4EFB\u52A1\u3002";
       this.emit({ phase: "error", lastError: msg, statusText: msg });
       throw new Error(msg);
     }
+    const effective = resolveEffectiveRunConfig(request.globalSettings, request.chatState);
     const manualText = (request.manualAction ?? "").trim();
-    const totalRounds = manualText ? 1 : Math.max(1, Math.min(50, Math.round(Number(request.rounds) || 1)));
-    const effective = resolveEffectiveConfig(request.globalSettings, request.chatState);
+    const rawRounds = request.rounds ?? effective.rounds;
+    const totalRounds = manualText ? 1 : Math.max(1, Math.min(500, Math.round(Number(rawRounds) || 1)));
+    if (request.globalSettings.contextFilter.regexEnabled && request.globalSettings.contextFilter.regexPattern.trim()) {
+      const check = compileContextRegex(
+        request.globalSettings.contextFilter.regexPattern,
+        request.globalSettings.contextFilter.regexFlags
+      );
+      if (check.error) {
+        const msg = `\u4E0A\u4E0B\u6587\u63D0\u53D6\u6B63\u5219\u8BED\u6CD5\u9519\u8BEF\uFF1A${check.error}`;
+        this.emit({ phase: "error", lastError: msg, statusText: msg });
+        throw new Error(msg);
+      }
+    }
+    let stopRe = null;
+    if (effective.stopRegex) {
+      const check = compileContextRegex(effective.stopRegex, "i");
+      if (check.error) {
+        const msg = `\u505C\u6B62\u6761\u4EF6\u6B63\u5219\u8BED\u6CD5\u9519\u8BEF\uFF1A${check.error}`;
+        this.emit({ phase: "error", lastError: msg, statusText: msg });
+        throw new Error(msg);
+      }
+      stopRe = check.regex;
+    }
     this.stopRequested = false;
     this.abortController = new AbortController();
     const signal = this.abortController.signal;
     let completedRounds = 0;
+    let matchedStopRegex = false;
     this.emit({
       busy: true,
       phase: "planning",
       currentRound: 0,
       totalRounds,
       lastError: null,
-      statusText: `\u51C6\u5907\u5F00\u59CB\uFF08\u5171 ${totalRounds} \u697C\uFF09\u2026`
+      matchedStopRegex: false,
+      statusText: `\u51C6\u5907\u5F00\u59CB\uFF08\u5171 ${totalRounds} \u8F6E\uFF09\u2026`
     });
     try {
-      const books = await this.loadSelectedWorldbooks(effective.worldbooks);
+      const books = await this.loadBooksForSelection(effective.selectedEntries);
+      const selectedLore = buildSelectedEntriesLore(
+        books,
+        effective.selectedEntries,
+        request.globalSettings.loreBudgetChars
+      );
       for (let i = 0; i < totalRounds; i++) {
         if (this.stopRequested || signal.aborted) break;
         const currentChar = this.host.getCharacterContext();
         if (!currentChar || currentChar.chatId !== startChar.chatId) {
-          throw new Error("\u68C0\u6D4B\u5230\u5F53\u524D\u804A\u5929\u5DF2\u5207\u6362\uFF0C\u5DF2\u81EA\u52A8\u4E2D\u6B62\u966A\u73A9\u3002");
+          throw new Error("\u68C0\u6D4B\u5230\u5F53\u524D\u804A\u5929\u5DF2\u5207\u6362\uFF0C\u5DF2\u81EA\u52A8\u4E2D\u6B62\u4EFB\u52A1\u3002");
         }
         const roundNum = i + 1;
-        const recent = this.host.getRecentMessages(request.globalSettings.historyWindow);
-        const baseScanText = recent.map((m) => m.message).join("\n");
+        const rawRecent = this.host.getRecentMessages(request.globalSettings.contextFilter.historyWindow);
+        const filtered = filterContextMessages(rawRecent, request.globalSettings.contextFilter);
         let action = "";
         if (i === 0 && manualText) {
           action = manualText;
@@ -398,79 +583,82 @@ var CoopRunner = class {
             phase: "sending_user",
             currentRound: roundNum,
             lastPlannedAction: action,
-            statusText: `\u7B2C ${roundNum}/${totalRounds} \u697C\uFF1A\u53D1\u9001\u624B\u52A8\u884C\u52A8\u2026`
+            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u624B\u52A8\u884C\u52A8\u2026`
           });
         } else {
           this.emit({
             phase: "planning",
             currentRound: roundNum,
-            statusText: `\u7B2C ${roundNum}/${totalRounds} \u697C\uFF1A\u89C4\u5212\u73A9\u5BB6\u884C\u52A8\u2026`
+            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1AAI \u89C4\u5212\u73A9\u5BB6\u884C\u52A8\u2026`
           });
-          const planLore = buildWorldbookLore(books, baseScanText, request.globalSettings.loreBudgetChars);
           const plannerMessages = buildPlannerMessages({
             character: currentChar,
-            recentMessages: recent,
-            direction: effective.direction,
-            playerStyle: effective.playerStyle,
-            loreText: planLore.text
+            filteredMessages: filtered.messages,
+            task: effective.task,
+            loreText: selectedLore.text,
+            round: roundNum,
+            totalRounds,
+            templates: request.globalSettings.promptTemplates
           });
           const rawPlan = await this.host.generatePlan(plannerMessages, request.globalSettings, signal);
           if (this.stopRequested || signal.aborted) break;
           action = sanitizePlannedAction(rawPlan, currentChar.userName);
           if (!action) {
-            throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5\u6A21\u578B\u914D\u7F6E\u6216\u91CD\u8BD5\u3002");
+            throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
           }
           this.emit({
             phase: "sending_user",
             currentRound: roundNum,
             lastPlannedAction: action,
-            statusText: `\u7B2C ${roundNum}/${totalRounds} \u697C\uFF1A\u53D1\u9001\u73A9\u5BB6\u884C\u52A8\u2026`
+            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u73A9\u5BB6\u884C\u52A8\u2026`
           });
         }
         if (this.stopRequested || signal.aborted) break;
-        const replyLore = buildWorldbookLore(
-          books,
-          `${baseScanText}
-${action}`,
-          request.globalSettings.loreBudgetChars
-        );
-        const replyInjection = buildReplyInjection(effective.direction, replyLore.text);
         this.emit({
           phase: "waiting_reply",
           currentRound: roundNum,
-          statusText: `\u7B2C ${roundNum}/${totalRounds} \u697C\uFF1A\u7B49\u5F85\u89D2\u8272\u56DE\u590D\u2026`
+          statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u89D2\u8272\u56DE\u590D\u2026`
         });
-        try {
-          if (replyInjection) {
-            this.host.setTemporaryPrompt(replyInjection);
-          } else {
-            this.host.clearTemporaryPrompt();
-          }
-          await this.withReplyPreset(
-            request.globalSettings.replyPreset,
-            () => this.host.sendUserMessageAndWaitReply(action, signal)
-          );
-        } finally {
-          this.host.clearTemporaryPrompt();
-        }
+        await this.withReplyPreset(
+          request.globalSettings.replyPreset,
+          () => this.host.sendUserMessageAndWaitReply(action, signal)
+        );
         completedRounds = roundNum;
+        if (stopRe && !this.stopRequested && !signal.aborted) {
+          const latest = this.host.getRecentMessages(4);
+          const lastAssistant = [...latest].reverse().find((m) => m.role === "assistant");
+          if (lastAssistant && stopRe.test(lastAssistant.message)) {
+            matchedStopRegex = true;
+            break;
+          }
+        }
+        if (i + 1 < totalRounds && request.globalSettings.roundDelaySec > 0 && !this.stopRequested && !signal.aborted) {
+          this.emit({
+            phase: "cooldown",
+            currentRound: roundNum,
+            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\u5B8C\u6210\uFF0C\u7B49\u5F85 ${request.globalSettings.roundDelaySec}s\u2026`
+          });
+          await abortableSleep(request.globalSettings.roundDelaySec * 1e3, signal);
+        }
       }
       const stopped = this.stopRequested || signal.aborted;
+      const doneStatus = matchedStopRegex ? `\u5DF2\u547D\u4E2D\u505C\u6B62\u6761\u4EF6\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : stopped ? `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : `\u4EFB\u52A1\u5B8C\u6210\uFF08\u5171 ${completedRounds} \u8F6E\uFF09`;
       this.emit({
         busy: false,
         phase: "idle",
-        statusText: stopped ? `\u5DF2\u505C\u6B62\uFF08\u5DF2\u5B8C\u6210 ${completedRounds}/${totalRounds} \u697C\uFF09` : `\u5DF2\u5B8C\u6210 ${completedRounds} \u697C`
+        matchedStopRegex,
+        statusText: doneStatus
       });
-      return { completedRounds, stopped };
+      return { completedRounds, stopped, matchedStopRegex };
     } catch (err) {
       const stopped = this.stopRequested || signal.aborted;
       if (stopped) {
         this.emit({
           busy: false,
           phase: "idle",
-          statusText: `\u5DF2\u505C\u6B62\uFF08\u5DF2\u5B8C\u6210 ${completedRounds}/${totalRounds} \u697C\uFF09`
+          statusText: `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09`
         });
-        return { completedRounds, stopped: true };
+        return { completedRounds, stopped: true, matchedStopRegex: false };
       }
       const message = err instanceof Error ? err.message : String(err);
       this.emit({
@@ -599,7 +787,7 @@ var SillyTavernHostAdapter = class {
   getRecentMessages(limit) {
     const c = getSTContext();
     const chat = Array.isArray(c?.chat) ? c.chat : [];
-    const safeLimit = Math.max(1, Math.min(100, limit));
+    const safeLimit = Math.max(1, Math.min(200, limit));
     const start = Math.max(0, chat.length - safeLimit);
     const slice = chat.slice(start);
     return slice.map((m, idx) => {
@@ -679,7 +867,7 @@ var SillyTavernHostAdapter = class {
       if (!svc?.sendRequest) {
         throw new Error("\u5F53\u524D\u9152\u9986\u672A\u542F\u7528 Connection Manager\uFF0C\u65E0\u6CD5\u4F7F\u7528 Profile \u6A21\u5F0F\u3002");
       }
-      const res = await svc.sendRequest(profileId, messages, 1024, {
+      const res = await svc.sendRequest(profileId, messages, settings.customApi.maxTokens || 1024, {
         stream: false,
         signal,
         extractData: true,
@@ -702,6 +890,8 @@ var SillyTavernHostAdapter = class {
         body: JSON.stringify({
           model: settings.customApi.model,
           messages,
+          max_tokens: settings.customApi.maxTokens,
+          temperature: settings.customApi.temperature,
           stream: false
         }),
         signal
@@ -793,6 +983,23 @@ ${m.content}`).join("\n\n");
     const c = getSTContext();
     c?.stopGeneration?.();
   }
+  async testPlannerConnection(settings) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2e4);
+    try {
+      const reply = await this.generatePlan(
+        [
+          { role: "system", content: "You are a connection test. Reply briefly with OK." },
+          { role: "user", content: "ping" }
+        ],
+        settings,
+        controller.signal
+      );
+      return reply.trim().slice(0, 80) || "(\u7A7A\u56DE\u590D)";
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 };
 function notifyToast(message, kind = "info") {
   const toastr = globalThis.toastr;
@@ -831,27 +1038,54 @@ var YamadaCoopUI = class {
   launcher = null;
   panel = null;
   isOpen = false;
-  activeTab = "play";
-  bookSearch = "";
+  activeTab = "task";
+  previewExtracted = false;
   worldbookNames = [];
+  activeBookName = "";
+  entryCache = /* @__PURE__ */ new Map();
+  entrySearch = "";
   presetNames = [];
   globalSettings;
   chatState;
   unsubscribers = [];
-  // Key DOM refs
+  // Header & tabs
   subtitleEl;
   badgeEl;
-  tabPlayBtn;
-  tabSettingsBtn;
-  panePlay;
-  paneSettings;
+  tabTaskBtn;
+  tabContextBtn;
+  tabApiBtn;
+  paneTask;
+  paneContext;
+  paneApi;
+  // Task tab refs
   historyEl;
+  previewModeBtn;
+  taskInput;
+  stopRegexInput;
   manualInput;
   roundsInput;
   runBtn;
   stopBtn;
   statusBar;
-  // Settings refs
+  // Context tab refs
+  historyWindowInput;
+  roleFilterSelect;
+  maxCharsInput;
+  regexEnabledCheck;
+  regexFieldsWrap;
+  regexPatternInput;
+  regexFlagsInput;
+  regexModeSelect;
+  regexNoMatchSelect;
+  regexStatusHint;
+  regexPreviewBox;
+  useChatEntriesCheck;
+  bookSelect;
+  entrySearchInput;
+  entryListEl;
+  entryCountHint;
+  loreBudgetInput;
+  // API & Prompt tab refs
   apiModeSelect;
   profileWrap;
   profileSelect;
@@ -859,16 +1093,16 @@ var YamadaCoopUI = class {
   apiUrlInput;
   apiKeyInput;
   apiModelInput;
+  apiMaxTokensInput;
+  apiTempInput;
+  testApiBtn;
+  testApiResult;
   presetSelect;
-  chatDirectionInput;
-  defaultDirectionInput;
-  playerStyleInput;
-  useChatBooksCheck;
-  bookSearchInput;
-  bookListEl;
-  bookCountHint;
-  historyWindowInput;
-  loreBudgetInput;
+  roundDelayInput;
+  includeCharCardCheck;
+  systemPromptInput;
+  turnPromptInput;
+  defaultTaskInput;
   showBallCheck;
   mount() {
     this.unmount();
@@ -876,7 +1110,7 @@ var YamadaCoopUI = class {
     const launcher = el("button", {
       id: "yc-launcher",
       type: "button",
-      "aria-label": "\u6253\u5F00 YamadaCoop \u966A\u73A9\u9762\u677F",
+      "aria-label": "\u6253\u5F00 YamadaCoop \u9762\u677F",
       "data-busy": "false"
     });
     launcher.append(el("span", { class: "yc-dot" }), el("span", void 0, "YamadaCoop"));
@@ -884,7 +1118,7 @@ var YamadaCoopUI = class {
       id: "yc-panel",
       class: "yc-hidden",
       role: "dialog",
-      "aria-label": "YamadaCoop \u966A\u73A9\u9762\u677F"
+      "aria-label": "YamadaCoop \u81EA\u52A8\u5316\u966A\u73A9\u4E0E\u6D4B\u8BD5\u9762\u677F"
     });
     panel.append(this.buildHeader(), this.buildTabs(), this.buildBody());
     root.append(launcher, panel);
@@ -950,6 +1184,9 @@ var YamadaCoopUI = class {
     this.refreshHostCatalogs();
     this.syncSettingsToForm();
     this.refreshChatView();
+    if (this.activeTab === "context") {
+      void this.ensureActiveBookLoaded();
+    }
   }
   close() {
     this.isOpen = false;
@@ -961,15 +1198,22 @@ var YamadaCoopUI = class {
   }
   switchTab(tab) {
     this.activeTab = tab;
-    this.tabPlayBtn.classList.toggle("yc-active", tab === "play");
-    this.tabSettingsBtn.classList.toggle("yc-active", tab === "settings");
-    this.panePlay.classList.toggle("yc-hidden", tab !== "play");
-    this.paneSettings.classList.toggle("yc-hidden", tab !== "settings");
-    if (tab === "settings") {
+    this.tabTaskBtn.classList.toggle("yc-active", tab === "task");
+    this.tabContextBtn.classList.toggle("yc-active", tab === "context");
+    this.tabApiBtn.classList.toggle("yc-active", tab === "api");
+    this.paneTask.classList.toggle("yc-hidden", tab !== "task");
+    this.paneContext.classList.toggle("yc-hidden", tab !== "context");
+    this.paneApi.classList.toggle("yc-hidden", tab !== "api");
+    if (tab === "task") {
+      this.refreshChatView();
+    } else if (tab === "context") {
       this.refreshHostCatalogs();
       this.syncSettingsToForm();
+      this.updateRegexPreview();
+      void this.ensureActiveBookLoaded();
     } else {
-      this.refreshChatView();
+      this.refreshHostCatalogs();
+      this.syncSettingsToForm();
     }
   }
   buildHeader() {
@@ -981,46 +1225,100 @@ var YamadaCoopUI = class {
     titleRow.append(title, this.badgeEl);
     this.subtitleEl = el("div", { class: "yc-subtitle" }, "\u672A\u9009\u62E9\u89D2\u8272");
     brand.append(titleRow, this.subtitleEl);
-    const closeBtn = el("button", {
-      class: "yc-icon-btn",
-      type: "button",
-      title: "\u5173\u95ED\u9762\u677F (Esc)",
-      "aria-label": "\u5173\u95ED\u9762\u677F"
-    }, "\xD7");
+    const closeBtn = el(
+      "button",
+      { class: "yc-icon-btn", type: "button", title: "\u5173\u95ED\u9762\u677F (Esc)", "aria-label": "\u5173\u95ED\u9762\u677F" },
+      "\xD7"
+    );
     closeBtn.addEventListener("click", () => this.close());
     header.append(brand, closeBtn);
     return header;
   }
   buildTabs() {
     const nav = el("nav", { class: "yc-tabs" });
-    this.tabPlayBtn = el("button", { class: "yc-tab yc-active", type: "button" }, "\u966A\u73A9");
-    this.tabSettingsBtn = el("button", { class: "yc-tab", type: "button" }, "\u8BBE\u7F6E");
-    this.tabPlayBtn.addEventListener("click", () => this.switchTab("play"));
-    this.tabSettingsBtn.addEventListener("click", () => this.switchTab("settings"));
-    nav.append(this.tabPlayBtn, this.tabSettingsBtn);
+    this.tabTaskBtn = el("button", { class: "yc-tab yc-active", type: "button" }, "\u4EFB\u52A1");
+    this.tabContextBtn = el("button", { class: "yc-tab", type: "button" }, "\u4E0A\u4E0B\u6587");
+    this.tabApiBtn = el("button", { class: "yc-tab", type: "button" }, "API / Prompt");
+    this.tabTaskBtn.addEventListener("click", () => this.switchTab("task"));
+    this.tabContextBtn.addEventListener("click", () => this.switchTab("context"));
+    this.tabApiBtn.addEventListener("click", () => this.switchTab("api"));
+    nav.append(this.tabTaskBtn, this.tabContextBtn, this.tabApiBtn);
     return nav;
   }
   buildBody() {
     const body = el("div", { class: "yc-body" });
-    this.panePlay = this.buildPlayPane();
-    this.paneSettings = this.buildSettingsPane();
-    body.append(this.panePlay, this.paneSettings);
+    this.paneTask = this.buildTaskPane();
+    this.paneContext = this.buildContextPane();
+    this.paneApi = this.buildApiPromptPane();
+    body.append(this.paneTask, this.paneContext, this.paneApi);
     return body;
   }
-  buildPlayPane() {
+  // ==================== Tab 1: Task ====================
+  buildTaskPane() {
     const pane = el("div", { class: "yc-pane yc-pane-play" });
     const ctxBox = el("div", { class: "yc-context-box" });
     const boxHead = el("div", { class: "yc-box-head" });
-    boxHead.append(el("span", void 0, "\u6700\u8FD1\u6B63\u6587"));
+    boxHead.append(el("span", void 0, "\u6700\u8FD1\u5BF9\u8BDD"));
+    const headBtns = el("div", { class: "yc-row-gap" });
+    this.previewModeBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u89C6\u56FE\uFF1A\u539F\u6587");
+    this.previewModeBtn.addEventListener("click", () => {
+      this.previewExtracted = !this.previewExtracted;
+      this.previewModeBtn.textContent = this.previewExtracted ? "\u89C6\u56FE\uFF1A\u63D0\u53D6\u540E" : "\u89C6\u56FE\uFF1A\u539F\u6587";
+      this.refreshChatView();
+    });
     const refreshBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0");
     refreshBtn.addEventListener("click", () => this.refreshChatView());
-    boxHead.append(refreshBtn);
+    headBtns.append(this.previewModeBtn, refreshBtn);
+    boxHead.append(headBtns);
     this.historyEl = el("div", { class: "yc-history" });
     ctxBox.append(boxHead, this.historyEl);
     const controls = el("div", { class: "yc-play-controls" });
+    const taskField = el("label", { class: "yc-field" });
+    taskField.append(el("span", { class: "yc-label" }, "\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\uFF08\u6309\u804A\u5929\u4FDD\u5B58\uFF0C\u7559\u7A7A\u7528\u5168\u5C40\u9ED8\u8BA4\uFF09"));
+    this.taskInput = el("textarea", {
+      class: "yc-textarea",
+      style: "min-height: 54px;",
+      placeholder: "\u4F8B\u5982\uFF1A\u4FDD\u6301\u5584\u826F\u9009\u9879\uFF0C\u4E3B\u52A8\u524D\u5F80\u7070\u96FE\u8C37\u89E6\u53D1\u5E76\u63A8\u8FDB\u300A\u96FE\u4EBA\u7684\u65B0\u5973\u738B\u300B\u8D70\u5411\u300C\u7ACB\u738B\u300D\u7ED3\u5C40"
+    });
+    this.taskInput.addEventListener("change", () => this.saveChatFromForm());
+    taskField.append(this.taskInput);
+    const taskMetaRow = el("div", { class: "yc-row-between" });
+    const roundsWrap = el("label", { class: "yc-rounds-wrap" });
+    this.roundsInput = el("input", {
+      class: "yc-input yc-rounds-input",
+      type: "number",
+      min: "1",
+      max: "500",
+      value: String(this.globalSettings.defaultRounds)
+    });
+    this.roundsInput.addEventListener("change", () => {
+      const val = Math.max(1, Math.min(500, Math.round(Number(this.roundsInput.value) || 1)));
+      this.roundsInput.value = String(val);
+      this.chatState = this.host.writeChatState({ ...this.chatState, rounds: val });
+    });
+    roundsWrap.append("\u8FD0\u884C", this.roundsInput, "\u8F6E");
+    const chips = el("div", { class: "yc-chips" });
+    for (const presetN of [10, 30, 100]) {
+      const chip = el("button", { class: "yc-chip", type: "button" }, `${presetN}\u8F6E`);
+      chip.addEventListener("click", () => {
+        this.roundsInput.value = String(presetN);
+        this.chatState = this.host.writeChatState({ ...this.chatState, rounds: presetN });
+      });
+      chips.append(chip);
+    }
+    taskMetaRow.append(roundsWrap, chips);
+    const stopField = el("label", { class: "yc-field" });
+    this.stopRegexInput = el("input", {
+      class: "yc-input",
+      type: "text",
+      placeholder: "\u53EF\u9009\u505C\u6B62\u6761\u4EF6\u6B63\u5219\uFF08\u89D2\u8272\u56DE\u590D\u547D\u4E2D\u5373\u505C\uFF0C\u5982\uFF1A\u5F80\u4E8B\u5F52\u6863|\u7EC8\u5C40\uFF09"
+    });
+    this.stopRegexInput.addEventListener("change", () => this.saveChatFromForm());
+    stopField.append(this.stopRegexInput);
     this.manualInput = el("textarea", {
       class: "yc-textarea",
-      placeholder: "\u624B\u52A8\u8F93\u5165\u4E00\u8F6E\u73A9\u5BB6\u884C\u52A8\uFF08\u7559\u7A7A\u5219\u7531 AI \u81EA\u52A8\u89C4\u5212\uFF1BCtrl+Enter \u5FEB\u6377\u53D1\u9001\uFF09"
+      style: "min-height: 46px;",
+      placeholder: "\u53EF\u9009\uFF1A\u624B\u52A8\u8F93\u5165\u4E00\u8F6E\u884C\u52A8\uFF08\u7559\u7A7A\u5219\u6309\u4E0A\u65B9\u4EFB\u52A1\u81EA\u52A8\u8DD1\uFF1BCtrl+Enter \u53D1\u9001\uFF09"
     });
     this.manualInput.addEventListener("input", () => this.updateRunButtonLabel());
     this.manualInput.addEventListener("keydown", (ev) => {
@@ -1030,40 +1328,165 @@ var YamadaCoopUI = class {
       }
     });
     const actionRow = el("div", { class: "yc-action-row" });
-    const roundsWrap = el("label", { class: "yc-rounds-wrap" });
-    this.roundsInput = el("input", {
-      class: "yc-input yc-rounds-input",
-      type: "number",
-      min: "1",
-      max: "50",
-      value: String(this.globalSettings.defaultRounds)
-    });
-    this.roundsInput.addEventListener("change", () => {
-      const val = Math.max(1, Math.min(50, Math.round(Number(this.roundsInput.value) || 1)));
-      this.roundsInput.value = String(val);
-      this.globalSettings = this.host.writeGlobalSettings({
-        ...this.globalSettings,
-        defaultRounds: val
-      });
-    });
-    roundsWrap.append("\u81EA\u52A8\u6E38\u73A9", this.roundsInput, "\u697C");
+    this.statusBar = el("div", { class: "yc-status-bar", style: "flex:1;min-width:0;", "data-error": "false" }, "\u5C31\u7EEA");
     const btnGroup = el("div", { class: "yc-btn-group" });
     this.stopBtn = el("button", { class: "yc-btn yc-btn-danger yc-hidden", type: "button" }, "\u505C\u6B62");
     this.stopBtn.addEventListener("click", () => this.runner.stop());
-    this.runBtn = el("button", { class: "yc-btn yc-btn-primary", type: "button" }, "\u5F00\u59CB\u81EA\u52A8");
+    this.runBtn = el("button", { class: "yc-btn yc-btn-primary", type: "button" }, "\u5F00\u59CB\u4EFB\u52A1");
     this.runBtn.addEventListener("click", () => void this.handleRun());
     btnGroup.append(this.stopBtn, this.runBtn);
-    actionRow.append(roundsWrap, btnGroup);
-    this.statusBar = el("div", { class: "yc-status-bar", "data-error": "false" }, "\u5C31\u7EEA \xB7 \u7559\u7A7A\u8F93\u5165\u6846\u5373\u53EF\u8BA9 AI \u81EA\u52A8\u63A8\u8FDB\u3002");
-    controls.append(this.manualInput, actionRow, this.statusBar);
+    actionRow.append(this.statusBar, btnGroup);
+    controls.append(taskField, taskMetaRow, stopField, this.manualInput, actionRow);
     pane.append(ctxBox, controls);
     return pane;
   }
-  buildSettingsPane() {
+  // ==================== Tab 2: Context & Worldbook Entries ====================
+  buildContextPane() {
+    const pane = el("div", { class: "yc-pane yc-hidden" });
+    const secScope = el("section", { class: "yc-section" });
+    secScope.append(el("h3", { class: "yc-section-title" }, "\u4E0A\u4E0B\u6587\u53EF\u89C1\u8303\u56F4"));
+    const gridScope = el("div", { class: "yc-grid-2" });
+    const winField = el("label", { class: "yc-field" });
+    winField.append(el("span", { class: "yc-label" }, "\u53EF\u89C1\u6700\u8FD1\u697C\u6570 (1-200)"));
+    this.historyWindowInput = el("input", { class: "yc-input", type: "number", min: "1", max: "200" });
+    this.historyWindowInput.addEventListener("change", () => this.saveGlobalFromForm());
+    winField.append(this.historyWindowInput);
+    const maxField = el("label", { class: "yc-field" });
+    maxField.append(el("span", { class: "yc-label" }, "\u5355\u6761\u5B57\u6570\u4E0A\u9650 (0\u4E0D\u9650)"));
+    this.maxCharsInput = el("input", { class: "yc-input", type: "number", min: "0", max: "50000", step: "200" });
+    this.maxCharsInput.addEventListener("change", () => this.saveGlobalFromForm());
+    maxField.append(this.maxCharsInput);
+    gridScope.append(winField, maxField);
+    const roleField = el("label", { class: "yc-field" });
+    roleField.append(el("span", { class: "yc-label" }, "\u5305\u542B\u6D88\u606F\u89D2\u8272"));
+    this.roleFilterSelect = el("select", { class: "yc-select" });
+    this.roleFilterSelect.append(
+      el("option", { value: "all" }, "\u5168\u90E8\u6D88\u606F\uFF08\u7528\u6237 + \u89D2\u8272 + \u7CFB\u7EDF\uFF09"),
+      el("option", { value: "dialog" }, "\u4EC5\u5BF9\u8BDD\uFF08\u7528\u6237 + \u89D2\u8272\uFF09"),
+      el("option", { value: "assistant_only" }, "\u4EC5\u89D2\u8272\u56DE\u590D\uFF08assistant\uFF09")
+    );
+    this.roleFilterSelect.addEventListener("change", () => this.saveGlobalFromForm());
+    roleField.append(this.roleFilterSelect);
+    secScope.append(gridScope, roleField);
+    const secRegex = el("section", { class: "yc-section" });
+    secRegex.append(el("h3", { class: "yc-section-title" }, "\u6B63\u5219\u63D0\u53D6\u4E0A\u4E0B\u6587\uFF08\u4EC5\u63D0\u53D6\u5339\u914D\u5185\u5BB9\uFF09"));
+    const regexToggle = el("label", { class: "yc-check" });
+    this.regexEnabledCheck = el("input", { type: "checkbox" });
+    this.regexEnabledCheck.addEventListener("change", () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    regexToggle.append(this.regexEnabledCheck, "\u542F\u7528\u6B63\u5219\u63D0\u53D6\uFF08\u9002\u5408\u5265\u79BB\u72B6\u6001\u680F / \u53D8\u91CF\u5757\uFF0C\u53EA\u4FDD\u7559\u6B63\u6587\uFF09");
+    secRegex.append(regexToggle);
+    this.regexFieldsWrap = el("div", { class: "yc-field yc-hidden", style: "gap:8px;" });
+    const patField = el("label", { class: "yc-field" });
+    patField.append(el("span", { class: "yc-label" }, "\u6B63\u5219\u8868\u8FBE\u5F0F\uFF08\u4F8B\u5982\uFF1A<content>([\\s\\S]*?)</content>\uFF09"));
+    this.regexPatternInput = el("input", {
+      class: "yc-input",
+      type: "text",
+      placeholder: "<content>([\\s\\S]*?)</content>"
+    });
+    this.regexPatternInput.addEventListener("input", () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    patField.append(this.regexPatternInput);
+    const regexGrid = el("div", { class: "yc-grid-2" });
+    const flagsField = el("label", { class: "yc-field" });
+    flagsField.append(el("span", { class: "yc-label" }, "Flags"));
+    this.regexFlagsInput = el("input", { class: "yc-input", type: "text", placeholder: "gs" });
+    this.regexFlagsInput.addEventListener("input", () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    flagsField.append(this.regexFlagsInput);
+    const modeField = el("label", { class: "yc-field" });
+    modeField.append(el("span", { class: "yc-label" }, "\u63D0\u53D6\u5185\u5BB9"));
+    this.regexModeSelect = el("select", { class: "yc-select" });
+    this.regexModeSelect.append(
+      el("option", { value: "group1" }, "\u4F18\u5148\u7B2C 1 \u6355\u83B7\u7EC4"),
+      el("option", { value: "full_match" }, "\u6574\u6BB5\u5339\u914D\u7ED3\u679C")
+    );
+    this.regexModeSelect.addEventListener("change", () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    modeField.append(this.regexModeSelect);
+    regexGrid.append(flagsField, modeField);
+    const noMatchField = el("label", { class: "yc-field" });
+    noMatchField.append(el("span", { class: "yc-label" }, "\u67D0\u6761\u6D88\u606F\u672A\u547D\u4E2D\u65F6"));
+    this.regexNoMatchSelect = el("select", { class: "yc-select" });
+    this.regexNoMatchSelect.append(
+      el("option", { value: "fallback_original" }, "\u4FDD\u7559\u8BE5\u6761\u539F\u6587"),
+      el("option", { value: "skip_message" }, "\u8DF3\u8FC7\u8BE5\u6761\u6D88\u606F")
+    );
+    this.regexNoMatchSelect.addEventListener("change", () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    noMatchField.append(this.regexNoMatchSelect);
+    this.regexStatusHint = el("p", { class: "yc-hint" }, "\u9884\u89C8\u5C06\u5B9E\u65F6\u663E\u793A\u63D0\u53D6\u7ED3\u679C");
+    this.regexPreviewBox = el("div", { class: "yc-preview-box" }, "\u6682\u65E0\u9884\u89C8");
+    this.regexFieldsWrap.append(patField, regexGrid, noMatchField, this.regexStatusHint, this.regexPreviewBox);
+    secRegex.append(this.regexFieldsWrap);
+    const secEntries = el("section", { class: "yc-section" });
+    const entryHead = el("div", { class: "yc-section-head" });
+    entryHead.append(el("h3", { class: "yc-section-title" }, "\u53EF\u89C1\u4E16\u754C\u4E66\u6761\u76EE\uFF08\u4F9B\u6D4B\u8BD5 AI \u53C2\u8003\uFF09"));
+    const refreshBooksBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0");
+    refreshBooksBtn.addEventListener("click", () => {
+      this.entryCache.clear();
+      this.refreshHostCatalogs();
+      void this.ensureActiveBookLoaded(true);
+    });
+    entryHead.append(refreshBooksBtn);
+    secEntries.append(entryHead);
+    const scopeToggle = el("label", { class: "yc-check" });
+    this.useChatEntriesCheck = el("input", { type: "checkbox" });
+    this.useChatEntriesCheck.addEventListener("change", () => {
+      this.saveChatFromForm();
+      this.renderEntryList();
+    });
+    scopeToggle.append(this.useChatEntriesCheck, "\u4EC5\u5BF9\u5F53\u524D\u804A\u5929\u5355\u72EC\u52FE\u9009\u4E16\u754C\u4E66\u6761\u76EE");
+    secEntries.append(scopeToggle);
+    const bookRow = el("div", { class: "yc-row-gap" });
+    this.bookSelect = el("select", { class: "yc-select", style: "flex:1;min-width:0;" });
+    this.bookSelect.addEventListener("change", () => {
+      this.activeBookName = this.bookSelect.value;
+      void this.ensureActiveBookLoaded();
+    });
+    const selectAllBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5168\u9009\u7B5B\u9009");
+    selectAllBtn.addEventListener("click", () => this.batchToggleFilteredEntries(true));
+    const clearBookBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6E05\u7A7A\u672C\u4E66");
+    clearBookBtn.addEventListener("click", () => this.batchToggleFilteredEntries(false));
+    bookRow.append(this.bookSelect, selectAllBtn, clearBookBtn);
+    secEntries.append(bookRow);
+    this.entrySearchInput = el("input", {
+      class: "yc-input",
+      type: "search",
+      placeholder: "\u6309\u6761\u76EE\u540D\u6216\u5173\u952E\u8BCD\u641C\u7D22\uFF08\u5982\uFF1A\u96FE\u4EBA\u7684\u65B0\u5973\u738B\uFF09\u2026"
+    });
+    this.entrySearchInput.addEventListener("input", () => {
+      this.entrySearch = this.entrySearchInput.value.trim().toLowerCase();
+      this.renderEntryList();
+    });
+    secEntries.append(this.entrySearchInput);
+    this.entryListEl = el("div", { class: "yc-entry-list" });
+    this.entryCountHint = el("p", { class: "yc-hint" }, "\u5DF2\u52FE\u9009 0 \u6761");
+    const budgetField = el("label", { class: "yc-field" });
+    budgetField.append(el("span", { class: "yc-label" }, "\u53EF\u89C1\u4E16\u754C\u4E66\u603B\u5B57\u6570\u4E0A\u9650"));
+    this.loreBudgetInput = el("input", { class: "yc-input", type: "number", min: "500", max: "100000", step: "1000" });
+    this.loreBudgetInput.addEventListener("change", () => this.saveGlobalFromForm());
+    budgetField.append(this.loreBudgetInput);
+    secEntries.append(this.entryListEl, this.entryCountHint, budgetField);
+    pane.append(secScope, secRegex, secEntries);
+    return pane;
+  }
+  // ==================== Tab 3: API & Prompt ====================
+  buildApiPromptPane() {
     const pane = el("div", { class: "yc-pane yc-hidden" });
     const secApi = el("section", { class: "yc-section" });
     const apiHead = el("div", { class: "yc-section-head" });
-    apiHead.append(el("h3", { class: "yc-section-title" }, "\u6A21\u578B\u4E0E\u9884\u8BBE"));
+    apiHead.append(el("h3", { class: "yc-section-title" }, "API \u5207\u6362\u4E0E\u8BBE\u7F6E"));
     const refreshApiBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0\u5217\u8868");
     refreshApiBtn.addEventListener("click", () => {
       this.refreshHostCatalogs();
@@ -1072,11 +1495,11 @@ var YamadaCoopUI = class {
     apiHead.append(refreshApiBtn);
     secApi.append(apiHead);
     const modeField = el("label", { class: "yc-field" });
-    modeField.append(el("span", { class: "yc-label" }, "\u73A9\u5BB6\u89C4\u5212 API \u6765\u6E90"));
+    modeField.append(el("span", { class: "yc-label" }, "\u4EE3\u73A9 / \u6D4B\u8BD5 AI \u8FDE\u63A5\u65B9\u5F0F"));
     this.apiModeSelect = el("select", { class: "yc-select" });
     this.apiModeSelect.append(
-      el("option", { value: "tavern" }, "\u590D\u7528\u9152\u9986\u5F53\u524D\u8FDE\u63A5\uFF08\u63A8\u8350\uFF09"),
-      el("option", { value: "profile" }, "\u9152\u9986 Connection Profile\uFF08\u514D\u91CD\u590D\u586B Key\uFF09"),
+      el("option", { value: "tavern" }, "\u590D\u7528\u9152\u9986\u5F53\u524D\u8FDE\u63A5"),
+      el("option", { value: "profile" }, "\u9152\u9986 Connection Profile\uFF08\u4E00\u952E\u5207\u6362\uFF0C\u514D\u91CD\u586B Key\uFF09"),
       el("option", { value: "custom" }, "\u81EA\u5B9A\u4E49 OpenAI \u517C\u5BB9 API")
     );
     this.apiModeSelect.addEventListener("change", () => this.saveGlobalFromForm());
@@ -1088,25 +1511,20 @@ var YamadaCoopUI = class {
     this.profileSelect.addEventListener("change", () => this.saveGlobalFromForm());
     this.profileWrap.append(this.profileSelect);
     secApi.append(this.profileWrap);
-    this.customApiWrap = el("div", { class: "yc-field yc-hidden" });
-    this.apiUrlInput = el("input", {
-      class: "yc-input",
-      type: "url",
-      placeholder: "https://api.openai.com/v1"
-    });
-    this.apiKeyInput = el("input", {
-      class: "yc-input",
-      type: "password",
-      placeholder: "sk-...\uFF08\u4EC5\u4FDD\u5B58\u5728\u672C\u5730\u9152\u9986\u6269\u5C55\u8BBE\u7F6E\uFF09",
-      autocomplete: "off"
-    });
-    this.apiModelInput = el("input", {
-      class: "yc-input",
-      type: "text",
-      placeholder: "\u4F8B\u5982\uFF1Agpt-4o-mini / deepseek-chat"
-    });
-    for (const input of [this.apiUrlInput, this.apiKeyInput, this.apiModelInput]) {
-      input.addEventListener("change", () => this.saveGlobalFromForm());
+    this.customApiWrap = el("div", { class: "yc-field yc-hidden", style: "gap:8px;" });
+    this.apiUrlInput = el("input", { class: "yc-input", type: "url", placeholder: "https://api.openai.com/v1" });
+    this.apiKeyInput = el("input", { class: "yc-input", type: "password", placeholder: "sk-...", autocomplete: "off" });
+    this.apiModelInput = el("input", { class: "yc-input", type: "text", placeholder: "gpt-4o-mini / deepseek-chat" });
+    this.apiMaxTokensInput = el("input", { class: "yc-input", type: "number", min: "64", max: "16384", step: "128" });
+    this.apiTempInput = el("input", { class: "yc-input", type: "number", min: "0", max: "2", step: "0.1" });
+    for (const inp of [
+      this.apiUrlInput,
+      this.apiKeyInput,
+      this.apiModelInput,
+      this.apiMaxTokensInput,
+      this.apiTempInput
+    ]) {
+      inp.addEventListener("change", () => this.saveGlobalFromForm());
     }
     const urlField = el("label", { class: "yc-field" });
     urlField.append(el("span", { class: "yc-label" }, "API \u5730\u5740\uFF08OpenAI \u517C\u5BB9\uFF09"), this.apiUrlInput);
@@ -1114,87 +1532,80 @@ var YamadaCoopUI = class {
     keyField.append(el("span", { class: "yc-label" }, "API Key"), this.apiKeyInput);
     const modelField = el("label", { class: "yc-field" });
     modelField.append(el("span", { class: "yc-label" }, "\u6A21\u578B\u540D\u79F0"), this.apiModelInput);
-    this.customApiWrap.append(urlField, keyField, modelField);
+    const paramGrid = el("div", { class: "yc-grid-2" });
+    const tokField = el("label", { class: "yc-field" });
+    tokField.append(el("span", { class: "yc-label" }, "Max Tokens"), this.apiMaxTokensInput);
+    const tempField = el("label", { class: "yc-field" });
+    tempField.append(el("span", { class: "yc-label" }, "Temperature"), this.apiTempInput);
+    paramGrid.append(tokField, tempField);
+    this.customApiWrap.append(urlField, keyField, modelField, paramGrid);
     secApi.append(this.customApiWrap);
+    const testRow = el("div", { class: "yc-row-between" });
+    this.testApiBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6D4B\u8BD5\u5F53\u524D\u8FDE\u63A5");
+    this.testApiBtn.addEventListener("click", () => void this.handleTestApi());
+    this.testApiResult = el("span", { class: "yc-hint", style: "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" }, "");
+    testRow.append(this.testApiBtn, this.testApiResult);
+    secApi.append(testRow);
+    const replyGrid = el("div", { class: "yc-grid-2" });
     const presetField = el("label", { class: "yc-field" });
-    presetField.append(el("span", { class: "yc-label" }, "\u89D2\u8272\u56DE\u590D\u9884\u8BBE\uFF08\u4EC5\u56DE\u590D\u9636\u6BB5\u4E34\u65F6\u5207\u6362\uFF09"));
+    presetField.append(el("span", { class: "yc-label" }, "\u89D2\u8272\u56DE\u590D\u9884\u8BBE"));
     this.presetSelect = el("select", { class: "yc-select" });
     this.presetSelect.addEventListener("change", () => this.saveGlobalFromForm());
     presetField.append(this.presetSelect);
-    secApi.append(presetField);
-    const secDir = el("section", { class: "yc-section" });
-    secDir.append(el("h3", { class: "yc-section-title" }, "\u6E38\u73A9\u65B9\u5411\u4E0E\u73A9\u5BB6\u98CE\u683C"));
-    const chatDirField = el("label", { class: "yc-field" });
-    chatDirField.append(el("span", { class: "yc-label" }, "\u672C\u804A\u5929\u6E38\u73A9\u65B9\u5411\uFF08\u6309\u804A\u5929\u4FDD\u5B58\uFF0C\u4F18\u5148\u4E8E\u5168\u5C40\uFF09"));
-    this.chatDirectionInput = el("textarea", {
+    const delayField = el("label", { class: "yc-field" });
+    delayField.append(el("span", { class: "yc-label" }, "\u8F6E\u95F4\u5EF6\u8FDF\uFF08\u79D2\uFF09"));
+    this.roundDelayInput = el("input", { class: "yc-input", type: "number", min: "0", max: "60", step: "0.5" });
+    this.roundDelayInput.addEventListener("change", () => this.saveGlobalFromForm());
+    delayField.append(this.roundDelayInput);
+    replyGrid.append(presetField, delayField);
+    secApi.append(replyGrid);
+    const secPrompt = el("section", { class: "yc-section" });
+    const promptHead = el("div", { class: "yc-section-head" });
+    promptHead.append(el("h3", { class: "yc-section-title" }, "Prompt \u6A21\u677F\u914D\u7F6E"));
+    const resetPromptBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6062\u590D\u9ED8\u8BA4");
+    resetPromptBtn.addEventListener("click", () => {
+      this.systemPromptInput.value = DEFAULT_SYSTEM_TEMPLATE;
+      this.turnPromptInput.value = DEFAULT_TURN_TEMPLATE;
+      this.saveGlobalFromForm();
+      notifyToast("\u5DF2\u6062\u590D\u9ED8\u8BA4 Prompt \u6A21\u677F", "info");
+    });
+    promptHead.append(resetPromptBtn);
+    secPrompt.append(promptHead);
+    const cardToggle = el("label", { class: "yc-check" });
+    this.includeCharCardCheck = el("input", { type: "checkbox" });
+    this.includeCharCardCheck.addEventListener("change", () => this.saveGlobalFromForm());
+    cardToggle.append(this.includeCharCardCheck, "\u5728 {{char_card}} \u4E2D\u6CE8\u5165\u89D2\u8272\u5361\u63CF\u8FF0\u4E0E\u573A\u666F");
+    secPrompt.append(cardToggle);
+    const sysField = el("label", { class: "yc-field" });
+    sysField.append(el("span", { class: "yc-label" }, "System Prompt \u6A21\u677F"));
+    this.systemPromptInput = el("textarea", { class: "yc-textarea yc-code-textarea" });
+    this.systemPromptInput.addEventListener("change", () => this.saveGlobalFromForm());
+    sysField.append(this.systemPromptInput);
+    const turnField = el("label", { class: "yc-field" });
+    turnField.append(el("span", { class: "yc-label" }, "\u6BCF\u8F6E\u672B\u6761\u6307\u4EE4\u6A21\u677F"));
+    this.turnPromptInput = el("textarea", { class: "yc-textarea yc-code-textarea", style: "min-height: 54px;" });
+    this.turnPromptInput.addEventListener("change", () => this.saveGlobalFromForm());
+    turnField.append(this.turnPromptInput);
+    secPrompt.append(
+      sysField,
+      turnField,
+      el(
+        "p",
+        { class: "yc-hint" },
+        "\u53EF\u7528\u53D8\u91CF\uFF1A{{user}} {{char}} {{task}} {{worldbook}} {{char_card}} {{round}} {{total_rounds}}\uFF0C\u652F\u6301 {{#if \u53D8\u91CF}}...{{/if}}\u3002"
+      )
+    );
+    const secMisc = el("section", { class: "yc-section" });
+    secMisc.append(el("h3", { class: "yc-section-title" }, "\u9ED8\u8BA4\u4EFB\u52A1\u4E0E\u754C\u9762"));
+    const defTaskField = el("label", { class: "yc-field" });
+    defTaskField.append(el("span", { class: "yc-label" }, "\u5168\u5C40\u9ED8\u8BA4\u4EFB\u52A1\uFF08\u672C\u804A\u5929\u672A\u586B\u4EFB\u52A1\u65F6\u751F\u6548\uFF09"));
+    this.defaultTaskInput = el("textarea", {
       class: "yc-textarea",
-      placeholder: "\u4F8B\u5982\uFF1A\u5148\u53BB\u9152\u9986\u6253\u542C\u822A\u8DEF\uFF0C\u6162\u8282\u594F\u63A2\u7D22\uFF0C\u4E3B\u52A8\u5236\u9020\u5C0F\u652F\u7EBF"
+      style: "min-height: 54px;",
+      placeholder: "\u4F8B\u5982\uFF1A\u4FDD\u6301\u5408\u7406\u4EBA\u8BBE\u81EA\u7136\u63A8\u8FDB\u5267\u60C5\uFF0C\u9047\u5230\u9009\u9879\u4F18\u5148\u63A2\u7D22\u65B0\u5206\u652F"
     });
-    this.chatDirectionInput.addEventListener("change", () => this.saveChatFromForm());
-    chatDirField.append(this.chatDirectionInput);
-    const defDirField = el("label", { class: "yc-field" });
-    defDirField.append(el("span", { class: "yc-label" }, "\u5168\u5C40\u9ED8\u8BA4\u6E38\u73A9\u65B9\u5411\uFF08\u672C\u804A\u5929\u7559\u7A7A\u65F6\u751F\u6548\uFF09"));
-    this.defaultDirectionInput = el("textarea", {
-      class: "yc-textarea",
-      placeholder: "\u4F8B\u5982\uFF1A\u91CD\u89C6\u89D2\u8272\u4E92\u52A8\u3001\u4FDD\u6301\u81EA\u7136\u63A8\u8FDB"
-    });
-    this.defaultDirectionInput.addEventListener("change", () => this.saveGlobalFromForm());
-    defDirField.append(this.defaultDirectionInput);
-    const styleField = el("label", { class: "yc-field" });
-    styleField.append(el("span", { class: "yc-label" }, "\u73A9\u5BB6\u4EBA\u8BBE / \u884C\u6587\u98CE\u683C\uFF08\u53EF\u9009\uFF09"));
-    this.playerStyleInput = el("textarea", {
-      class: "yc-textarea",
-      placeholder: "\u4F8B\u5982\uFF1A\u7B2C\u4E00\u4EBA\u79F0\u7B80\u6D01\u63CF\u5199\uFF0C\u51B7\u9759\u8C28\u614E\uFF0C\u5584\u7528\u89C2\u5BDF\u548C\u63D0\u95EE"
-    });
-    this.playerStyleInput.addEventListener("change", () => this.saveGlobalFromForm());
-    styleField.append(this.playerStyleInput);
-    secDir.append(chatDirField, defDirField, styleField);
-    const secBooks = el("section", { class: "yc-section" });
-    const bookHead = el("div", { class: "yc-section-head" });
-    bookHead.append(el("h3", { class: "yc-section-title" }, "\u72EC\u7ACB\u4E16\u754C\u4E66\uFF08\u4E0D\u6539\u89D2\u8272\u5361\u7ED1\u5B9A\uFF09"));
-    const refreshBooksBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0");
-    refreshBooksBtn.addEventListener("click", () => {
-      this.refreshHostCatalogs();
-      this.renderBookList();
-    });
-    bookHead.append(refreshBooksBtn);
-    secBooks.append(bookHead);
-    const chatBooksLabel = el("label", { class: "yc-check" });
-    this.useChatBooksCheck = el("input", { type: "checkbox" });
-    this.useChatBooksCheck.addEventListener("change", () => {
-      this.saveChatFromForm();
-      this.renderBookList();
-    });
-    chatBooksLabel.append(this.useChatBooksCheck, "\u4EC5\u5BF9\u5F53\u524D\u804A\u5929\u5355\u72EC\u6307\u5B9A\u4E16\u754C\u4E66");
-    secBooks.append(chatBooksLabel);
-    this.bookSearchInput = el("input", {
-      class: "yc-input",
-      type: "search",
-      placeholder: "\u641C\u7D22\u4E16\u754C\u4E66\u2026"
-    });
-    this.bookSearchInput.addEventListener("input", () => {
-      this.bookSearch = this.bookSearchInput.value.trim().toLowerCase();
-      this.renderBookList();
-    });
-    secBooks.append(this.bookSearchInput);
-    this.bookListEl = el("div", { class: "yc-book-list" });
-    this.bookCountHint = el("p", { class: "yc-hint" }, "\u5DF2\u9009 0 \u672C");
-    secBooks.append(this.bookListEl, this.bookCountHint);
-    const secAdv = el("section", { class: "yc-section" });
-    secAdv.append(el("h3", { class: "yc-section-title" }, "\u4E0A\u4E0B\u6587\u4E0E\u754C\u9762"));
-    const grid = el("div", { class: "yc-grid-2" });
-    const winField = el("label", { class: "yc-field" });
-    winField.append(el("span", { class: "yc-label" }, "\u53C2\u8003\u6700\u8FD1\u697C\u6570"));
-    this.historyWindowInput = el("input", { class: "yc-input", type: "number", min: "4", max: "60" });
-    this.historyWindowInput.addEventListener("change", () => this.saveGlobalFromForm());
-    winField.append(this.historyWindowInput);
-    const budgetField = el("label", { class: "yc-field" });
-    budgetField.append(el("span", { class: "yc-label" }, "\u4E16\u754C\u4E66\u5B57\u6570\u4E0A\u9650"));
-    this.loreBudgetInput = el("input", { class: "yc-input", type: "number", min: "500", max: "24000", step: "500" });
-    this.loreBudgetInput.addEventListener("change", () => this.saveGlobalFromForm());
-    budgetField.append(this.loreBudgetInput);
-    grid.append(winField, budgetField);
-    secAdv.append(grid);
+    this.defaultTaskInput.addEventListener("change", () => this.saveGlobalFromForm());
+    defTaskField.append(this.defaultTaskInput);
     const showBallLabel = el("label", { class: "yc-check" });
     this.showBallCheck = el("input", { type: "checkbox" });
     this.showBallCheck.addEventListener("change", () => {
@@ -1202,8 +1613,8 @@ var YamadaCoopUI = class {
       this.applyLauncherVisibility();
     });
     showBallLabel.append(this.showBallCheck, "\u663E\u793A\u53F3\u4E0B\u89D2\u60AC\u6D6E\u6309\u94AE\uFF08\u4E5F\u53EF\u5728\u6269\u5C55\u83DC\u5355\u6253\u5F00\uFF09");
-    secAdv.append(showBallLabel);
-    pane.append(secApi, secDir, secBooks, secAdv);
+    secMisc.append(defTaskField, showBallLabel);
+    pane.append(secApi, secPrompt, secMisc);
     return pane;
   }
   mountSTExtensionsEntry() {
@@ -1213,16 +1624,16 @@ var YamadaCoopUI = class {
     const wrapper = el("div", { id: ST_SETTINGS_ID, class: "inline-drawer" });
     const header = el("div", { class: "inline-drawer-toggle inline-drawer-header" });
     header.append(
-      el("b", void 0, "YamadaCoop \xB7 AI \u966A\u73A9"),
+      el("b", void 0, "YamadaCoop \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
       el("div", { class: "inline-drawer-icon fa-solid fa-circle-chevron-down down" })
     );
     const content = el("div", { class: "inline-drawer-content yc-st-settings" });
     const row = el("div", { class: "yc-st-settings-row" });
-    const openBtn = el("button", { class: "menu_button", type: "button" }, "\u6253\u5F00\u966A\u73A9\u9762\u677F");
-    openBtn.addEventListener("click", () => this.open("play"));
-    const settingsBtn = el("button", { class: "menu_button", type: "button" }, "\u966A\u73A9\u8BBE\u7F6E");
-    settingsBtn.addEventListener("click", () => this.open("settings"));
-    row.append(openBtn, settingsBtn);
+    const openTask = el("button", { class: "menu_button", type: "button" }, "\u6253\u5F00\u4EFB\u52A1\u9762\u677F");
+    openTask.addEventListener("click", () => this.open("task"));
+    const openApi = el("button", { class: "menu_button", type: "button" }, "API \u4E0E Prompt");
+    openApi.addEventListener("click", () => this.open("api"));
+    row.append(openTask, openApi);
     content.append(row);
     wrapper.append(header, content);
     container.append(wrapper);
@@ -1252,26 +1663,54 @@ var YamadaCoopUI = class {
     for (const name of this.presetNames) {
       this.presetSelect.append(el("option", { value: name }, name));
     }
+    this.bookSelect.innerHTML = "";
+    if (this.worldbookNames.length === 0) {
+      this.bookSelect.append(el("option", { value: "" }, "\u5F53\u524D\u9152\u9986\u6CA1\u6709\u4E16\u754C\u4E66"));
+      this.activeBookName = "";
+    } else {
+      for (const name of this.worldbookNames) {
+        this.bookSelect.append(el("option", { value: name }, name));
+      }
+      if (!this.activeBookName || !this.worldbookNames.includes(this.activeBookName)) {
+        this.activeBookName = this.worldbookNames[0];
+      }
+      this.bookSelect.value = this.activeBookName;
+    }
   }
   syncSettingsToForm() {
     const g = this.globalSettings;
     const c = this.chatState;
-    this.roundsInput.value = String(g.defaultRounds);
+    const eff = resolveEffectiveRunConfig(g, c);
+    this.taskInput.value = c.task;
+    this.roundsInput.value = String(eff.rounds);
+    this.stopRegexInput.value = c.stopRegex;
+    this.historyWindowInput.value = String(g.contextFilter.historyWindow);
+    this.roleFilterSelect.value = g.contextFilter.roleFilter;
+    this.maxCharsInput.value = String(g.contextFilter.maxCharsPerMessage);
+    this.regexEnabledCheck.checked = g.contextFilter.regexEnabled;
+    this.regexPatternInput.value = g.contextFilter.regexPattern;
+    this.regexFlagsInput.value = g.contextFilter.regexFlags;
+    this.regexModeSelect.value = g.contextFilter.regexMode;
+    this.regexNoMatchSelect.value = g.contextFilter.regexNoMatch;
+    this.regexFieldsWrap.classList.toggle("yc-hidden", !g.contextFilter.regexEnabled);
+    this.useChatEntriesCheck.checked = c.useCustomEntries;
+    this.loreBudgetInput.value = String(g.loreBudgetChars);
     this.apiModeSelect.value = g.plannerApiMode;
     this.profileSelect.value = g.connectionProfileId;
     this.apiUrlInput.value = g.customApi.apiUrl;
     this.apiKeyInput.value = g.customApi.apiKey;
     this.apiModelInput.value = g.customApi.model;
+    this.apiMaxTokensInput.value = String(g.customApi.maxTokens);
+    this.apiTempInput.value = String(g.customApi.temperature);
     this.presetSelect.value = this.presetNames.includes(g.replyPreset) ? g.replyPreset : "in_use";
-    this.chatDirectionInput.value = c.direction;
-    this.defaultDirectionInput.value = g.defaultDirection;
-    this.playerStyleInput.value = g.playerStyle;
-    this.useChatBooksCheck.checked = c.useCustomWorldbooks;
-    this.historyWindowInput.value = String(g.historyWindow);
-    this.loreBudgetInput.value = String(g.loreBudgetChars);
+    this.roundDelayInput.value = String(g.roundDelaySec);
+    this.includeCharCardCheck.checked = g.promptTemplates.includeCharCard;
+    this.systemPromptInput.value = g.promptTemplates.systemTemplate;
+    this.turnPromptInput.value = g.promptTemplates.turnTemplate;
+    this.defaultTaskInput.value = g.defaultTask;
     this.showBallCheck.checked = g.showFloatingBall;
     this.toggleApiModeSections(g.plannerApiMode);
-    this.renderBookList();
+    this.renderEntryList();
   }
   toggleApiModeSections(mode) {
     this.profileWrap.classList.toggle("yc-hidden", mode !== "profile");
@@ -1286,74 +1725,185 @@ var YamadaCoopUI = class {
       customApi: {
         apiUrl: this.apiUrlInput.value.trim(),
         apiKey: this.apiKeyInput.value,
-        model: this.apiModelInput.value.trim()
+        model: this.apiModelInput.value.trim(),
+        maxTokens: Number(this.apiMaxTokensInput.value) || 1024,
+        temperature: Number(this.apiTempInput.value)
       },
       replyPreset: this.presetSelect.value || "in_use",
-      defaultDirection: this.defaultDirectionInput.value,
-      playerStyle: this.playerStyleInput.value,
-      historyWindow: Number(this.historyWindowInput.value) || this.globalSettings.historyWindow,
-      loreBudgetChars: Number(this.loreBudgetInput.value) || this.globalSettings.loreBudgetChars,
+      roundDelaySec: Number(this.roundDelayInput.value) || 0,
+      loreBudgetChars: Number(this.loreBudgetInput.value) || 12e3,
+      defaultTask: this.defaultTaskInput.value,
+      contextFilter: {
+        historyWindow: Number(this.historyWindowInput.value) || 20,
+        roleFilter: this.roleFilterSelect.value,
+        maxCharsPerMessage: Number(this.maxCharsInput.value) || 0,
+        regexEnabled: this.regexEnabledCheck.checked,
+        regexPattern: this.regexPatternInput.value,
+        regexFlags: this.regexFlagsInput.value || "gs",
+        regexMode: this.regexModeSelect.value,
+        regexNoMatch: this.regexNoMatchSelect.value
+      },
+      promptTemplates: {
+        includeCharCard: this.includeCharCardCheck.checked,
+        systemTemplate: this.systemPromptInput.value,
+        turnTemplate: this.turnPromptInput.value
+      },
       showFloatingBall: this.showBallCheck.checked
     });
+    this.regexFieldsWrap.classList.toggle("yc-hidden", !this.globalSettings.contextFilter.regexEnabled);
     this.toggleApiModeSections(this.globalSettings.plannerApiMode);
   }
   saveChatFromForm() {
     this.chatState = this.host.writeChatState({
       ...this.chatState,
-      direction: this.chatDirectionInput.value,
-      useCustomWorldbooks: this.useChatBooksCheck.checked
+      task: this.taskInput.value,
+      stopRegex: this.stopRegexInput.value.trim(),
+      useCustomEntries: this.useChatEntriesCheck.checked
     });
   }
-  renderBookList() {
-    const useChat = this.chatState.useCustomWorldbooks;
-    const selected = new Set(useChat ? this.chatState.worldbooks : this.globalSettings.worldbooks);
-    const filtered = this.worldbookNames.filter(
-      (name) => !this.bookSearch || name.toLowerCase().includes(this.bookSearch)
-    );
-    this.bookListEl.innerHTML = "";
-    if (filtered.length === 0) {
-      this.bookListEl.append(
-        el("div", { class: "yc-empty" }, this.worldbookNames.length ? "\u6CA1\u6709\u5339\u914D\u7684\u4E16\u754C\u4E66" : "\u5F53\u524D\u9152\u9986\u6CA1\u6709\u4E16\u754C\u4E66")
-      );
+  updateRegexPreview() {
+    if (!this.globalSettings.contextFilter.regexEnabled) return;
+    const raw = this.host.getRecentMessages(this.globalSettings.contextFilter.historyWindow);
+    const res = filterContextMessages(raw, this.globalSettings.contextFilter);
+    if (res.regexError) {
+      this.regexStatusHint.className = "yc-hint yc-hint-error";
+      this.regexStatusHint.textContent = `\u6B63\u5219\u8BED\u6CD5\u9519\u8BEF\uFF1A${res.regexError}`;
+      this.regexPreviewBox.textContent = "\u8BF7\u4FEE\u6B63\u6B63\u5219\u8868\u8FBE\u5F0F\u540E\u518D\u9884\u89C8\u3002";
+      return;
+    }
+    this.regexStatusHint.className = "yc-hint";
+    this.regexStatusHint.textContent = `\u5F53\u524D\u4FDD\u7559 ${res.keptCount} \u6761\uFF08\u8DF3\u8FC7 ${res.skippedCount} \u6761\uFF09\uFF0C\u63D0\u53D6\u540E\u5171 ${res.totalChars} \u5B57`;
+    const last = res.messages.at(-1);
+    this.regexPreviewBox.textContent = last ? `[\u6700\u65B0\u4FDD\u7559\uFF1A${last.name}]
+${last.message.slice(0, 320)}${last.message.length > 320 ? "\u2026" : ""}` : "\u6CA1\u6709\u4FDD\u7559\u4EFB\u4F55\u6D88\u606F";
+  }
+  async ensureActiveBookLoaded(force = false) {
+    const bookName = this.activeBookName;
+    if (!bookName) {
+      this.renderEntryList();
+      return;
+    }
+    if (!force && this.entryCache.has(bookName)) {
+      this.renderEntryList();
+      return;
+    }
+    this.entryListEl.innerHTML = "";
+    this.entryListEl.append(el("div", { class: "yc-empty" }, "\u6B63\u5728\u52A0\u8F7D\u4E16\u754C\u4E66\u6761\u76EE\u2026"));
+    try {
+      const raw = await this.host.loadWorldbook(bookName);
+      this.entryCache.set(bookName, summarizeWorldbookEntries(raw ?? []));
+    } catch {
+      this.entryCache.set(bookName, []);
+    }
+    this.renderEntryList();
+  }
+  getActiveEntriesMap() {
+    return this.chatState.useCustomEntries ? this.chatState.selectedEntries : this.globalSettings.selectedEntries;
+  }
+  writeActiveEntriesMap(next) {
+    if (this.chatState.useCustomEntries) {
+      this.chatState = this.host.writeChatState({ ...this.chatState, selectedEntries: next });
     } else {
-      for (const name of filtered) {
-        const label = el("label", { class: "yc-book-item yc-check" });
+      this.globalSettings = this.host.writeGlobalSettings({ ...this.globalSettings, selectedEntries: next });
+    }
+  }
+  getFilteredBookEntries() {
+    const entries = this.entryCache.get(this.activeBookName) ?? [];
+    if (!this.entrySearch) return entries;
+    return entries.filter(
+      (e) => e.title.toLowerCase().includes(this.entrySearch) || e.keysPreview.toLowerCase().includes(this.entrySearch)
+    );
+  }
+  batchToggleFilteredEntries(select) {
+    if (!this.activeBookName) return;
+    const currentMap = { ...this.getActiveEntriesMap() };
+    const existing = new Set(currentMap[this.activeBookName] ?? []);
+    if (select) {
+      for (const item of this.getFilteredBookEntries()) {
+        existing.add(item.id);
+      }
+      currentMap[this.activeBookName] = [...existing];
+    } else {
+      delete currentMap[this.activeBookName];
+    }
+    this.writeActiveEntriesMap(currentMap);
+    this.renderEntryList();
+  }
+  renderEntryList() {
+    const map = this.getActiveEntriesMap();
+    const selectedSet = new Set(map[this.activeBookName] ?? []);
+    const entries = this.getFilteredBookEntries();
+    this.entryListEl.innerHTML = "";
+    if (!this.activeBookName) {
+      this.entryListEl.append(el("div", { class: "yc-empty" }, "\u672A\u9009\u62E9\u4E16\u754C\u4E66"));
+    } else if (entries.length === 0) {
+      this.entryListEl.append(el("div", { class: "yc-empty" }, "\u5F53\u524D\u4E16\u754C\u4E66\u6CA1\u6709\u5339\u914D\u6761\u76EE"));
+    } else {
+      for (const item of entries) {
+        const row = el("label", { class: "yc-entry-item yc-check" });
         const cb = el("input", { type: "checkbox" });
-        cb.checked = selected.has(name);
+        cb.checked = selectedSet.has(item.id);
         cb.addEventListener("change", () => {
-          const next = new Set(selected);
-          if (cb.checked) next.add(name);
-          else next.delete(name);
-          const list = [...next];
-          if (useChat) {
-            this.chatState = this.host.writeChatState({ ...this.chatState, worldbooks: list });
-          } else {
-            this.globalSettings = this.host.writeGlobalSettings({ ...this.globalSettings, worldbooks: list });
-          }
-          this.renderBookList();
+          const nextMap = { ...this.getActiveEntriesMap() };
+          const nextSet = new Set(nextMap[this.activeBookName] ?? []);
+          if (cb.checked) nextSet.add(item.id);
+          else nextSet.delete(item.id);
+          if (nextSet.size > 0) nextMap[this.activeBookName] = [...nextSet];
+          else delete nextMap[this.activeBookName];
+          this.writeActiveEntriesMap(nextMap);
+          this.renderEntryList();
         });
-        label.append(cb, el("span", { title: name }, name));
-        this.bookListEl.append(label);
+        const meta = el("div", { class: "yc-entry-meta" });
+        const titleRow = el("div", { class: "yc-entry-title-row" });
+        const badgePrefix = item.disabled ? "[\u7981] " : item.constant ? "[\u5E38] " : "";
+        titleRow.append(
+          el("span", { class: "yc-entry-title", title: item.title }, `${badgePrefix}${item.title}`),
+          el("span", { class: "yc-entry-size" }, `${item.charCount}\u5B57`)
+        );
+        meta.append(titleRow);
+        if (item.keysPreview) {
+          meta.append(el("span", { class: "yc-entry-keys", title: item.keysPreview }, `\u5173\u952E\u8BCD\uFF1A${item.keysPreview}`));
+        }
+        row.append(cb, meta);
+        this.entryListEl.append(row);
       }
     }
-    const effective = resolveEffectiveConfig(this.globalSettings, this.chatState);
-    const scopeText = useChat ? "\u672C\u804A\u5929\u72EC\u7ACB\u914D\u7F6E" : "\u5168\u5C40\u9ED8\u8BA4\u914D\u7F6E";
-    this.bookCountHint.textContent = `\u5DF2\u9009 ${effective.worldbooks.length} \u672C\uFF08${scopeText}\uFF09\uFF1B\u4E0D\u4F1A\u6539\u52A8\u89D2\u8272\u5361\u7ED1\u5B9A\u3002`;
+    const totalSelected = countSelectedEntries(map);
+    const scope = this.chatState.useCustomEntries ? "\u672C\u804A\u5929\u72EC\u7ACB\u914D\u7F6E" : "\u5168\u5C40\u9ED8\u8BA4\u914D\u7F6E";
+    this.entryCountHint.textContent = `\u5DF2\u52FE\u9009 ${totalSelected} \u6761\u4E16\u754C\u4E66\u6761\u76EE\uFF08${scope}\uFF09\uFF1B\u4EC5\u4F5C\u4E3A\u6D4B\u8BD5 AI \u53EF\u89C1\u8D44\u6599\uFF0C\u4E0D\u6539\u89D2\u8272\u5361\u7ED1\u5B9A\u3002`;
+  }
+  async handleTestApi() {
+    this.saveGlobalFromForm();
+    this.testApiBtn.disabled = true;
+    this.testApiResult.className = "yc-hint";
+    this.testApiResult.textContent = "\u6D4B\u8BD5\u4E2D\u2026";
+    try {
+      const reply = await this.host.testPlannerConnection(this.globalSettings);
+      this.testApiResult.textContent = `\u6210\u529F\uFF1A${reply}`;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.testApiResult.className = "yc-hint yc-hint-error";
+      this.testApiResult.textContent = `\u5931\u8D25\uFF1A${msg}`;
+    } finally {
+      this.testApiBtn.disabled = false;
+    }
   }
   refreshChatView() {
     const charCtx = this.host.getCharacterContext();
     this.subtitleEl.textContent = charCtx ? `${charCtx.characterName} \xB7 \u73A9\u5BB6\uFF1A${charCtx.userName}` : "\u672A\u6253\u5F00\u89D2\u8272\u6216\u7FA4\u804A";
-    const messages = this.host.getRecentMessages(this.globalSettings.historyWindow);
-    this.renderMessages(messages);
+    const raw = this.host.getRecentMessages(this.globalSettings.contextFilter.historyWindow);
+    const list = this.previewExtracted ? filterContextMessages(raw, this.globalSettings.contextFilter).messages : raw.filter((m) => !m.isHidden && m.message.trim());
+    this.renderMessages(list);
   }
   renderMessages(messages) {
     this.historyEl.innerHTML = "";
-    const visible = messages.filter((m) => !m.isHidden && m.message.trim());
-    if (visible.length === 0) {
-      this.historyEl.append(el("div", { class: "yc-empty" }, "\u6682\u65E0\u804A\u5929\u8BB0\u5F55"));
+    if (messages.length === 0) {
+      this.historyEl.append(
+        el("div", { class: "yc-empty" }, this.previewExtracted ? "\u5F53\u524D\u6B63\u5219\u672A\u63D0\u53D6\u5230\u4EFB\u4F55\u5185\u5BB9" : "\u6682\u65E0\u804A\u5929\u8BB0\u5F55")
+      );
       return;
     }
-    for (const msg of visible) {
+    for (const msg of messages) {
       const card = el("article", { class: "yc-msg", "data-role": msg.role });
       card.append(
         el("div", { class: "yc-msg-name" }, msg.name),
@@ -1368,7 +1918,7 @@ var YamadaCoopUI = class {
       this.runBtn.textContent = "\u8FD0\u884C\u4E2D\u2026";
       return;
     }
-    this.runBtn.textContent = this.manualInput.value.trim() ? "\u53D1\u9001\u4E00\u8F6E" : "\u5F00\u59CB\u81EA\u52A8";
+    this.runBtn.textContent = this.manualInput.value.trim() ? "\u53D1\u9001\u4E00\u8F6E" : "\u5F00\u59CB\u4EFB\u52A1";
   }
   applyRunnerSnapshot(snap) {
     if (this.launcher) {
@@ -1381,13 +1931,13 @@ var YamadaCoopUI = class {
     this.updateRunButtonLabel();
     if (snap.busy) {
       this.badgeEl.setAttribute("data-state", "busy");
-      this.badgeEl.textContent = snap.totalRounds > 0 ? `\u7B2C ${Math.max(1, snap.currentRound)}/${snap.totalRounds} \u697C` : "\u8FD0\u884C\u4E2D";
+      this.badgeEl.textContent = snap.totalRounds > 0 ? `\u7B2C ${Math.max(1, snap.currentRound)}/${snap.totalRounds} \u8F6E` : "\u8FD0\u884C\u4E2D";
     } else if (snap.phase === "error") {
       this.badgeEl.setAttribute("data-state", "error");
       this.badgeEl.textContent = "\u51FA\u9519";
     } else {
       this.badgeEl.setAttribute("data-state", "idle");
-      this.badgeEl.textContent = "\u5C31\u7EEA";
+      this.badgeEl.textContent = snap.matchedStopRegex ? "\u547D\u4E2D\u505C\u6B62" : "\u5C31\u7EEA";
     }
     this.statusBar.setAttribute("data-error", String(snap.phase === "error"));
     this.statusBar.textContent = snap.statusText || "\u5C31\u7EEA";
@@ -1398,8 +1948,9 @@ var YamadaCoopUI = class {
   }
   async handleRun() {
     if (this.runner.getSnapshot().busy) return;
+    this.saveChatFromForm();
     const manualText = this.manualInput.value.trim();
-    const rounds = Math.max(1, Math.min(50, Math.round(Number(this.roundsInput.value) || 1)));
+    const rounds = Math.max(1, Math.min(500, Math.round(Number(this.roundsInput.value) || 1)));
     if (manualText) {
       this.manualInput.value = "";
       this.updateRunButtonLabel();

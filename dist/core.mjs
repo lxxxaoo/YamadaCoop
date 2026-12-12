@@ -1,4 +1,36 @@
 // src/core/settings.ts
+var DEFAULT_SYSTEM_TEMPLATE = `\u4F60\u662F\u81EA\u52A8\u5316\u6D4B\u8BD5\u4E0E\u4EE3\u73A9\u52A9\u624B\uFF0C\u73B0\u5728\u53EA\u626E\u6F14\u73A9\u5BB6\u300C{{user}}\u300D\uFF0C\u4E0D\u8981\u4EE3\u66FF\u300C{{char}}\u300D\u6216\u4EFB\u4F55 NPC \u884C\u52A8\u3001\u8BF4\u8BDD\u6216\u51B3\u5B9A\u7ED3\u679C\u3002
+\u8BF7\u4E25\u683C\u9075\u5FAA\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\uFF0C\u7ED3\u5408\u5F53\u524D\u5267\u60C5\u4E0E\u53EF\u89C1\u8D44\u6599\uFF0C\u8F93\u51FA\u81EA\u7136\u3001\u5177\u4F53\u7684\u4E0B\u4E00\u6B65\u73A9\u5BB6\u884C\u52A8\uFF0C\u63A8\u52A8\u5267\u60C5\u5411\u524D\u53D1\u5C55\u3002
+\u8F93\u51FA\u8981\u6C42\uFF1A\u53EA\u8F93\u51FA\u5C06\u8981\u76F4\u63A5\u53D1\u9001\u7ED9\u89D2\u8272\u7684\u4E00\u6BB5\u73A9\u5BB6\u884C\u52A8\u6B63\u6587\uFF1B\u4E0D\u8981\u5199\u89E3\u91CA\u3001\u4E0D\u8981\u52A0\u201C\u73A9\u5BB6\uFF1A\u201D\u6216\u89D2\u8272\u540D\u524D\u7F00\u3001\u4E0D\u8981\u8F93\u51FA\u601D\u8003\u8FC7\u7A0B\u3002
+
+{{#if task}}
+\u3010\u672C\u6B21\u4EFB\u52A1\u3011
+{{task}}
+{{/if}}
+{{#if char_card}}
+\u3010\u89D2\u8272\u5361\u4FE1\u606F\u3011
+{{char_card}}
+{{/if}}
+{{#if worldbook}}
+\u3010\u53EF\u89C1\u4E16\u754C\u4E66\u6761\u76EE\u3011
+{{worldbook}}
+{{/if}}`;
+var DEFAULT_TURN_TEMPLATE = `\u5F53\u524D\u8FDB\u5EA6\uFF1A\u7B2C {{round}}/{{total_rounds}} \u8F6E\u3002\u8BF7\u76F4\u63A5\u8F93\u51FA\u300C{{user}}\u300D\u63A5\u4E0B\u6765\u7684\u4E0B\u4E00\u6B65\u884C\u52A8\u6B63\u6587\u3002`;
+var DEFAULT_CONTEXT_FILTER = {
+  historyWindow: 20,
+  roleFilter: "all",
+  maxCharsPerMessage: 0,
+  regexEnabled: false,
+  regexPattern: "",
+  regexFlags: "gs",
+  regexMode: "group1",
+  regexNoMatch: "fallback_original"
+};
+var DEFAULT_PROMPT_TEMPLATES = {
+  systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
+  turnTemplate: DEFAULT_TURN_TEMPLATE,
+  includeCharCard: true
+};
 var DEFAULT_GLOBAL_SETTINGS = {
   enabled: true,
   plannerApiMode: "tavern",
@@ -6,44 +38,87 @@ var DEFAULT_GLOBAL_SETTINGS = {
   customApi: {
     apiUrl: "",
     apiKey: "",
-    model: ""
+    model: "",
+    maxTokens: 1024,
+    temperature: 0.7
   },
   replyPreset: "in_use",
-  defaultRounds: 3,
-  historyWindow: 20,
-  loreBudgetChars: 6e3,
-  defaultDirection: "",
-  playerStyle: "",
-  worldbooks: [],
+  defaultRounds: 10,
+  roundDelaySec: 0,
+  loreBudgetChars: 12e3,
+  defaultTask: "",
+  stopRegex: "",
+  contextFilter: { ...DEFAULT_CONTEXT_FILTER },
+  promptTemplates: { ...DEFAULT_PROMPT_TEMPLATES },
+  selectedEntries: {},
   showFloatingBall: true,
   ballBottom: 24,
   ballRight: 20
 };
 var DEFAULT_CHAT_STATE = {
-  direction: "",
-  playerStyle: "",
-  worldbooks: [],
-  useCustomWorldbooks: false
+  task: "",
+  rounds: null,
+  stopRegex: "",
+  useCustomEntries: false,
+  selectedEntries: {}
 };
 var VALID_MODES = /* @__PURE__ */ new Set(["tavern", "profile", "custom"]);
+var VALID_ROLES = /* @__PURE__ */ new Set(["all", "dialog", "assistant_only"]);
+var VALID_REGEX_MODES = /* @__PURE__ */ new Set(["full_match", "group1"]);
+var VALID_NO_MATCH = /* @__PURE__ */ new Set(["fallback_original", "skip_message"]);
 function clampInt(value, min, max, fallback) {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
 }
-function uniqueStrings(list) {
-  if (!Array.isArray(list)) return [];
-  const seen = /* @__PURE__ */ new Set();
-  const out = [];
-  for (const item of list) {
-    if (typeof item !== "string") continue;
-    const trimmed = item.trim();
-    if (trimmed && !seen.has(trimmed)) {
-      seen.add(trimmed);
-      out.push(trimmed);
+function clampFloat(value, min, max, fallback) {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+function normalizeSelectedEntries(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [book, ids] of Object.entries(raw)) {
+    const bookName = book.trim();
+    if (!bookName || !Array.isArray(ids)) continue;
+    const seen = /* @__PURE__ */ new Set();
+    const list = [];
+    for (const id of ids) {
+      const s = String(id ?? "").trim();
+      if (s && !seen.has(s)) {
+        seen.add(s);
+        list.push(s);
+      }
+    }
+    if (list.length > 0) {
+      out[bookName] = list;
     }
   }
   return out;
+}
+function normalizeContextFilter(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const flagsRaw = typeof src.regexFlags === "string" ? src.regexFlags : DEFAULT_CONTEXT_FILTER.regexFlags;
+  const cleanFlags = [...new Set(flagsRaw.replace(/[^gimsu]/g, "").split(""))].join("");
+  return {
+    historyWindow: clampInt(src.historyWindow, 1, 200, DEFAULT_CONTEXT_FILTER.historyWindow),
+    roleFilter: VALID_ROLES.has(String(src.roleFilter)) ? src.roleFilter : DEFAULT_CONTEXT_FILTER.roleFilter,
+    maxCharsPerMessage: clampInt(src.maxCharsPerMessage, 0, 5e4, DEFAULT_CONTEXT_FILTER.maxCharsPerMessage),
+    regexEnabled: Boolean(src.regexEnabled),
+    regexPattern: typeof src.regexPattern === "string" ? src.regexPattern : "",
+    regexFlags: cleanFlags || "gs",
+    regexMode: VALID_REGEX_MODES.has(String(src.regexMode)) ? src.regexMode : DEFAULT_CONTEXT_FILTER.regexMode,
+    regexNoMatch: VALID_NO_MATCH.has(String(src.regexNoMatch)) ? src.regexNoMatch : DEFAULT_CONTEXT_FILTER.regexNoMatch
+  };
+}
+function normalizePromptTemplates(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    systemTemplate: typeof src.systemTemplate === "string" && src.systemTemplate.trim() ? src.systemTemplate : DEFAULT_SYSTEM_TEMPLATE,
+    turnTemplate: typeof src.turnTemplate === "string" && src.turnTemplate.trim() ? src.turnTemplate : DEFAULT_TURN_TEMPLATE,
+    includeCharCard: typeof src.includeCharCard === "boolean" ? src.includeCharCard : DEFAULT_PROMPT_TEMPLATES.includeCharCard
+  };
 }
 function normalizeGlobalSettings(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
@@ -56,15 +131,19 @@ function normalizeGlobalSettings(raw) {
     customApi: {
       apiUrl: typeof custom.apiUrl === "string" ? custom.apiUrl.trim() : "",
       apiKey: typeof custom.apiKey === "string" ? custom.apiKey : "",
-      model: typeof custom.model === "string" ? custom.model.trim() : ""
+      model: typeof custom.model === "string" ? custom.model.trim() : "",
+      maxTokens: clampInt(custom.maxTokens, 64, 16384, DEFAULT_GLOBAL_SETTINGS.customApi.maxTokens),
+      temperature: clampFloat(custom.temperature, 0, 2, DEFAULT_GLOBAL_SETTINGS.customApi.temperature)
     },
     replyPreset: typeof src.replyPreset === "string" && src.replyPreset.trim() ? src.replyPreset.trim() : "in_use",
-    defaultRounds: clampInt(src.defaultRounds, 1, 50, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
-    historyWindow: clampInt(src.historyWindow, 4, 60, DEFAULT_GLOBAL_SETTINGS.historyWindow),
-    loreBudgetChars: clampInt(src.loreBudgetChars, 500, 24e3, DEFAULT_GLOBAL_SETTINGS.loreBudgetChars),
-    defaultDirection: typeof src.defaultDirection === "string" ? src.defaultDirection : "",
-    playerStyle: typeof src.playerStyle === "string" ? src.playerStyle : "",
-    worldbooks: uniqueStrings(src.worldbooks),
+    defaultRounds: clampInt(src.defaultRounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
+    roundDelaySec: clampFloat(src.roundDelaySec, 0, 60, DEFAULT_GLOBAL_SETTINGS.roundDelaySec),
+    loreBudgetChars: clampInt(src.loreBudgetChars, 500, 1e5, DEFAULT_GLOBAL_SETTINGS.loreBudgetChars),
+    defaultTask: typeof src.defaultTask === "string" ? src.defaultTask : "",
+    stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
+    contextFilter: normalizeContextFilter(src.contextFilter),
+    promptTemplates: normalizePromptTemplates(src.promptTemplates),
+    selectedEntries: normalizeSelectedEntries(src.selectedEntries),
     showFloatingBall: typeof src.showFloatingBall === "boolean" ? src.showFloatingBall : DEFAULT_GLOBAL_SETTINGS.showFloatingBall,
     ballBottom: clampInt(src.ballBottom, 12, 600, DEFAULT_GLOBAL_SETTINGS.ballBottom),
     ballRight: clampInt(src.ballRight, 12, 600, DEFAULT_GLOBAL_SETTINGS.ballRight)
@@ -72,86 +151,115 @@ function normalizeGlobalSettings(raw) {
 }
 function normalizeChatState(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
+  const rounds = src.rounds !== null && src.rounds !== void 0 && Number.isFinite(Number(src.rounds)) ? clampInt(src.rounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds) : null;
   return {
-    direction: typeof src.direction === "string" ? src.direction : "",
-    playerStyle: typeof src.playerStyle === "string" ? src.playerStyle : "",
-    worldbooks: uniqueStrings(src.worldbooks),
-    useCustomWorldbooks: Boolean(src.useCustomWorldbooks)
+    task: typeof src.task === "string" ? src.task : "",
+    rounds,
+    stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
+    useCustomEntries: Boolean(src.useCustomEntries),
+    selectedEntries: normalizeSelectedEntries(src.selectedEntries)
   };
 }
-function resolveEffectiveConfig(globalSettings, chatState) {
+function resolveEffectiveRunConfig(globalSettings, chatState) {
   return {
-    direction: chatState.direction.trim() || globalSettings.defaultDirection.trim(),
-    playerStyle: chatState.playerStyle.trim() || globalSettings.playerStyle.trim(),
-    worldbooks: chatState.useCustomWorldbooks ? chatState.worldbooks : globalSettings.worldbooks
+    task: chatState.task.trim() || globalSettings.defaultTask.trim(),
+    rounds: chatState.rounds ?? globalSettings.defaultRounds,
+    stopRegex: chatState.stopRegex.trim() || globalSettings.stopRegex.trim(),
+    selectedEntries: chatState.useCustomEntries ? chatState.selectedEntries : globalSettings.selectedEntries
+  };
+}
+function countSelectedEntries(map) {
+  let total = 0;
+  for (const ids of Object.values(map)) {
+    total += ids.length;
+  }
+  return total;
+}
+
+// src/core/context.ts
+function compileContextRegex(pattern, flags) {
+  const trimmed = pattern.trim();
+  if (!trimmed) return { regex: null, error: null };
+  const cleanFlags = [...new Set(flags.replace(/[^gimsu]/g, "").split(""))].join("");
+  try {
+    return { regex: new RegExp(trimmed, cleanFlags), error: null };
+  } catch (err) {
+    return {
+      regex: null,
+      error: err instanceof Error ? err.message : "\u65E0\u6548\u7684\u6B63\u5219\u8868\u8FBE\u5F0F"
+    };
+  }
+}
+function extractTextWithRegex(text, regex, mode) {
+  const matches = [];
+  if (regex.global) {
+    const re = new RegExp(regex.source, regex.flags);
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const picked = mode === "group1" && m[1] !== void 0 ? m[1] : m[0];
+      if (picked) matches.push(picked);
+      if (m[0].length === 0) {
+        re.lastIndex++;
+      }
+    }
+  } else {
+    const m = regex.exec(text);
+    if (m) {
+      const picked = mode === "group1" && m[1] !== void 0 ? m[1] : m[0];
+      if (picked) matches.push(picked);
+    }
+  }
+  if (matches.length === 0) return null;
+  return matches.join("\n").trim() || null;
+}
+function filterContextMessages(rawMessages, filter) {
+  const compiled = filter.regexEnabled ? compileContextRegex(filter.regexPattern, filter.regexFlags) : { regex: null, error: null };
+  const out = [];
+  let totalChars = 0;
+  let skippedCount = 0;
+  for (const msg of rawMessages) {
+    if (msg.isHidden) {
+      skippedCount++;
+      continue;
+    }
+    if (filter.roleFilter === "dialog" && msg.role === "system") {
+      skippedCount++;
+      continue;
+    }
+    if (filter.roleFilter === "assistant_only" && msg.role !== "assistant") {
+      skippedCount++;
+      continue;
+    }
+    let text = String(msg.message ?? "").trim();
+    if (!text) {
+      skippedCount++;
+      continue;
+    }
+    if (filter.regexEnabled && compiled.regex) {
+      const extracted = extractTextWithRegex(text, compiled.regex, filter.regexMode);
+      if (extracted !== null) {
+        text = extracted;
+      } else if (filter.regexNoMatch === "skip_message") {
+        skippedCount++;
+        continue;
+      }
+    }
+    if (filter.maxCharsPerMessage > 0 && text.length > filter.maxCharsPerMessage) {
+      text = `${text.slice(0, filter.maxCharsPerMessage - 1)}\u2026`;
+    }
+    totalChars += text.length;
+    out.push({ ...msg, message: text });
+  }
+  return {
+    messages: out,
+    regexError: compiled.error,
+    totalChars,
+    keptCount: out.length,
+    skippedCount
   };
 }
 
 // src/core/worldbook.ts
-function parsePattern(key) {
-  if (key instanceof RegExp) {
-    return new RegExp(key.source, key.flags.replace(/g/g, ""));
-  }
-  const trimmed = key.trim();
-  if (trimmed.length >= 3 && trimmed.startsWith("/")) {
-    const lastSlash = trimmed.lastIndexOf("/");
-    if (lastSlash > 0) {
-      const source = trimmed.slice(1, lastSlash);
-      const flags = trimmed.slice(lastSlash + 1).replace(/g/g, "");
-      if (/^[imsuxdv]*$/.test(flags)) {
-        try {
-          return new RegExp(source, flags);
-        } catch {
-        }
-      }
-    }
-  }
-  return trimmed;
-}
-function keyMatches(scanText, scanLower, rawKey) {
-  const pattern = parsePattern(rawKey);
-  if (pattern instanceof RegExp) {
-    return pattern.test(scanText);
-  }
-  if (!pattern) return false;
-  return scanLower.includes(pattern.toLocaleLowerCase());
-}
-function resolveSecondaryLogic(entry) {
-  const raw = entry.strategy?.keys_secondary?.logic ?? entry.selectiveLogic;
-  if (raw === "and_all" || raw === 3) return "and_all";
-  if (raw === "not_all" || raw === 1) return "not_all";
-  if (raw === "not_any" || raw === 2) return "not_any";
-  return "and_any";
-}
-function isEntryActive(entry, scanText) {
-  if (!entry || typeof entry !== "object") return false;
-  if (entry.enabled === false || entry.disable === true) return false;
-  const content = typeof entry.content === "string" ? entry.content.trim() : "";
-  if (!content) return false;
-  if (entry.constant === true || entry.strategy?.type === "constant") {
-    return true;
-  }
-  const primaryKeys = entry.strategy?.keys ?? entry.key ?? entry.keys ?? [];
-  if (!Array.isArray(primaryKeys) || primaryKeys.length === 0) {
-    return false;
-  }
-  const scanLower = scanText.toLocaleLowerCase();
-  const primaryHit = primaryKeys.some((k) => keyMatches(scanText, scanLower, k));
-  if (!primaryHit) return false;
-  const secondaryKeys = entry.strategy?.keys_secondary?.keys ?? entry.keysecondary ?? [];
-  if (!Array.isArray(secondaryKeys) || secondaryKeys.length === 0) {
-    return true;
-  }
-  if (entry.selective === false && !entry.strategy?.keys_secondary?.keys?.length) {
-    return true;
-  }
-  const matches = secondaryKeys.map((k) => keyMatches(scanText, scanLower, k));
-  const logic = resolveSecondaryLogic(entry);
-  if (logic === "and_all") return matches.every(Boolean);
-  if (logic === "not_all") return matches.some((m) => !m);
-  if (logic === "not_any") return matches.every((m) => !m);
-  return matches.some(Boolean);
-}
 function normalizeWorldbookEntries(raw) {
   if (Array.isArray(raw)) return raw;
   if (raw && typeof raw === "object") {
@@ -163,107 +271,139 @@ function normalizeWorldbookEntries(raw) {
   }
   return [];
 }
-function buildWorldbookLore(books, scanText, budgetChars = 6e3) {
+function getEntryId(entry, index) {
+  if (entry.uid !== void 0 && entry.uid !== null && String(entry.uid).trim() !== "") {
+    return String(entry.uid);
+  }
+  const label = (entry.comment || entry.name || "").trim();
+  return label ? `name:${label}` : `idx:${index}`;
+}
+function getEntryTitle(entry, index) {
+  const title = (entry.comment || entry.name || "").trim();
+  if (title) return title;
+  const keys = entry.strategy?.keys ?? entry.key ?? entry.keys ?? [];
+  if (Array.isArray(keys) && keys.length > 0) {
+    return `[\u5173\u952E\u8BCD] ${keys.slice(0, 2).map(String).join(", ")}`;
+  }
+  return `\u672A\u547D\u540D\u6761\u76EE #${index + 1}`;
+}
+function summarizeWorldbookEntries(raw) {
+  const entries = normalizeWorldbookEntries(raw);
+  return entries.map((entry, idx) => {
+    const keys = entry.strategy?.keys ?? entry.key ?? entry.keys ?? [];
+    const keysPreview = Array.isArray(keys) ? keys.slice(0, 4).map(String).join(", ") : "";
+    const content = typeof entry.content === "string" ? entry.content : "";
+    return {
+      id: getEntryId(entry, idx),
+      title: getEntryTitle(entry, idx),
+      keysPreview,
+      charCount: content.length,
+      disabled: entry.enabled === false || entry.disable === true,
+      constant: entry.constant === true || entry.strategy?.type === "constant",
+      content
+    };
+  });
+}
+function buildSelectedEntriesLore(books, selectedEntries, budgetChars = 12e3) {
   const chunks = [];
   let used = 0;
-  let matchedCount = 0;
+  let selectedCount = 0;
   let truncated = false;
   for (const book of books) {
+    const wantedIds = selectedEntries[book.name];
+    if (!wantedIds || wantedIds.length === 0) continue;
+    const wantedSet = new Set(wantedIds);
     const entries = normalizeWorldbookEntries(book.entries);
-    for (const entry of entries) {
-      if (!isEntryActive(entry, scanText)) continue;
-      const title = (entry.comment || entry.name || book.name || "\u4E16\u754C\u4E66").trim();
-      const body = (entry.content ?? "").trim();
-      const block = `\u3010${title}\u3011
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const id = getEntryId(entry, i);
+      if (!wantedSet.has(id)) continue;
+      const body = typeof entry.content === "string" ? entry.content.trim() : "";
+      if (!body) continue;
+      const title = getEntryTitle(entry, i);
+      const block = `\u3010${book.name} / ${title}\u3011
 ${body}`;
-      const separator = chunks.length > 0 ? 2 : 0;
-      if (budgetChars > 0 && used + separator + block.length > budgetChars) {
-        const remaining = budgetChars - used - separator;
-        if (remaining > 60) {
+      const sep = chunks.length > 0 ? 2 : 0;
+      if (budgetChars > 0 && used + sep + block.length > budgetChars) {
+        const remaining = budgetChars - used - sep;
+        if (remaining > 80) {
           chunks.push(`${block.slice(0, remaining - 1)}\u2026`);
-          matchedCount++;
+          used += sep + remaining;
+          selectedCount++;
         }
         truncated = true;
-        return { text: chunks.join("\n\n"), matchedCount, truncated };
+        return { text: chunks.join("\n\n"), selectedCount, totalChars: used, truncated };
       }
       chunks.push(block);
-      used += separator + block.length;
-      matchedCount++;
+      used += sep + block.length;
+      selectedCount++;
     }
   }
-  return { text: chunks.join("\n\n"), matchedCount, truncated };
+  return {
+    text: chunks.join("\n\n"),
+    selectedCount,
+    totalChars: used,
+    truncated
+  };
 }
 
 // src/core/planner.ts
-function buildPlannerMessages(input) {
-  const { character, recentMessages, direction, playerStyle, loreText } = input;
-  const userName = character.userName || "\u73A9\u5BB6";
-  const charName = character.characterName || "\u89D2\u8272";
-  const systemParts = [
-    `\u4F60\u662F\u4EE3\u73A9\u52A9\u624B\uFF0C\u73B0\u5728\u53EA\u626E\u6F14\u73A9\u5BB6\u300C${userName}\u300D\uFF0C\u4E0D\u8981\u4EE3\u66FF\u300C${charName}\u300D\u6216\u4EFB\u4F55 NPC \u884C\u52A8\u3001\u8BF4\u8BDD\u6216\u51B3\u5B9A\u7ED3\u679C\u3002`,
-    "\u8BF7\u6839\u636E\u5F53\u524D\u5267\u60C5\u8FDB\u5C55\uFF0C\u81EA\u7136\u3001\u5177\u4F53\u5730\u51B3\u5B9A\u73A9\u5BB6\u4E0B\u4E00\u6B65\u7684\u8A00\u884C\u4E0E\u52A8\u4F5C\uFF0C\u63A8\u52A8\u5267\u60C5\u5411\u524D\u53D1\u5C55\u3002",
-    "\u8F93\u51FA\u8981\u6C42\uFF1A\u53EA\u8F93\u51FA\u5C06\u8981\u76F4\u63A5\u53D1\u9001\u7ED9\u89D2\u8272\u7684\u4E00\u6BB5\u73A9\u5BB6\u884C\u52A8\u6B63\u6587\uFF1B\u4E0D\u8981\u5199\u89E3\u91CA\u3001\u4E0D\u8981\u52A0\u5F15\u53F7\u5305\u88F9\u6574\u6BB5\u3001\u4E0D\u8981\u52A0\u201C\u73A9\u5BB6\uFF1A\u201D\u6216\u89D2\u8272\u540D\u524D\u7F00\u3001\u4E0D\u8981\u8F93\u51FA\u601D\u8003\u8FC7\u7A0B\u3002"
-  ];
-  if (direction.trim()) {
-    systemParts.push(`\u672C\u6B21\u966A\u73A9\u65B9\u5411\uFF1A
-${direction.trim()}`);
-  }
-  if (playerStyle.trim()) {
-    systemParts.push(`\u73A9\u5BB6\u4EBA\u8BBE\u4E0E\u884C\u6587\u98CE\u683C\uFF1A
-${playerStyle.trim()}`);
-  }
-  const contextParts = [];
+function renderPromptTemplate(template, vars) {
+  let out = template.replace(
+    /\{\{#if\s+([a-zA-Z0-9_]+)\s*\}\}([\s\S]*?)\{\{\/if\}\}/g,
+    (_, key, inner) => vars[key]?.trim() ? inner : ""
+  );
+  out = out.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key) => vars[key] ?? "");
+  return out.replace(/\n{3,}/g, "\n\n").trim();
+}
+function buildCharacterCardSummary(character) {
+  const parts = [];
   if (character.description.trim()) {
-    contextParts.push(`\u3010\u89D2\u8272\u8BBE\u5B9A\uFF1A${charName}\u3011
+    parts.push(`\u89D2\u8272\u8BBE\u5B9A\uFF08${character.characterName || "\u89D2\u8272"}\uFF09\uFF1A
 ${character.description.trim()}`);
   }
   if (character.personality.trim()) {
-    contextParts.push(`\u3010\u89D2\u8272\u6027\u683C\u3011
+    parts.push(`\u89D2\u8272\u6027\u683C\uFF1A
 ${character.personality.trim()}`);
   }
   if (character.scenario.trim()) {
-    contextParts.push(`\u3010\u5F53\u524D\u573A\u666F\u3011
+    parts.push(`\u5F53\u524D\u573A\u666F\uFF1A
 ${character.scenario.trim()}`);
   }
-  if (loreText.trim()) {
-    contextParts.push(`\u3010\u72EC\u7ACB\u4E16\u754C\u4E66\u53C2\u8003\u3011
-${loreText.trim()}`);
+  return parts.join("\n\n");
+}
+function buildPlannerMessages(input) {
+  const { character, filteredMessages, task, loreText, round, totalRounds, templates } = input;
+  const userName = character.userName || "\u73A9\u5BB6";
+  const charName = character.characterName || "\u89D2\u8272";
+  const charCard = templates.includeCharCard ? buildCharacterCardSummary(character) : "";
+  const vars = {
+    user: userName,
+    char: charName,
+    task: task.trim(),
+    worldbook: loreText.trim(),
+    char_card: charCard,
+    char_description: character.description.trim(),
+    char_personality: character.personality.trim(),
+    scenario: character.scenario.trim(),
+    round: String(round),
+    total_rounds: String(totalRounds)
+  };
+  const systemText = renderPromptTemplate(templates.systemTemplate, vars);
+  const turnText = renderPromptTemplate(templates.turnTemplate, vars);
+  const messages = [];
+  if (systemText) {
+    messages.push({ role: "system", content: systemText });
   }
-  const messages = [
-    { role: "system", content: systemParts.join("\n\n") }
-  ];
-  if (contextParts.length > 0) {
-    messages.push({ role: "system", content: contextParts.join("\n\n") });
-  }
-  for (const msg of recentMessages) {
-    if (msg.isHidden) continue;
+  for (const msg of filteredMessages) {
     const text = msg.message.trim();
     if (!text) continue;
-    if (msg.role === "user") {
-      messages.push({ role: "user", content: text });
-    } else if (msg.role === "assistant") {
-      messages.push({ role: "assistant", content: text });
-    } else {
-      messages.push({ role: "system", content: text });
-    }
+    messages.push({ role: msg.role, content: text });
   }
-  messages.push({
-    role: "user",
-    content: `\u8BF7\u76F4\u63A5\u8F93\u51FA\u300C${userName}\u300D\u63A5\u4E0B\u6765\u7684\u4E0B\u4E00\u6B65\u884C\u52A8\u6B63\u6587\u3002`
-  });
+  if (turnText) {
+    messages.push({ role: "user", content: turnText });
+  }
   return messages;
-}
-function buildReplyInjection(direction, loreText) {
-  const parts = [];
-  if (direction.trim()) {
-    parts.push(`[YamadaCoop \u966A\u73A9\u65B9\u5411]
-${direction.trim()}`);
-  }
-  if (loreText.trim()) {
-    parts.push(`[YamadaCoop \u72EC\u7ACB\u4E16\u754C\u4E66]
-${loreText.trim()}`);
-  }
-  return parts.join("\n\n");
 }
 function sanitizePlannedAction(raw, userName = "") {
   let text = String(raw ?? "").trim();
@@ -278,6 +418,20 @@ function sanitizePlannedAction(raw, userName = "") {
 }
 
 // src/core/runner.ts
+function abortableSleep(ms, signal) {
+  if (ms <= 0 || signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 var CoopRunner = class {
   constructor(host) {
     this.host = host;
@@ -289,7 +443,8 @@ var CoopRunner = class {
     totalRounds: 0,
     statusText: "\u5C31\u7EEA",
     lastError: null,
-    lastPlannedAction: ""
+    lastPlannedAction: "",
+    matchedStopRegex: false
   };
   listeners = /* @__PURE__ */ new Set();
   abortController = null;
@@ -321,7 +476,8 @@ var CoopRunner = class {
     } catch {
     }
   }
-  async loadSelectedWorldbooks(names) {
+  async loadBooksForSelection(selectedEntries) {
+    const names = Object.keys(selectedEntries).filter((k) => selectedEntries[k]?.length > 0);
     if (names.length === 0) return [];
     const results = await Promise.all(
       names.map(async (name) => {
@@ -357,40 +513,69 @@ var CoopRunner = class {
   }
   async run(request) {
     if (this.snapshot.busy) {
-      return { completedRounds: 0, stopped: false };
+      return { completedRounds: 0, stopped: false, matchedStopRegex: false };
     }
     const startChar = this.host.getCharacterContext();
     if (!startChar) {
-      const msg = "\u5F53\u524D\u6CA1\u6709\u6253\u5F00\u7684\u89D2\u8272\u6216\u7FA4\u804A\uFF0C\u65E0\u6CD5\u5F00\u59CB\u966A\u73A9\u3002";
+      const msg = "\u5F53\u524D\u6CA1\u6709\u6253\u5F00\u7684\u89D2\u8272\u6216\u7FA4\u804A\uFF0C\u65E0\u6CD5\u5F00\u59CB\u4EFB\u52A1\u3002";
       this.emit({ phase: "error", lastError: msg, statusText: msg });
       throw new Error(msg);
     }
+    const effective = resolveEffectiveRunConfig(request.globalSettings, request.chatState);
     const manualText = (request.manualAction ?? "").trim();
-    const totalRounds = manualText ? 1 : Math.max(1, Math.min(50, Math.round(Number(request.rounds) || 1)));
-    const effective = resolveEffectiveConfig(request.globalSettings, request.chatState);
+    const rawRounds = request.rounds ?? effective.rounds;
+    const totalRounds = manualText ? 1 : Math.max(1, Math.min(500, Math.round(Number(rawRounds) || 1)));
+    if (request.globalSettings.contextFilter.regexEnabled && request.globalSettings.contextFilter.regexPattern.trim()) {
+      const check = compileContextRegex(
+        request.globalSettings.contextFilter.regexPattern,
+        request.globalSettings.contextFilter.regexFlags
+      );
+      if (check.error) {
+        const msg = `\u4E0A\u4E0B\u6587\u63D0\u53D6\u6B63\u5219\u8BED\u6CD5\u9519\u8BEF\uFF1A${check.error}`;
+        this.emit({ phase: "error", lastError: msg, statusText: msg });
+        throw new Error(msg);
+      }
+    }
+    let stopRe = null;
+    if (effective.stopRegex) {
+      const check = compileContextRegex(effective.stopRegex, "i");
+      if (check.error) {
+        const msg = `\u505C\u6B62\u6761\u4EF6\u6B63\u5219\u8BED\u6CD5\u9519\u8BEF\uFF1A${check.error}`;
+        this.emit({ phase: "error", lastError: msg, statusText: msg });
+        throw new Error(msg);
+      }
+      stopRe = check.regex;
+    }
     this.stopRequested = false;
     this.abortController = new AbortController();
     const signal = this.abortController.signal;
     let completedRounds = 0;
+    let matchedStopRegex = false;
     this.emit({
       busy: true,
       phase: "planning",
       currentRound: 0,
       totalRounds,
       lastError: null,
-      statusText: `\u51C6\u5907\u5F00\u59CB\uFF08\u5171 ${totalRounds} \u697C\uFF09\u2026`
+      matchedStopRegex: false,
+      statusText: `\u51C6\u5907\u5F00\u59CB\uFF08\u5171 ${totalRounds} \u8F6E\uFF09\u2026`
     });
     try {
-      const books = await this.loadSelectedWorldbooks(effective.worldbooks);
+      const books = await this.loadBooksForSelection(effective.selectedEntries);
+      const selectedLore = buildSelectedEntriesLore(
+        books,
+        effective.selectedEntries,
+        request.globalSettings.loreBudgetChars
+      );
       for (let i = 0; i < totalRounds; i++) {
         if (this.stopRequested || signal.aborted) break;
         const currentChar = this.host.getCharacterContext();
         if (!currentChar || currentChar.chatId !== startChar.chatId) {
-          throw new Error("\u68C0\u6D4B\u5230\u5F53\u524D\u804A\u5929\u5DF2\u5207\u6362\uFF0C\u5DF2\u81EA\u52A8\u4E2D\u6B62\u966A\u73A9\u3002");
+          throw new Error("\u68C0\u6D4B\u5230\u5F53\u524D\u804A\u5929\u5DF2\u5207\u6362\uFF0C\u5DF2\u81EA\u52A8\u4E2D\u6B62\u4EFB\u52A1\u3002");
         }
         const roundNum = i + 1;
-        const recent = this.host.getRecentMessages(request.globalSettings.historyWindow);
-        const baseScanText = recent.map((m) => m.message).join("\n");
+        const rawRecent = this.host.getRecentMessages(request.globalSettings.contextFilter.historyWindow);
+        const filtered = filterContextMessages(rawRecent, request.globalSettings.contextFilter);
         let action = "";
         if (i === 0 && manualText) {
           action = manualText;
@@ -398,79 +583,82 @@ var CoopRunner = class {
             phase: "sending_user",
             currentRound: roundNum,
             lastPlannedAction: action,
-            statusText: `\u7B2C ${roundNum}/${totalRounds} \u697C\uFF1A\u53D1\u9001\u624B\u52A8\u884C\u52A8\u2026`
+            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u624B\u52A8\u884C\u52A8\u2026`
           });
         } else {
           this.emit({
             phase: "planning",
             currentRound: roundNum,
-            statusText: `\u7B2C ${roundNum}/${totalRounds} \u697C\uFF1A\u89C4\u5212\u73A9\u5BB6\u884C\u52A8\u2026`
+            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1AAI \u89C4\u5212\u73A9\u5BB6\u884C\u52A8\u2026`
           });
-          const planLore = buildWorldbookLore(books, baseScanText, request.globalSettings.loreBudgetChars);
           const plannerMessages = buildPlannerMessages({
             character: currentChar,
-            recentMessages: recent,
-            direction: effective.direction,
-            playerStyle: effective.playerStyle,
-            loreText: planLore.text
+            filteredMessages: filtered.messages,
+            task: effective.task,
+            loreText: selectedLore.text,
+            round: roundNum,
+            totalRounds,
+            templates: request.globalSettings.promptTemplates
           });
           const rawPlan = await this.host.generatePlan(plannerMessages, request.globalSettings, signal);
           if (this.stopRequested || signal.aborted) break;
           action = sanitizePlannedAction(rawPlan, currentChar.userName);
           if (!action) {
-            throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5\u6A21\u578B\u914D\u7F6E\u6216\u91CD\u8BD5\u3002");
+            throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
           }
           this.emit({
             phase: "sending_user",
             currentRound: roundNum,
             lastPlannedAction: action,
-            statusText: `\u7B2C ${roundNum}/${totalRounds} \u697C\uFF1A\u53D1\u9001\u73A9\u5BB6\u884C\u52A8\u2026`
+            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u73A9\u5BB6\u884C\u52A8\u2026`
           });
         }
         if (this.stopRequested || signal.aborted) break;
-        const replyLore = buildWorldbookLore(
-          books,
-          `${baseScanText}
-${action}`,
-          request.globalSettings.loreBudgetChars
-        );
-        const replyInjection = buildReplyInjection(effective.direction, replyLore.text);
         this.emit({
           phase: "waiting_reply",
           currentRound: roundNum,
-          statusText: `\u7B2C ${roundNum}/${totalRounds} \u697C\uFF1A\u7B49\u5F85\u89D2\u8272\u56DE\u590D\u2026`
+          statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u89D2\u8272\u56DE\u590D\u2026`
         });
-        try {
-          if (replyInjection) {
-            this.host.setTemporaryPrompt(replyInjection);
-          } else {
-            this.host.clearTemporaryPrompt();
-          }
-          await this.withReplyPreset(
-            request.globalSettings.replyPreset,
-            () => this.host.sendUserMessageAndWaitReply(action, signal)
-          );
-        } finally {
-          this.host.clearTemporaryPrompt();
-        }
+        await this.withReplyPreset(
+          request.globalSettings.replyPreset,
+          () => this.host.sendUserMessageAndWaitReply(action, signal)
+        );
         completedRounds = roundNum;
+        if (stopRe && !this.stopRequested && !signal.aborted) {
+          const latest = this.host.getRecentMessages(4);
+          const lastAssistant = [...latest].reverse().find((m) => m.role === "assistant");
+          if (lastAssistant && stopRe.test(lastAssistant.message)) {
+            matchedStopRegex = true;
+            break;
+          }
+        }
+        if (i + 1 < totalRounds && request.globalSettings.roundDelaySec > 0 && !this.stopRequested && !signal.aborted) {
+          this.emit({
+            phase: "cooldown",
+            currentRound: roundNum,
+            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\u5B8C\u6210\uFF0C\u7B49\u5F85 ${request.globalSettings.roundDelaySec}s\u2026`
+          });
+          await abortableSleep(request.globalSettings.roundDelaySec * 1e3, signal);
+        }
       }
       const stopped = this.stopRequested || signal.aborted;
+      const doneStatus = matchedStopRegex ? `\u5DF2\u547D\u4E2D\u505C\u6B62\u6761\u4EF6\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : stopped ? `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09` : `\u4EFB\u52A1\u5B8C\u6210\uFF08\u5171 ${completedRounds} \u8F6E\uFF09`;
       this.emit({
         busy: false,
         phase: "idle",
-        statusText: stopped ? `\u5DF2\u505C\u6B62\uFF08\u5DF2\u5B8C\u6210 ${completedRounds}/${totalRounds} \u697C\uFF09` : `\u5DF2\u5B8C\u6210 ${completedRounds} \u697C`
+        matchedStopRegex,
+        statusText: doneStatus
       });
-      return { completedRounds, stopped };
+      return { completedRounds, stopped, matchedStopRegex };
     } catch (err) {
       const stopped = this.stopRequested || signal.aborted;
       if (stopped) {
         this.emit({
           busy: false,
           phase: "idle",
-          statusText: `\u5DF2\u505C\u6B62\uFF08\u5DF2\u5B8C\u6210 ${completedRounds}/${totalRounds} \u697C\uFF09`
+          statusText: `\u5DF2\u624B\u52A8\u505C\u6B62\uFF08\u5B8C\u6210 ${completedRounds}/${totalRounds} \u8F6E\uFF09`
         });
-        return { completedRounds, stopped: true };
+        return { completedRounds, stopped: true, matchedStopRegex: false };
       }
       const message = err instanceof Error ? err.message : String(err);
       this.emit({
@@ -489,14 +677,28 @@ ${action}`,
 export {
   CoopRunner,
   DEFAULT_CHAT_STATE,
+  DEFAULT_CONTEXT_FILTER,
   DEFAULT_GLOBAL_SETTINGS,
+  DEFAULT_PROMPT_TEMPLATES,
+  DEFAULT_SYSTEM_TEMPLATE,
+  DEFAULT_TURN_TEMPLATE,
+  buildCharacterCardSummary,
   buildPlannerMessages,
-  buildReplyInjection,
-  buildWorldbookLore,
-  isEntryActive,
+  buildSelectedEntriesLore,
+  compileContextRegex,
+  countSelectedEntries,
+  extractTextWithRegex,
+  filterContextMessages,
+  getEntryId,
+  getEntryTitle,
   normalizeChatState,
+  normalizeContextFilter,
   normalizeGlobalSettings,
+  normalizePromptTemplates,
+  normalizeSelectedEntries,
   normalizeWorldbookEntries,
-  resolveEffectiveConfig,
-  sanitizePlannedAction
+  renderPromptTemplate,
+  resolveEffectiveRunConfig,
+  sanitizePlannedAction,
+  summarizeWorldbookEntries
 };

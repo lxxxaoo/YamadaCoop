@@ -200,7 +200,7 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
   getRecentMessages(limit: number): ChatMessageView[] {
     const c = getSTContext();
     const chat = Array.isArray(c?.chat) ? c.chat : [];
-    const safeLimit = Math.max(1, Math.min(100, limit));
+    const safeLimit = Math.max(1, Math.min(200, limit));
     const start = Math.max(0, chat.length - safeLimit);
     const slice = chat.slice(start);
 
@@ -300,7 +300,7 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
       if (!svc?.sendRequest) {
         throw new Error('当前酒馆未启用 Connection Manager，无法使用 Profile 模式。');
       }
-      const res = await svc.sendRequest(profileId, messages, 1024, {
+      const res = await svc.sendRequest(profileId, messages, settings.customApi.maxTokens || 1024, {
         stream: false,
         signal,
         extractData: true,
@@ -326,6 +326,8 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
         body: JSON.stringify({
           model: settings.customApi.model,
           messages,
+          max_tokens: settings.customApi.maxTokens,
+          temperature: settings.customApi.temperature,
           stream: false,
         }),
         signal,
@@ -434,6 +436,24 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
   stopGeneration(): void {
     const c = getSTContext();
     c?.stopGeneration?.();
+  }
+
+  async testPlannerConnection(settings: GlobalSettings): Promise<string> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      const reply = await this.generatePlan(
+        [
+          { role: 'system', content: 'You are a connection test. Reply briefly with OK.' },
+          { role: 'user', content: 'ping' },
+        ],
+        settings,
+        controller.signal,
+      );
+      return reply.trim().slice(0, 80) || '(空回复)';
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 

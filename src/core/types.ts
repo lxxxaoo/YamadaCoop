@@ -1,4 +1,5 @@
 export type PlannerApiMode = 'tavern' | 'profile' | 'custom';
+export type PlannerPresetMode = 'minimal' | 'existing';
 export type ContextRoleFilter = 'all' | 'dialog' | 'assistant_only';
 export type RegexApplyScope = 'assistant_only' | 'all';
 export type RegexExtractMode = 'full_match' | 'group1';
@@ -10,6 +11,14 @@ export interface CustomApiSettings {
   model: string;
   maxTokens: number;
   temperature: number;
+}
+
+export interface PlannerSamplingSettings {
+  maxTokens: number;
+  temperature: number | null;
+  topP: number | null;
+  frequencyPenalty: number | null;
+  presencePenalty: number | null;
 }
 
 export interface ContextFilterSettings {
@@ -61,6 +70,9 @@ export interface SavedTestProfile {
   promptTemplates: PromptTemplateSettings;
   plannerApiMode: PlannerApiMode;
   connectionProfileId: string;
+  plannerPresetMode: PlannerPresetMode;
+  plannerPresetName: string;
+  plannerSampling: PlannerSamplingSettings;
   replyPreset: string;
 }
 
@@ -69,6 +81,9 @@ export interface GlobalSettings {
   plannerApiMode: PlannerApiMode;
   connectionProfileId: string;
   customApi: CustomApiSettings;
+  plannerPresetMode: PlannerPresetMode;
+  plannerPresetName: string;
+  plannerSampling: PlannerSamplingSettings;
   replyPreset: string;
   defaultRounds: number;
   roundDelaySec: number;

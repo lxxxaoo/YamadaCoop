@@ -39,6 +39,13 @@ var DEFAULT_PROMPT_TEMPLATES = {
   turnTemplate: DEFAULT_TURN_TEMPLATE,
   includeCharCard: true
 };
+var DEFAULT_PLANNER_SAMPLING = {
+  maxTokens: 2048,
+  temperature: 0.7,
+  topP: null,
+  frequencyPenalty: null,
+  presencePenalty: null
+};
 var DEFAULT_GLOBAL_SETTINGS = {
   enabled: true,
   plannerApiMode: "tavern",
@@ -50,6 +57,9 @@ var DEFAULT_GLOBAL_SETTINGS = {
     maxTokens: 2048,
     temperature: 0.7
   },
+  plannerPresetMode: "minimal",
+  plannerPresetName: "profile_default",
+  plannerSampling: { ...DEFAULT_PLANNER_SAMPLING },
   replyPreset: "in_use",
   defaultRounds: 10,
   roundDelaySec: 0,
@@ -80,6 +90,7 @@ var DEFAULT_CHAT_STATE = {
   selectedEntries: {}
 };
 var VALID_MODES = /* @__PURE__ */ new Set(["tavern", "profile", "custom"]);
+var VALID_PRESET_MODES = /* @__PURE__ */ new Set(["minimal", "existing"]);
 var VALID_ROLES = /* @__PURE__ */ new Set(["all", "dialog", "assistant_only"]);
 var VALID_REGEX_SCOPES = /* @__PURE__ */ new Set(["assistant_only", "all"]);
 var VALID_REGEX_MODES = /* @__PURE__ */ new Set(["full_match", "group1"]);
@@ -93,6 +104,27 @@ function clampFloat(value, min, max, fallback) {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+function clampOptionalFloat(value, min, max) {
+  if (value === null || value === void 0 || value === "") return null;
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+function normalizePlannerSampling(raw, legacyCustom) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    maxTokens: clampInt(
+      src.maxTokens ?? legacyCustom?.maxTokens,
+      64,
+      32768,
+      DEFAULT_PLANNER_SAMPLING.maxTokens
+    ),
+    temperature: src.temperature !== void 0 ? clampOptionalFloat(src.temperature, 0, 2) : legacyCustom?.temperature !== void 0 ? clampOptionalFloat(legacyCustom.temperature, 0, 2) : DEFAULT_PLANNER_SAMPLING.temperature,
+    topP: clampOptionalFloat(src.topP, 0, 1),
+    frequencyPenalty: clampOptionalFloat(src.frequencyPenalty, -2, 2),
+    presencePenalty: clampOptionalFloat(src.presencePenalty, -2, 2)
+  };
 }
 function normalizeSelectedEntries(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
@@ -165,6 +197,9 @@ function normalizeSavedProfiles(raw) {
       promptTemplates: normalizePromptTemplates(p.promptTemplates),
       plannerApiMode: typeof p.plannerApiMode === "string" && VALID_MODES.has(p.plannerApiMode) ? p.plannerApiMode : DEFAULT_GLOBAL_SETTINGS.plannerApiMode,
       connectionProfileId: typeof p.connectionProfileId === "string" ? p.connectionProfileId.trim() : "",
+      plannerPresetMode: typeof p.plannerPresetMode === "string" && VALID_PRESET_MODES.has(p.plannerPresetMode) ? p.plannerPresetMode : DEFAULT_GLOBAL_SETTINGS.plannerPresetMode,
+      plannerPresetName: typeof p.plannerPresetName === "string" && p.plannerPresetName.trim() ? p.plannerPresetName.trim() : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
+      plannerSampling: normalizePlannerSampling(p.plannerSampling),
       replyPreset: typeof p.replyPreset === "string" && p.replyPreset.trim() ? p.replyPreset.trim() : "in_use"
     });
   }
@@ -182,9 +217,12 @@ function normalizeGlobalSettings(raw) {
       apiUrl: typeof custom.apiUrl === "string" ? custom.apiUrl.trim() : "",
       apiKey: typeof custom.apiKey === "string" ? custom.apiKey : "",
       model: typeof custom.model === "string" ? custom.model.trim() : "",
-      maxTokens: clampInt(custom.maxTokens, 64, 16384, DEFAULT_GLOBAL_SETTINGS.customApi.maxTokens),
+      maxTokens: clampInt(custom.maxTokens, 64, 32768, DEFAULT_GLOBAL_SETTINGS.customApi.maxTokens),
       temperature: clampFloat(custom.temperature, 0, 2, DEFAULT_GLOBAL_SETTINGS.customApi.temperature)
     },
+    plannerPresetMode: typeof src.plannerPresetMode === "string" && VALID_PRESET_MODES.has(src.plannerPresetMode) ? src.plannerPresetMode : DEFAULT_GLOBAL_SETTINGS.plannerPresetMode,
+    plannerPresetName: typeof src.plannerPresetName === "string" && src.plannerPresetName.trim() ? src.plannerPresetName.trim() : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
+    plannerSampling: normalizePlannerSampling(src.plannerSampling, custom),
     replyPreset: typeof src.replyPreset === "string" && src.replyPreset.trim() ? src.replyPreset.trim() : "in_use",
     defaultRounds: clampInt(src.defaultRounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
     roundDelaySec: clampFloat(src.roundDelaySec, 0, 60, DEFAULT_GLOBAL_SETTINGS.roundDelaySec),
@@ -971,6 +1009,7 @@ export {
   DEFAULT_CHAT_STATE,
   DEFAULT_CONTEXT_FILTER,
   DEFAULT_GLOBAL_SETTINGS,
+  DEFAULT_PLANNER_SAMPLING,
   DEFAULT_PROMPT_TEMPLATES,
   DEFAULT_SYSTEM_TEMPLATE,
   DEFAULT_TURN_TEMPLATE,
@@ -988,6 +1027,7 @@ export {
   normalizeChatState,
   normalizeContextFilter,
   normalizeGlobalSettings,
+  normalizePlannerSampling,
   normalizePromptTemplates,
   normalizeSavedProfiles,
   normalizeSelectedEntries,

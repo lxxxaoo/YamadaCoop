@@ -4,6 +4,8 @@ import type {
   ContextRoleFilter,
   GlobalSettings,
   PlannerApiMode,
+  PlannerPresetMode,
+  PlannerSamplingSettings,
   PromptTemplateSettings,
   RegexApplyScope,
   RegexExtractMode,
@@ -56,6 +58,14 @@ export const DEFAULT_PROMPT_TEMPLATES: PromptTemplateSettings = {
   includeCharCard: true,
 };
 
+export const DEFAULT_PLANNER_SAMPLING: PlannerSamplingSettings = {
+  maxTokens: 2048,
+  temperature: 0.7,
+  topP: null,
+  frequencyPenalty: null,
+  presencePenalty: null,
+};
+
 export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   enabled: true,
   plannerApiMode: 'tavern',
@@ -67,6 +77,9 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
     maxTokens: 2048,
     temperature: 0.7,
   },
+  plannerPresetMode: 'minimal',
+  plannerPresetName: 'profile_default',
+  plannerSampling: { ...DEFAULT_PLANNER_SAMPLING },
   replyPreset: 'in_use',
   defaultRounds: 10,
   roundDelaySec: 0,
@@ -99,6 +112,7 @@ export const DEFAULT_CHAT_STATE: ChatCoopState = {
 };
 
 const VALID_MODES = new Set<string>(['tavern', 'profile', 'custom']);
+const VALID_PRESET_MODES = new Set<string>(['minimal', 'existing']);
 const VALID_ROLES = new Set<string>(['all', 'dialog', 'assistant_only']);
 const VALID_REGEX_SCOPES = new Set<string>(['assistant_only', 'all']);
 const VALID_REGEX_MODES = new Set<string>(['full_match', 'group1']);
@@ -114,6 +128,37 @@ function clampFloat(value: unknown, min: number, max: number, fallback: number):
   const n = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+
+function clampOptionalFloat(value: unknown, min: number, max: number): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+
+export function normalizePlannerSampling(
+  raw: Partial<PlannerSamplingSettings> | null | undefined,
+  legacyCustom?: Partial<GlobalSettings['customApi']>,
+): PlannerSamplingSettings {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    maxTokens: clampInt(
+      src.maxTokens ?? legacyCustom?.maxTokens,
+      64,
+      32768,
+      DEFAULT_PLANNER_SAMPLING.maxTokens,
+    ),
+    temperature:
+      src.temperature !== undefined
+        ? clampOptionalFloat(src.temperature, 0, 2)
+        : legacyCustom?.temperature !== undefined
+          ? clampOptionalFloat(legacyCustom.temperature, 0, 2)
+          : DEFAULT_PLANNER_SAMPLING.temperature,
+    topP: clampOptionalFloat(src.topP, 0, 1),
+    frequencyPenalty: clampOptionalFloat(src.frequencyPenalty, -2, 2),
+    presencePenalty: clampOptionalFloat(src.presencePenalty, -2, 2),
+  };
 }
 
 export function normalizeSelectedEntries(raw: unknown): SelectedEntriesMap {
@@ -211,6 +256,15 @@ export function normalizeSavedProfiles(raw: unknown): SavedTestProfile[] {
           ? (p.plannerApiMode as PlannerApiMode)
           : DEFAULT_GLOBAL_SETTINGS.plannerApiMode,
       connectionProfileId: typeof p.connectionProfileId === 'string' ? p.connectionProfileId.trim() : '',
+      plannerPresetMode:
+        typeof p.plannerPresetMode === 'string' && VALID_PRESET_MODES.has(p.plannerPresetMode)
+          ? (p.plannerPresetMode as PlannerPresetMode)
+          : DEFAULT_GLOBAL_SETTINGS.plannerPresetMode,
+      plannerPresetName:
+        typeof p.plannerPresetName === 'string' && p.plannerPresetName.trim()
+          ? p.plannerPresetName.trim()
+          : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
+      plannerSampling: normalizePlannerSampling(p.plannerSampling),
       replyPreset: typeof p.replyPreset === 'string' && p.replyPreset.trim() ? p.replyPreset.trim() : 'in_use',
     });
   }
@@ -233,9 +287,18 @@ export function normalizeGlobalSettings(raw: Partial<GlobalSettings> | null | un
       apiUrl: typeof custom.apiUrl === 'string' ? custom.apiUrl.trim() : '',
       apiKey: typeof custom.apiKey === 'string' ? custom.apiKey : '',
       model: typeof custom.model === 'string' ? custom.model.trim() : '',
-      maxTokens: clampInt(custom.maxTokens, 64, 16384, DEFAULT_GLOBAL_SETTINGS.customApi.maxTokens),
+      maxTokens: clampInt(custom.maxTokens, 64, 32768, DEFAULT_GLOBAL_SETTINGS.customApi.maxTokens),
       temperature: clampFloat(custom.temperature, 0, 2, DEFAULT_GLOBAL_SETTINGS.customApi.temperature),
     },
+    plannerPresetMode:
+      typeof src.plannerPresetMode === 'string' && VALID_PRESET_MODES.has(src.plannerPresetMode)
+        ? (src.plannerPresetMode as PlannerPresetMode)
+        : DEFAULT_GLOBAL_SETTINGS.plannerPresetMode,
+    plannerPresetName:
+      typeof src.plannerPresetName === 'string' && src.plannerPresetName.trim()
+        ? src.plannerPresetName.trim()
+        : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
+    plannerSampling: normalizePlannerSampling(src.plannerSampling, custom),
     replyPreset: typeof src.replyPreset === 'string' && src.replyPreset.trim()
       ? src.replyPreset.trim()
       : 'in_use',

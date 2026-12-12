@@ -409,12 +409,11 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
         throw new Error('当前酒馆未启用 Connection Manager，无法使用 Profile 模式。');
       }
       try {
-        // Detect text-completion profiles so role boundaries aren't lost; keep includePreset: false to avoid thinking-budget conflicts
         const prof = svc.getProfile?.(profileId);
         const isTextCompletion = prof?.mode === 'tc';
+        const sampling = settings.plannerSampling;
+        const useExistingPreset = settings.plannerPresetMode === 'existing';
 
-        // Resolve fallback model when a Connection Profile didn't save a model field
-        // (avoids DeepSeek/OpenAI JSON "missing field `model`" errors when includePreset is false)
         const overridePayload: Record<string, any> = {};
         if (!isTextCompletion && !prof?.model) {
           const fallbackModel = this.resolveFallbackModelForProfile(c, prof);
@@ -425,19 +424,49 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
           }
         }
 
-        const res = await svc.sendRequest(
-          profileId,
-          messages,
-          Math.max(256, settings.customApi.maxTokens || 2048),
-          {
-            stream: false,
-            signal,
-            extractData: true,
-            includePreset: false,
-            includeInstruct: isTextCompletion,
-          },
-          overridePayload,
-        );
+        if (!useExistingPreset) {
+          if (sampling.temperature !== null) overridePayload.temperature = sampling.temperature;
+          if (sampling.topP !== null) overridePayload.top_p = sampling.topP;
+          if (sampling.frequencyPenalty !== null) overridePayload.frequency_penalty = sampling.frequencyPenalty;
+          if (sampling.presencePenalty !== null) overridePayload.presence_penalty = sampling.presencePenalty;
+        }
+
+        const runSend = () =>
+          svc.sendRequest!(
+            profileId,
+            messages,
+            Math.max(256, sampling.maxTokens || 2048),
+            {
+              stream: false,
+              signal,
+              extractData: true,
+              includePreset: useExistingPreset,
+              includeInstruct: isTextCompletion,
+            },
+            overridePayload,
+          );
+
+        let res: { content?: string } | string;
+        if (
+          useExistingPreset &&
+          settings.plannerPresetName &&
+          settings.plannerPresetName !== 'profile_default'
+        ) {
+          const prevPreset = this.getCurrentPresetName();
+          const switched = prevPreset !== settings.plannerPresetName
+            ? await this.selectPreset(settings.plannerPresetName)
+            : false;
+          try {
+            res = await runSend();
+          } finally {
+            if (switched && prevPreset) {
+              await this.selectPreset(prevPreset);
+            }
+          }
+        } else {
+          res = await runSend();
+        }
+
         return typeof res === 'string' ? res : String(res?.content ?? '');
       } catch (err) {
         console.error('[YamadaCoop] Connection Profile request failed:', err, (err as any)?.cause);
@@ -455,16 +484,22 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
       if (settings.customApi.apiKey) {
         headers.Authorization = `Bearer ${settings.customApi.apiKey}`;
       }
+      const sampling = settings.plannerSampling;
+      const bodyPayload: Record<string, any> = {
+        model: settings.customApi.model,
+        messages,
+        max_tokens: sampling.maxTokens || 2048,
+        stream: false,
+      };
+      if (sampling.temperature !== null) bodyPayload.temperature = sampling.temperature;
+      if (sampling.topP !== null) bodyPayload.top_p = sampling.topP;
+      if (sampling.frequencyPenalty !== null) bodyPayload.frequency_penalty = sampling.frequencyPenalty;
+      if (sampling.presencePenalty !== null) bodyPayload.presence_penalty = sampling.presencePenalty;
+
       const resp = await fetch(url, {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          model: settings.customApi.model,
-          messages,
-          max_tokens: settings.customApi.maxTokens,
-          temperature: settings.customApi.temperature,
-          stream: false,
-        }),
+        body: JSON.stringify(bodyPayload),
         signal,
       });
       if (!resp.ok) {

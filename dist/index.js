@@ -224,6 +224,13 @@ var DEFAULT_PROMPT_TEMPLATES = {
   turnTemplate: DEFAULT_TURN_TEMPLATE,
   includeCharCard: true
 };
+var DEFAULT_PLANNER_SAMPLING = {
+  maxTokens: 2048,
+  temperature: 0.7,
+  topP: null,
+  frequencyPenalty: null,
+  presencePenalty: null
+};
 var DEFAULT_GLOBAL_SETTINGS = {
   enabled: true,
   plannerApiMode: "tavern",
@@ -235,6 +242,9 @@ var DEFAULT_GLOBAL_SETTINGS = {
     maxTokens: 2048,
     temperature: 0.7
   },
+  plannerPresetMode: "minimal",
+  plannerPresetName: "profile_default",
+  plannerSampling: { ...DEFAULT_PLANNER_SAMPLING },
   replyPreset: "in_use",
   defaultRounds: 10,
   roundDelaySec: 0,
@@ -265,6 +275,7 @@ var DEFAULT_CHAT_STATE = {
   selectedEntries: {}
 };
 var VALID_MODES = /* @__PURE__ */ new Set(["tavern", "profile", "custom"]);
+var VALID_PRESET_MODES = /* @__PURE__ */ new Set(["minimal", "existing"]);
 var VALID_ROLES = /* @__PURE__ */ new Set(["all", "dialog", "assistant_only"]);
 var VALID_REGEX_SCOPES = /* @__PURE__ */ new Set(["assistant_only", "all"]);
 var VALID_REGEX_MODES = /* @__PURE__ */ new Set(["full_match", "group1"]);
@@ -278,6 +289,27 @@ function clampFloat(value, min, max, fallback) {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+function clampOptionalFloat(value, min, max) {
+  if (value === null || value === void 0 || value === "") return null;
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(min, Math.min(max, Math.round(n * 100) / 100));
+}
+function normalizePlannerSampling(raw, legacyCustom) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    maxTokens: clampInt(
+      src.maxTokens ?? legacyCustom?.maxTokens,
+      64,
+      32768,
+      DEFAULT_PLANNER_SAMPLING.maxTokens
+    ),
+    temperature: src.temperature !== void 0 ? clampOptionalFloat(src.temperature, 0, 2) : legacyCustom?.temperature !== void 0 ? clampOptionalFloat(legacyCustom.temperature, 0, 2) : DEFAULT_PLANNER_SAMPLING.temperature,
+    topP: clampOptionalFloat(src.topP, 0, 1),
+    frequencyPenalty: clampOptionalFloat(src.frequencyPenalty, -2, 2),
+    presencePenalty: clampOptionalFloat(src.presencePenalty, -2, 2)
+  };
 }
 function normalizeSelectedEntries(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
@@ -350,6 +382,9 @@ function normalizeSavedProfiles(raw) {
       promptTemplates: normalizePromptTemplates(p.promptTemplates),
       plannerApiMode: typeof p.plannerApiMode === "string" && VALID_MODES.has(p.plannerApiMode) ? p.plannerApiMode : DEFAULT_GLOBAL_SETTINGS.plannerApiMode,
       connectionProfileId: typeof p.connectionProfileId === "string" ? p.connectionProfileId.trim() : "",
+      plannerPresetMode: typeof p.plannerPresetMode === "string" && VALID_PRESET_MODES.has(p.plannerPresetMode) ? p.plannerPresetMode : DEFAULT_GLOBAL_SETTINGS.plannerPresetMode,
+      plannerPresetName: typeof p.plannerPresetName === "string" && p.plannerPresetName.trim() ? p.plannerPresetName.trim() : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
+      plannerSampling: normalizePlannerSampling(p.plannerSampling),
       replyPreset: typeof p.replyPreset === "string" && p.replyPreset.trim() ? p.replyPreset.trim() : "in_use"
     });
   }
@@ -367,9 +402,12 @@ function normalizeGlobalSettings(raw) {
       apiUrl: typeof custom.apiUrl === "string" ? custom.apiUrl.trim() : "",
       apiKey: typeof custom.apiKey === "string" ? custom.apiKey : "",
       model: typeof custom.model === "string" ? custom.model.trim() : "",
-      maxTokens: clampInt(custom.maxTokens, 64, 16384, DEFAULT_GLOBAL_SETTINGS.customApi.maxTokens),
+      maxTokens: clampInt(custom.maxTokens, 64, 32768, DEFAULT_GLOBAL_SETTINGS.customApi.maxTokens),
       temperature: clampFloat(custom.temperature, 0, 2, DEFAULT_GLOBAL_SETTINGS.customApi.temperature)
     },
+    plannerPresetMode: typeof src.plannerPresetMode === "string" && VALID_PRESET_MODES.has(src.plannerPresetMode) ? src.plannerPresetMode : DEFAULT_GLOBAL_SETTINGS.plannerPresetMode,
+    plannerPresetName: typeof src.plannerPresetName === "string" && src.plannerPresetName.trim() ? src.plannerPresetName.trim() : DEFAULT_GLOBAL_SETTINGS.plannerPresetName,
+    plannerSampling: normalizePlannerSampling(src.plannerSampling, custom),
     replyPreset: typeof src.replyPreset === "string" && src.replyPreset.trim() ? src.replyPreset.trim() : "in_use",
     defaultRounds: clampInt(src.defaultRounds, 1, 500, DEFAULT_GLOBAL_SETTINGS.defaultRounds),
     roundDelaySec: clampFloat(src.roundDelaySec, 0, 60, DEFAULT_GLOBAL_SETTINGS.roundDelaySec),
@@ -1244,6 +1282,8 @@ var SillyTavernHostAdapter = class {
       try {
         const prof = svc.getProfile?.(profileId);
         const isTextCompletion = prof?.mode === "tc";
+        const sampling = settings.plannerSampling;
+        const useExistingPreset = settings.plannerPresetMode === "existing";
         const overridePayload = {};
         if (!isTextCompletion && !prof?.model) {
           const fallbackModel = this.resolveFallbackModelForProfile(c, prof);
@@ -1253,19 +1293,39 @@ var SillyTavernHostAdapter = class {
             throw new Error("\u8BE5 Connection Profile \u672A\u914D\u7F6E\u6A21\u578B\uFF0C\u8BF7\u5728\u9152\u9986 Connection Manager \u4E2D\u4E3A\u8BE5 Profile \u9009\u62E9\u4E00\u4E2A\u6A21\u578B\u3002");
           }
         }
-        const res = await svc.sendRequest(
+        if (!useExistingPreset) {
+          if (sampling.temperature !== null) overridePayload.temperature = sampling.temperature;
+          if (sampling.topP !== null) overridePayload.top_p = sampling.topP;
+          if (sampling.frequencyPenalty !== null) overridePayload.frequency_penalty = sampling.frequencyPenalty;
+          if (sampling.presencePenalty !== null) overridePayload.presence_penalty = sampling.presencePenalty;
+        }
+        const runSend = () => svc.sendRequest(
           profileId,
           messages,
-          Math.max(256, settings.customApi.maxTokens || 2048),
+          Math.max(256, sampling.maxTokens || 2048),
           {
             stream: false,
             signal,
             extractData: true,
-            includePreset: false,
+            includePreset: useExistingPreset,
             includeInstruct: isTextCompletion
           },
           overridePayload
         );
+        let res;
+        if (useExistingPreset && settings.plannerPresetName && settings.plannerPresetName !== "profile_default") {
+          const prevPreset = this.getCurrentPresetName();
+          const switched = prevPreset !== settings.plannerPresetName ? await this.selectPreset(settings.plannerPresetName) : false;
+          try {
+            res = await runSend();
+          } finally {
+            if (switched && prevPreset) {
+              await this.selectPreset(prevPreset);
+            }
+          }
+        } else {
+          res = await runSend();
+        }
         return typeof res === "string" ? res : String(res?.content ?? "");
       } catch (err) {
         console.error("[YamadaCoop] Connection Profile request failed:", err, err?.cause);
@@ -1280,16 +1340,21 @@ var SillyTavernHostAdapter = class {
       if (settings.customApi.apiKey) {
         headers.Authorization = `Bearer ${settings.customApi.apiKey}`;
       }
+      const sampling = settings.plannerSampling;
+      const bodyPayload = {
+        model: settings.customApi.model,
+        messages,
+        max_tokens: sampling.maxTokens || 2048,
+        stream: false
+      };
+      if (sampling.temperature !== null) bodyPayload.temperature = sampling.temperature;
+      if (sampling.topP !== null) bodyPayload.top_p = sampling.topP;
+      if (sampling.frequencyPenalty !== null) bodyPayload.frequency_penalty = sampling.frequencyPenalty;
+      if (sampling.presencePenalty !== null) bodyPayload.presence_penalty = sampling.presencePenalty;
       const resp = await fetch(url, {
         method: "POST",
         headers,
-        body: JSON.stringify({
-          model: settings.customApi.model,
-          messages,
-          max_tokens: settings.customApi.maxTokens,
-          temperature: settings.customApi.temperature,
-          stream: false
-        }),
+        body: JSON.stringify(bodyPayload),
         signal
       });
       if (!resp.ok) {
@@ -1666,12 +1731,18 @@ var YamadaCoopUI = class {
   profileWrap;
   profileSelect;
   customApiWrap;
-  maxTokensWrap;
+  plannerPresetModeSelect;
+  plannerMinimalWrap;
+  plannerExistingWrap;
+  plannerPresetSelect;
   apiUrlInput;
   apiKeyInput;
   apiModelInput;
   apiMaxTokensInput;
   apiTempInput;
+  apiTopPInput;
+  apiFreqPenInput;
+  apiPresPenInput;
   testApiBtn;
   testApiResult;
   presetSelect;
@@ -1847,7 +1918,7 @@ var YamadaCoopUI = class {
     const wrapper = el("div", { id: ST_SETTINGS_ID, class: "inline-drawer" });
     const header = el("div", { class: "inline-drawer-toggle inline-drawer-header" });
     header.append(
-      el("b", void 0, "YamadaCoop v0.6.2 \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
+      el("b", void 0, "YamadaCoop v0.6.3 \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
       el("div", { class: "inline-drawer-icon fa-solid fa-circle-chevron-down down" })
     );
     const drawerContent = el("div", { class: "inline-drawer-content" });
@@ -1916,15 +1987,7 @@ var YamadaCoopUI = class {
     this.apiUrlInput = el("input", { class: "yc-input", type: "url", placeholder: "https://api.openai.com/v1" });
     this.apiKeyInput = el("input", { class: "yc-input", type: "password", placeholder: "sk-...", autocomplete: "off" });
     this.apiModelInput = el("input", { class: "yc-input", type: "text", placeholder: "gpt-4o-mini / deepseek-chat" });
-    this.apiMaxTokensInput = el("input", { class: "yc-input", type: "number", min: "64", max: "16384", step: "128" });
-    this.apiTempInput = el("input", { class: "yc-input", type: "number", min: "0", max: "2", step: "0.1" });
-    for (const inp of [
-      this.apiUrlInput,
-      this.apiKeyInput,
-      this.apiModelInput,
-      this.apiMaxTokensInput,
-      this.apiTempInput
-    ]) {
+    for (const inp of [this.apiUrlInput, this.apiKeyInput, this.apiModelInput]) {
       inp.addEventListener("change", () => this.saveGlobalFromForm());
     }
     const urlField = el("label", { class: "yc-field" });
@@ -1933,13 +1996,55 @@ var YamadaCoopUI = class {
     keyField.append(el("span", { class: "yc-label" }, "API Key"), this.apiKeyInput);
     const modelField = el("label", { class: "yc-field" });
     modelField.append(el("span", { class: "yc-label" }, "\u6A21\u578B\u540D\u79F0"), this.apiModelInput);
-    const tempField = el("label", { class: "yc-field" });
-    tempField.append(el("span", { class: "yc-label" }, "Temperature"), this.apiTempInput);
-    this.customApiWrap.append(urlField, keyField, modelField, tempField);
+    this.customApiWrap.append(urlField, keyField, modelField);
     secApi.append(this.customApiWrap);
-    this.maxTokensWrap = el("label", { class: "yc-field yc-hidden" });
-    this.maxTokensWrap.append(el("span", { class: "yc-label" }, "Max Tokens\uFF08\u5EFA\u8BAE\u63A8\u7406\u6A21\u578B \u2265 2048\uFF09"), this.apiMaxTokensInput);
-    secApi.append(this.maxTokensWrap);
+    const pPresetModeField = el("label", { class: "yc-field" });
+    pPresetModeField.append(el("span", { class: "yc-label" }, "\u6D4B\u8BD5 AI \u9884\u8BBE\uFF08\u72EC\u7ACB\u4E8E\u89D2\u8272\u56DE\u590D\uFF0C\u9ED8\u8BA4\u6781\u7B80\u7A7A\u767D\uFF09"));
+    this.plannerPresetModeSelect = el("select", { class: "yc-select" });
+    this.plannerPresetModeSelect.append(
+      el("option", { value: "minimal" }, "\u7A7A\u767D\u6781\u7B80\u9884\u8BBE\uFF08\u4EC5\u53D1 Prompt + \u53EF\u7F16\u8F91\u91C7\u6837\u53C2\u6570\uFF0C\u63A8\u8350\uFF09"),
+      el("option", { value: "existing" }, "\u590D\u7528\u9152\u9986\u5DF2\u6709\u9884\u8BBE")
+    );
+    this.plannerPresetModeSelect.addEventListener("change", () => this.saveGlobalFromForm());
+    pPresetModeField.append(this.plannerPresetModeSelect);
+    secApi.append(pPresetModeField);
+    this.plannerMinimalWrap = el("div", { class: "yc-field", style: "gap:6px;" });
+    this.apiMaxTokensInput = el("input", { class: "yc-input", type: "number", min: "64", max: "32768", step: "128" });
+    this.apiTempInput = el("input", { class: "yc-input", type: "number", min: "0", max: "2", step: "0.1", placeholder: "\u7559\u7A7A\u4E0D\u4F20" });
+    this.apiTopPInput = el("input", { class: "yc-input", type: "number", min: "0", max: "1", step: "0.05", placeholder: "\u7559\u7A7A\u4E0D\u4F20" });
+    this.apiFreqPenInput = el("input", { class: "yc-input", type: "number", min: "-2", max: "2", step: "0.1", placeholder: "\u7559\u7A7A\u4E0D\u4F20" });
+    this.apiPresPenInput = el("input", { class: "yc-input", type: "number", min: "-2", max: "2", step: "0.1", placeholder: "\u7559\u7A7A\u4E0D\u4F20" });
+    for (const inp of [
+      this.apiMaxTokensInput,
+      this.apiTempInput,
+      this.apiTopPInput,
+      this.apiFreqPenInput,
+      this.apiPresPenInput
+    ]) {
+      inp.addEventListener("change", () => this.saveGlobalFromForm());
+    }
+    const row1 = el("div", { class: "yc-grid-2" });
+    const fTok = el("label", { class: "yc-field" });
+    fTok.append(el("span", { class: "yc-label" }, "Max Tokens"), this.apiMaxTokensInput);
+    const fTemp = el("label", { class: "yc-field" });
+    fTemp.append(el("span", { class: "yc-label" }, "Temperature"), this.apiTempInput);
+    row1.append(fTok, fTemp);
+    const row2 = el("div", { class: "yc-grid-2" });
+    const fTopP = el("label", { class: "yc-field" });
+    fTopP.append(el("span", { class: "yc-label" }, "Top P"), this.apiTopPInput);
+    const fFreq = el("label", { class: "yc-field" });
+    fFreq.append(el("span", { class: "yc-label" }, "Frequency Penalty"), this.apiFreqPenInput);
+    row2.append(fTopP, fFreq);
+    const fPres = el("label", { class: "yc-field" });
+    fPres.append(el("span", { class: "yc-label" }, "Presence Penalty\uFF08\u53EF\u9009\uFF0C\u7559\u7A7A\u5747\u4F7F\u7528\u63A5\u53E3\u9ED8\u8BA4\uFF09"), this.apiPresPenInput);
+    this.plannerMinimalWrap.append(row1, row2, fPres);
+    secApi.append(this.plannerMinimalWrap);
+    this.plannerExistingWrap = el("label", { class: "yc-field yc-hidden" });
+    this.plannerExistingWrap.append(el("span", { class: "yc-label" }, "\u9009\u62E9\u5DF2\u6709\u9884\u8BBE"));
+    this.plannerPresetSelect = el("select", { class: "yc-select" });
+    this.plannerPresetSelect.addEventListener("change", () => this.saveGlobalFromForm());
+    this.plannerExistingWrap.append(this.plannerPresetSelect);
+    secApi.append(this.plannerExistingWrap);
     const testRow = el("div", { class: "yc-field", style: "gap:4px;" });
     const testBtnRow = el("div", { class: "yc-row-gap" });
     this.testApiBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6D4B\u8BD5\u5F53\u524D\u8FDE\u63A5");
@@ -2445,6 +2550,13 @@ var YamadaCoopUI = class {
         this.presetSelect.append(el("option", { value: name }, name));
       }
     }
+    if (this.plannerPresetSelect) {
+      this.plannerPresetSelect.innerHTML = "";
+      this.plannerPresetSelect.append(el("option", { value: "profile_default" }, "\u4F7F\u7528 Profile \u7ED1\u5B9A\u9884\u8BBE"));
+      for (const name of this.presetNames) {
+        this.plannerPresetSelect.append(el("option", { value: name }, name));
+      }
+    }
   }
   async refreshWorldbookCatalogAndSelection(forceReload = false) {
     this.worldbookNames = this.host.getWorldbookNames();
@@ -2514,8 +2626,13 @@ var YamadaCoopUI = class {
       this.apiUrlInput.value = g.customApi.apiUrl;
       this.apiKeyInput.value = g.customApi.apiKey;
       this.apiModelInput.value = g.customApi.model;
-      this.apiMaxTokensInput.value = String(g.customApi.maxTokens);
-      this.apiTempInput.value = String(g.customApi.temperature);
+      this.plannerPresetModeSelect.value = g.plannerPresetMode;
+      this.plannerPresetSelect.value = g.plannerPresetName === "profile_default" || this.presetNames.includes(g.plannerPresetName) ? g.plannerPresetName : "profile_default";
+      this.apiMaxTokensInput.value = String(g.plannerSampling.maxTokens);
+      this.apiTempInput.value = g.plannerSampling.temperature !== null ? String(g.plannerSampling.temperature) : "";
+      this.apiTopPInput.value = g.plannerSampling.topP !== null ? String(g.plannerSampling.topP) : "";
+      this.apiFreqPenInput.value = g.plannerSampling.frequencyPenalty !== null ? String(g.plannerSampling.frequencyPenalty) : "";
+      this.apiPresPenInput.value = g.plannerSampling.presencePenalty !== null ? String(g.plannerSampling.presencePenalty) : "";
       this.presetSelect.value = this.presetNames.includes(g.replyPreset) ? g.replyPreset : "in_use";
       this.roundDelayInput.value = String(g.roundDelaySec);
       this.waitForMvuCheck.checked = g.waitForMvu;
@@ -2533,7 +2650,9 @@ var YamadaCoopUI = class {
   toggleApiModeSections(mode) {
     this.profileWrap?.classList.toggle("yc-hidden", mode !== "profile");
     this.customApiWrap?.classList.toggle("yc-hidden", mode !== "custom");
-    this.maxTokensWrap?.classList.toggle("yc-hidden", mode === "tavern");
+    const pMode = this.plannerPresetModeSelect?.value || this.globalSettings.plannerPresetMode;
+    this.plannerMinimalWrap?.classList.toggle("yc-hidden", mode === "tavern" || pMode !== "minimal");
+    this.plannerExistingWrap?.classList.toggle("yc-hidden", mode === "tavern" || pMode !== "existing");
   }
   saveGlobalFromForm() {
     const next = {
@@ -2557,14 +2676,24 @@ var YamadaCoopUI = class {
       }
     };
     if (this.apiModeSelect) {
+      const parseOpt = (v) => v.trim() === "" ? null : Number(v);
       next.plannerApiMode = this.apiModeSelect.value;
       next.connectionProfileId = this.profileSelect.value;
+      next.plannerPresetMode = this.plannerPresetModeSelect.value;
+      next.plannerPresetName = this.plannerPresetSelect.value || "profile_default";
+      next.plannerSampling = {
+        maxTokens: Number(this.apiMaxTokensInput.value) || 2048,
+        temperature: parseOpt(this.apiTempInput.value),
+        topP: parseOpt(this.apiTopPInput.value),
+        frequencyPenalty: parseOpt(this.apiFreqPenInput.value),
+        presencePenalty: parseOpt(this.apiPresPenInput.value)
+      };
       next.customApi = {
         apiUrl: this.apiUrlInput.value.trim(),
         apiKey: this.apiKeyInput.value,
         model: this.apiModelInput.value.trim(),
-        maxTokens: Number(this.apiMaxTokensInput.value) || 1024,
-        temperature: Number(this.apiTempInput.value)
+        maxTokens: next.plannerSampling.maxTokens,
+        temperature: next.plannerSampling.temperature ?? 0.7
       };
       next.replyPreset = this.presetSelect.value || "in_use";
       next.roundDelaySec = Number(this.roundDelayInput.value) || 0;
@@ -2925,6 +3054,9 @@ ${m.content}`);
       promptTemplates: { ...this.globalSettings.promptTemplates },
       plannerApiMode: this.globalSettings.plannerApiMode,
       connectionProfileId: this.globalSettings.connectionProfileId,
+      plannerPresetMode: this.globalSettings.plannerPresetMode,
+      plannerPresetName: this.globalSettings.plannerPresetName,
+      plannerSampling: { ...this.globalSettings.plannerSampling },
       replyPreset: this.globalSettings.replyPreset
     };
     const nextProfiles = existing ? this.globalSettings.savedProfiles.map((p) => p.id === id ? snapshot : p) : [...this.globalSettings.savedProfiles, snapshot];
@@ -2951,6 +3083,9 @@ ${m.content}`);
       promptTemplates: { ...profile.promptTemplates },
       plannerApiMode: profile.plannerApiMode,
       connectionProfileId: profile.connectionProfileId,
+      plannerPresetMode: profile.plannerPresetMode,
+      plannerPresetName: profile.plannerPresetName,
+      plannerSampling: { ...profile.plannerSampling },
       replyPreset: profile.replyPreset
     });
     this.chatState = this.host.writeChatState({

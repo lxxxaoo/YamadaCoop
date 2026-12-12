@@ -14,6 +14,7 @@ import type {
   ContextRoleFilter,
   GlobalSettings,
   PlannerApiMode,
+  PlannerPresetMode,
   RegexExtractMode,
   RegexNoMatchBehavior,
   RunnerSnapshot,
@@ -135,12 +136,18 @@ export class YamadaCoopUI {
   private profileWrap!: HTMLElement;
   private profileSelect!: HTMLSelectElement;
   private customApiWrap!: HTMLElement;
-  private maxTokensWrap!: HTMLElement;
+  private plannerPresetModeSelect!: HTMLSelectElement;
+  private plannerMinimalWrap!: HTMLElement;
+  private plannerExistingWrap!: HTMLElement;
+  private plannerPresetSelect!: HTMLSelectElement;
   private apiUrlInput!: HTMLInputElement;
   private apiKeyInput!: HTMLInputElement;
   private apiModelInput!: HTMLInputElement;
   private apiMaxTokensInput!: HTMLInputElement;
   private apiTempInput!: HTMLInputElement;
+  private apiTopPInput!: HTMLInputElement;
+  private apiFreqPenInput!: HTMLInputElement;
+  private apiPresPenInput!: HTMLInputElement;
   private testApiBtn!: HTMLButtonElement;
   private testApiResult!: HTMLElement;
   private presetSelect!: HTMLSelectElement;
@@ -353,7 +360,7 @@ export class YamadaCoopUI {
     const wrapper = el('div', { id: ST_SETTINGS_ID, class: 'inline-drawer' });
     const header = el('div', { class: 'inline-drawer-toggle inline-drawer-header' });
     header.append(
-      el('b', undefined, 'YamadaCoop v0.6.2 · AI 自动化测试 / 陪玩'),
+      el('b', undefined, 'YamadaCoop v0.6.3 · AI 自动化测试 / 陪玩'),
       el('div', { class: 'inline-drawer-icon fa-solid fa-circle-chevron-down down' }),
     );
 
@@ -435,16 +442,8 @@ export class YamadaCoopUI {
     this.apiUrlInput = el('input', { class: 'yc-input', type: 'url', placeholder: 'https://api.openai.com/v1' });
     this.apiKeyInput = el('input', { class: 'yc-input', type: 'password', placeholder: 'sk-...', autocomplete: 'off' });
     this.apiModelInput = el('input', { class: 'yc-input', type: 'text', placeholder: 'gpt-4o-mini / deepseek-chat' });
-    this.apiMaxTokensInput = el('input', { class: 'yc-input', type: 'number', min: '64', max: '16384', step: '128' });
-    this.apiTempInput = el('input', { class: 'yc-input', type: 'number', min: '0', max: '2', step: '0.1' });
 
-    for (const inp of [
-      this.apiUrlInput,
-      this.apiKeyInput,
-      this.apiModelInput,
-      this.apiMaxTokensInput,
-      this.apiTempInput,
-    ]) {
+    for (const inp of [this.apiUrlInput, this.apiKeyInput, this.apiModelInput]) {
       inp.addEventListener('change', () => this.saveGlobalFromForm());
     }
 
@@ -454,15 +453,63 @@ export class YamadaCoopUI {
     keyField.append(el('span', { class: 'yc-label' }, 'API Key'), this.apiKeyInput);
     const modelField = el('label', { class: 'yc-field' });
     modelField.append(el('span', { class: 'yc-label' }, '模型名称'), this.apiModelInput);
-    const tempField = el('label', { class: 'yc-field' });
-    tempField.append(el('span', { class: 'yc-label' }, 'Temperature'), this.apiTempInput);
-    this.customApiWrap.append(urlField, keyField, modelField, tempField);
+    this.customApiWrap.append(urlField, keyField, modelField);
     secApi.append(this.customApiWrap);
 
-    // Shared Max Tokens (visible for BOTH Connection Profile and Custom API)
-    this.maxTokensWrap = el('label', { class: 'yc-field yc-hidden' });
-    this.maxTokensWrap.append(el('span', { class: 'yc-label' }, 'Max Tokens（建议推理模型 ≥ 2048）'), this.apiMaxTokensInput);
-    secApi.append(this.maxTokensWrap);
+    // Planner preset mode: Minimal blank editable preset vs Reuse existing ST preset
+    const pPresetModeField = el('label', { class: 'yc-field' });
+    pPresetModeField.append(el('span', { class: 'yc-label' }, '测试 AI 预设（独立于角色回复，默认极简空白）'));
+    this.plannerPresetModeSelect = el('select', { class: 'yc-select' });
+    this.plannerPresetModeSelect.append(
+      el('option', { value: 'minimal' }, '空白极简预设（仅发 Prompt + 可编辑采样参数，推荐）'),
+      el('option', { value: 'existing' }, '复用酒馆已有预设'),
+    );
+    this.plannerPresetModeSelect.addEventListener('change', () => this.saveGlobalFromForm());
+    pPresetModeField.append(this.plannerPresetModeSelect);
+    secApi.append(pPresetModeField);
+
+    // Minimal editable sampling params (leave blank to omit / use API default)
+    this.plannerMinimalWrap = el('div', { class: 'yc-field', style: 'gap:6px;' });
+    this.apiMaxTokensInput = el('input', { class: 'yc-input', type: 'number', min: '64', max: '32768', step: '128' });
+    this.apiTempInput = el('input', { class: 'yc-input', type: 'number', min: '0', max: '2', step: '0.1', placeholder: '留空不传' });
+    this.apiTopPInput = el('input', { class: 'yc-input', type: 'number', min: '0', max: '1', step: '0.05', placeholder: '留空不传' });
+    this.apiFreqPenInput = el('input', { class: 'yc-input', type: 'number', min: '-2', max: '2', step: '0.1', placeholder: '留空不传' });
+    this.apiPresPenInput = el('input', { class: 'yc-input', type: 'number', min: '-2', max: '2', step: '0.1', placeholder: '留空不传' });
+    for (const inp of [
+      this.apiMaxTokensInput,
+      this.apiTempInput,
+      this.apiTopPInput,
+      this.apiFreqPenInput,
+      this.apiPresPenInput,
+    ]) {
+      inp.addEventListener('change', () => this.saveGlobalFromForm());
+    }
+    const row1 = el('div', { class: 'yc-grid-2' });
+    const fTok = el('label', { class: 'yc-field' });
+    fTok.append(el('span', { class: 'yc-label' }, 'Max Tokens'), this.apiMaxTokensInput);
+    const fTemp = el('label', { class: 'yc-field' });
+    fTemp.append(el('span', { class: 'yc-label' }, 'Temperature'), this.apiTempInput);
+    row1.append(fTok, fTemp);
+
+    const row2 = el('div', { class: 'yc-grid-2' });
+    const fTopP = el('label', { class: 'yc-field' });
+    fTopP.append(el('span', { class: 'yc-label' }, 'Top P'), this.apiTopPInput);
+    const fFreq = el('label', { class: 'yc-field' });
+    fFreq.append(el('span', { class: 'yc-label' }, 'Frequency Penalty'), this.apiFreqPenInput);
+    row2.append(fTopP, fFreq);
+
+    const fPres = el('label', { class: 'yc-field' });
+    fPres.append(el('span', { class: 'yc-label' }, 'Presence Penalty（可选，留空均使用接口默认）'), this.apiPresPenInput);
+    this.plannerMinimalWrap.append(row1, row2, fPres);
+    secApi.append(this.plannerMinimalWrap);
+
+    // Existing ST preset selector (when plannerPresetMode === 'existing')
+    this.plannerExistingWrap = el('label', { class: 'yc-field yc-hidden' });
+    this.plannerExistingWrap.append(el('span', { class: 'yc-label' }, '选择已有预设'));
+    this.plannerPresetSelect = el('select', { class: 'yc-select' });
+    this.plannerPresetSelect.addEventListener('change', () => this.saveGlobalFromForm());
+    this.plannerExistingWrap.append(this.plannerPresetSelect);
+    secApi.append(this.plannerExistingWrap);
 
     const testRow = el('div', { class: 'yc-field', style: 'gap:4px;' });
     const testBtnRow = el('div', { class: 'yc-row-gap' });
@@ -1052,6 +1099,14 @@ export class YamadaCoopUI {
         this.presetSelect.append(el('option', { value: name }, name));
       }
     }
+
+    if (this.plannerPresetSelect) {
+      this.plannerPresetSelect.innerHTML = '';
+      this.plannerPresetSelect.append(el('option', { value: 'profile_default' }, '使用 Profile 绑定预设'));
+      for (const name of this.presetNames) {
+        this.plannerPresetSelect.append(el('option', { value: name }, name));
+      }
+    }
   }
 
   private async refreshWorldbookCatalogAndSelection(forceReload = false): Promise<void> {
@@ -1137,8 +1192,16 @@ export class YamadaCoopUI {
       this.apiUrlInput.value = g.customApi.apiUrl;
       this.apiKeyInput.value = g.customApi.apiKey;
       this.apiModelInput.value = g.customApi.model;
-      this.apiMaxTokensInput.value = String(g.customApi.maxTokens);
-      this.apiTempInput.value = String(g.customApi.temperature);
+      this.plannerPresetModeSelect.value = g.plannerPresetMode;
+      this.plannerPresetSelect.value =
+        g.plannerPresetName === 'profile_default' || this.presetNames.includes(g.plannerPresetName)
+          ? g.plannerPresetName
+          : 'profile_default';
+      this.apiMaxTokensInput.value = String(g.plannerSampling.maxTokens);
+      this.apiTempInput.value = g.plannerSampling.temperature !== null ? String(g.plannerSampling.temperature) : '';
+      this.apiTopPInput.value = g.plannerSampling.topP !== null ? String(g.plannerSampling.topP) : '';
+      this.apiFreqPenInput.value = g.plannerSampling.frequencyPenalty !== null ? String(g.plannerSampling.frequencyPenalty) : '';
+      this.apiPresPenInput.value = g.plannerSampling.presencePenalty !== null ? String(g.plannerSampling.presencePenalty) : '';
       this.presetSelect.value = this.presetNames.includes(g.replyPreset) ? g.replyPreset : 'in_use';
       this.roundDelayInput.value = String(g.roundDelaySec);
       this.waitForMvuCheck.checked = g.waitForMvu;
@@ -1159,7 +1222,9 @@ export class YamadaCoopUI {
   private toggleApiModeSections(mode: PlannerApiMode): void {
     this.profileWrap?.classList.toggle('yc-hidden', mode !== 'profile');
     this.customApiWrap?.classList.toggle('yc-hidden', mode !== 'custom');
-    this.maxTokensWrap?.classList.toggle('yc-hidden', mode === 'tavern');
+    const pMode = (this.plannerPresetModeSelect?.value || this.globalSettings.plannerPresetMode) as PlannerPresetMode;
+    this.plannerMinimalWrap?.classList.toggle('yc-hidden', mode === 'tavern' || pMode !== 'minimal');
+    this.plannerExistingWrap?.classList.toggle('yc-hidden', mode === 'tavern' || pMode !== 'existing');
   }
 
   private saveGlobalFromForm(): void {
@@ -1185,14 +1250,24 @@ export class YamadaCoopUI {
     };
 
     if (this.apiModeSelect) {
+      const parseOpt = (v: string): number | null => (v.trim() === '' ? null : Number(v));
       next.plannerApiMode = this.apiModeSelect.value as PlannerApiMode;
       next.connectionProfileId = this.profileSelect.value;
+      next.plannerPresetMode = this.plannerPresetModeSelect.value as PlannerPresetMode;
+      next.plannerPresetName = this.plannerPresetSelect.value || 'profile_default';
+      next.plannerSampling = {
+        maxTokens: Number(this.apiMaxTokensInput.value) || 2048,
+        temperature: parseOpt(this.apiTempInput.value),
+        topP: parseOpt(this.apiTopPInput.value),
+        frequencyPenalty: parseOpt(this.apiFreqPenInput.value),
+        presencePenalty: parseOpt(this.apiPresPenInput.value),
+      };
       next.customApi = {
         apiUrl: this.apiUrlInput.value.trim(),
         apiKey: this.apiKeyInput.value,
         model: this.apiModelInput.value.trim(),
-        maxTokens: Number(this.apiMaxTokensInput.value) || 1024,
-        temperature: Number(this.apiTempInput.value),
+        maxTokens: next.plannerSampling.maxTokens,
+        temperature: next.plannerSampling.temperature ?? 0.7,
       };
       next.replyPreset = this.presetSelect.value || 'in_use';
       next.roundDelaySec = Number(this.roundDelayInput.value) || 0;
@@ -1612,6 +1687,9 @@ export class YamadaCoopUI {
       promptTemplates: { ...this.globalSettings.promptTemplates },
       plannerApiMode: this.globalSettings.plannerApiMode,
       connectionProfileId: this.globalSettings.connectionProfileId,
+      plannerPresetMode: this.globalSettings.plannerPresetMode,
+      plannerPresetName: this.globalSettings.plannerPresetName,
+      plannerSampling: { ...this.globalSettings.plannerSampling },
       replyPreset: this.globalSettings.replyPreset,
     };
 
@@ -1644,6 +1722,9 @@ export class YamadaCoopUI {
       promptTemplates: { ...profile.promptTemplates },
       plannerApiMode: profile.plannerApiMode,
       connectionProfileId: profile.connectionProfileId,
+      plannerPresetMode: profile.plannerPresetMode,
+      plannerPresetName: profile.plannerPresetName,
+      plannerSampling: { ...profile.plannerSampling },
       replyPreset: profile.replyPreset,
     });
 

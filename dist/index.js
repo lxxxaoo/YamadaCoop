@@ -1333,7 +1333,7 @@ var YamadaCoopUI = class {
   launcher = null;
   panel = null;
   isOpen = false;
-  activeTab = "task";
+  activeConfigTab = "api";
   previewExtracted = false;
   worldbookNames = [];
   activeBookName = "";
@@ -1343,16 +1343,9 @@ var YamadaCoopUI = class {
   globalSettings;
   chatState;
   unsubscribers = [];
-  // Header & tabs
+  // Floating Task Runner refs
   subtitleEl;
   badgeEl;
-  tabTaskBtn;
-  tabContextBtn;
-  tabApiBtn;
-  paneTask;
-  paneContext;
-  paneApi;
-  // Task tab refs
   historyEl;
   previewModeBtn;
   taskInput;
@@ -1367,7 +1360,33 @@ var YamadaCoopUI = class {
   dryRunStatsEl;
   dryRunListEl;
   lastDryRunText = "";
-  // Context tab refs
+  // Native ST Extensions Config refs
+  cfgTabApiBtn;
+  cfgTabContextBtn;
+  cfgTabPromptBtn;
+  cfgPaneApi;
+  cfgPaneContext;
+  cfgPanePrompt;
+  cfgStatusHint;
+  // API & Runtime config refs
+  apiModeSelect;
+  profileWrap;
+  profileSelect;
+  customApiWrap;
+  apiUrlInput;
+  apiKeyInput;
+  apiModelInput;
+  apiMaxTokensInput;
+  apiTempInput;
+  testApiBtn;
+  testApiResult;
+  presetSelect;
+  roundDelayInput;
+  waitForMvuCheck;
+  mvuTimeoutInput;
+  maxRetriesInput;
+  showBallCheck;
+  // Context & Worldbook config refs
   historyWindowInput;
   roleFilterSelect;
   maxCharsInput;
@@ -1388,35 +1407,18 @@ var YamadaCoopUI = class {
   variablePathsInput;
   variableStopInput;
   stallLimitInput;
-  // API & Prompt tab refs
-  apiModeSelect;
-  profileWrap;
-  profileSelect;
-  customApiWrap;
-  apiUrlInput;
-  apiKeyInput;
-  apiModelInput;
-  apiMaxTokensInput;
-  apiTempInput;
-  testApiBtn;
-  testApiResult;
-  presetSelect;
-  roundDelayInput;
-  waitForMvuCheck;
-  mvuTimeoutInput;
-  maxRetriesInput;
+  // Prompt config refs
   includeCharCardCheck;
   systemPromptInput;
   turnPromptInput;
   defaultTaskInput;
-  showBallCheck;
   mount() {
     this.unmount();
     const root = el("div", { id: ROOT_ID });
     const launcher = el("button", {
       id: "yc-launcher",
       type: "button",
-      "aria-label": "\u6253\u5F00 YamadaCoop \u9762\u677F",
+      "aria-label": "\u6253\u5F00 YamadaCoop \u4EFB\u52A1\u9762\u677F",
       "data-busy": "false"
     });
     launcher.append(el("span", { class: "yc-dot" }), el("span", void 0, "YamadaCoop"));
@@ -1424,9 +1426,9 @@ var YamadaCoopUI = class {
       id: "yc-panel",
       class: "yc-hidden",
       role: "dialog",
-      "aria-label": "YamadaCoop \u81EA\u52A8\u5316\u966A\u73A9\u4E0E\u6D4B\u8BD5\u9762\u677F"
+      "aria-label": "YamadaCoop \u81EA\u52A8\u5316\u4EFB\u52A1\u9762\u677F"
     });
-    panel.append(this.buildHeader(), this.buildTabs(), this.buildBody(), this.buildDryRunOverlay());
+    panel.append(this.buildRunnerHeader(), this.buildRunnerBody(), this.buildDryRunOverlay());
     root.append(launcher, panel);
     document.body.append(root);
     this.root = root;
@@ -1440,6 +1442,7 @@ var YamadaCoopUI = class {
     };
     window.addEventListener("keydown", onKeyDown);
     this.unsubscribers.push(() => window.removeEventListener("keydown", onKeyDown));
+    this.mountSTExtensionsConfig();
     this.unsubscribers.push(this.runner.subscribe((snap) => this.applyRunnerSnapshot(snap)));
     this.unsubscribers.push(
       this.host.onHostEvent("CHAT_CHANGED", () => {
@@ -1454,6 +1457,7 @@ var YamadaCoopUI = class {
     this.unsubscribers.push(
       this.host.onHostEvent("MESSAGE_RECEIVED", () => {
         if (this.isOpen) this.refreshChatView();
+        this.updateRegexPreview();
       })
     );
     this.unsubscribers.push(
@@ -1461,11 +1465,12 @@ var YamadaCoopUI = class {
         if (this.isOpen) this.refreshChatView();
       })
     );
-    this.mountSTExtensionsEntry();
     this.applyLauncherVisibility();
-    this.syncSettingsToForm();
     this.refreshHostCatalogs();
+    this.syncSettingsToForm();
     this.refreshChatView();
+    this.updateRegexPreview();
+    void this.ensureActiveBookLoaded();
   }
   unmount() {
     for (const off of this.unsubscribers) {
@@ -1481,18 +1486,13 @@ var YamadaCoopUI = class {
     this.launcher = null;
     this.panel = null;
   }
-  open(tab) {
-    if (tab) this.switchTab(tab);
+  open() {
     this.isOpen = true;
     this.panel?.classList.remove("yc-hidden");
     this.chatState = this.host.readChatState();
     this.globalSettings = this.host.readGlobalSettings();
-    this.refreshHostCatalogs();
     this.syncSettingsToForm();
     this.refreshChatView();
-    if (this.activeTab === "context") {
-      void this.ensureActiveBookLoaded();
-    }
   }
   close() {
     this.isOpen = false;
@@ -1502,155 +1502,193 @@ var YamadaCoopUI = class {
     if (this.isOpen) this.close();
     else this.open();
   }
-  switchTab(tab) {
-    this.activeTab = tab;
-    this.tabTaskBtn.classList.toggle("yc-active", tab === "task");
-    this.tabContextBtn.classList.toggle("yc-active", tab === "context");
-    this.tabApiBtn.classList.toggle("yc-active", tab === "api");
-    this.paneTask.classList.toggle("yc-hidden", tab !== "task");
-    this.paneContext.classList.toggle("yc-hidden", tab !== "context");
-    this.paneApi.classList.toggle("yc-hidden", tab !== "api");
-    if (tab === "task") {
-      this.refreshChatView();
-    } else if (tab === "context") {
+  /**
+   * Opens SillyTavern's native Extensions drawer, expands YamadaCoop's config drawer,
+   * and switches to the requested config tab.
+   */
+  openConfig(tab = "api") {
+    this.switchConfigTab(tab);
+    this.refreshHostCatalogs();
+    this.syncSettingsToForm();
+    const extDrawer = document.getElementById("rm_extensions_block");
+    const isExtOpen = extDrawer?.classList.contains("openDrawer");
+    if (!isExtOpen) {
+      const toggleBtn = document.querySelector("#extensions-settings-button .drawer-toggle");
+      toggleBtn?.click();
+    }
+    setTimeout(() => {
+      const root = document.getElementById(ST_SETTINGS_ID);
+      if (!root) return;
+      const content = root.querySelector(".inline-drawer-content");
+      const isExpanded = content && getComputedStyle(content).display !== "none";
+      if (!isExpanded) {
+        root.querySelector(".inline-drawer-toggle")?.click();
+      }
+      root.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 150);
+  }
+  switchConfigTab(tab) {
+    this.activeConfigTab = tab;
+    this.cfgTabApiBtn?.classList.toggle("yc-active", tab === "api");
+    this.cfgTabContextBtn?.classList.toggle("yc-active", tab === "context");
+    this.cfgTabPromptBtn?.classList.toggle("yc-active", tab === "prompt");
+    this.cfgPaneApi?.classList.toggle("yc-hidden", tab !== "api");
+    this.cfgPaneContext?.classList.toggle("yc-hidden", tab !== "context");
+    this.cfgPanePrompt?.classList.toggle("yc-hidden", tab !== "prompt");
+    if (tab === "context") {
       this.refreshHostCatalogs();
-      this.syncSettingsToForm();
       this.updateRegexPreview();
       void this.ensureActiveBookLoaded();
-    } else {
+    } else if (tab === "api") {
       this.refreshHostCatalogs();
       this.syncSettingsToForm();
     }
   }
-  buildHeader() {
-    const header = el("header", { class: "yc-header" });
-    const brand = el("div", { class: "yc-brand" });
-    const titleRow = el("div", { class: "yc-title-row" });
-    const title = el("span", { class: "yc-title" }, "YamadaCoop");
-    this.badgeEl = el("span", { class: "yc-badge", "data-state": "idle" }, "\u5C31\u7EEA");
-    titleRow.append(title, this.badgeEl);
-    this.subtitleEl = el("div", { class: "yc-subtitle" }, "\u672A\u9009\u62E9\u89D2\u8272");
-    brand.append(titleRow, this.subtitleEl);
-    const closeBtn = el(
-      "button",
-      { class: "yc-icon-btn", type: "button", title: "\u5173\u95ED\u9762\u677F (Esc)", "aria-label": "\u5173\u95ED\u9762\u677F" },
-      "\xD7"
+  // ==================== Native SillyTavern Extensions Config Panel ====================
+  mountSTExtensionsConfig() {
+    const container = document.getElementById("extensions_settings2") ?? document.getElementById("extensions_settings");
+    if (!container) return;
+    document.getElementById(ST_SETTINGS_ID)?.remove();
+    const wrapper = el("div", { id: ST_SETTINGS_ID, class: "inline-drawer" });
+    const header = el("div", { class: "inline-drawer-toggle inline-drawer-header" });
+    header.append(
+      el("b", void 0, "YamadaCoop \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
+      el("div", { class: "inline-drawer-icon fa-solid fa-circle-chevron-down down" })
     );
-    closeBtn.addEventListener("click", () => this.close());
-    header.append(brand, closeBtn);
-    return header;
+    const drawerContent = el("div", { class: "inline-drawer-content" });
+    const cfg = el("div", { class: "yc-st-config" });
+    const topbar = el("div", { class: "yc-st-topbar" });
+    this.cfgStatusHint = el("span", { class: "yc-hint" }, "\u5C31\u7EEA");
+    const topBtns = el("div", { class: "yc-row-gap" });
+    const openRunnerBtn = el("button", { class: "yc-btn yc-btn-primary yc-btn-sm", type: "button" }, "\u6253\u5F00\u4EFB\u52A1\u9762\u677F");
+    openRunnerBtn.addEventListener("click", () => this.open());
+    const refreshAllBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0\u76EE\u5F55");
+    refreshAllBtn.addEventListener("click", () => {
+      this.entryCache.clear();
+      this.refreshHostCatalogs();
+      this.syncSettingsToForm();
+      void this.ensureActiveBookLoaded(true);
+    });
+    topBtns.append(refreshAllBtn, openRunnerBtn);
+    topbar.append(this.cfgStatusHint, topBtns);
+    const nav = el("div", { class: "yc-tabs" });
+    this.cfgTabApiBtn = el("button", { class: "yc-tab yc-active", type: "button" }, "API \u4E0E\u8FD0\u884C");
+    this.cfgTabContextBtn = el("button", { class: "yc-tab", type: "button" }, "\u4E0A\u4E0B\u6587\u4E0E\u4E16\u754C\u4E66");
+    this.cfgTabPromptBtn = el("button", { class: "yc-tab", type: "button" }, "Prompt \u6A21\u677F");
+    this.cfgTabApiBtn.addEventListener("click", () => this.switchConfigTab("api"));
+    this.cfgTabContextBtn.addEventListener("click", () => this.switchConfigTab("context"));
+    this.cfgTabPromptBtn.addEventListener("click", () => this.switchConfigTab("prompt"));
+    nav.append(this.cfgTabApiBtn, this.cfgTabContextBtn, this.cfgTabPromptBtn);
+    this.cfgPaneApi = this.buildConfigApiPane();
+    this.cfgPaneContext = this.buildConfigContextPane();
+    this.cfgPanePrompt = this.buildConfigPromptPane();
+    cfg.append(topbar, nav, this.cfgPaneApi, this.cfgPaneContext, this.cfgPanePrompt);
+    drawerContent.append(cfg);
+    wrapper.append(header, drawerContent);
+    container.append(wrapper);
   }
-  buildTabs() {
-    const nav = el("nav", { class: "yc-tabs" });
-    this.tabTaskBtn = el("button", { class: "yc-tab yc-active", type: "button" }, "\u4EFB\u52A1");
-    this.tabContextBtn = el("button", { class: "yc-tab", type: "button" }, "\u4E0A\u4E0B\u6587");
-    this.tabApiBtn = el("button", { class: "yc-tab", type: "button" }, "API / Prompt");
-    this.tabTaskBtn.addEventListener("click", () => this.switchTab("task"));
-    this.tabContextBtn.addEventListener("click", () => this.switchTab("context"));
-    this.tabApiBtn.addEventListener("click", () => this.switchTab("api"));
-    nav.append(this.tabTaskBtn, this.tabContextBtn, this.tabApiBtn);
-    return nav;
-  }
-  buildBody() {
-    const body = el("div", { class: "yc-body" });
-    this.paneTask = this.buildTaskPane();
-    this.paneContext = this.buildContextPane();
-    this.paneApi = this.buildApiPromptPane();
-    body.append(this.paneTask, this.paneContext, this.paneApi);
-    return body;
-  }
-  // ==================== Tab 1: Task ====================
-  buildTaskPane() {
-    const pane = el("div", { class: "yc-pane yc-pane-play" });
-    const ctxBox = el("div", { class: "yc-context-box" });
-    const boxHead = el("div", { class: "yc-box-head" });
-    boxHead.append(el("span", void 0, "\u6700\u8FD1\u5BF9\u8BDD"));
-    const headBtns = el("div", { class: "yc-row-gap" });
-    this.previewModeBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u89C6\u56FE\uFF1A\u539F\u6587");
-    this.previewModeBtn.addEventListener("click", () => {
-      this.previewExtracted = !this.previewExtracted;
-      this.previewModeBtn.textContent = this.previewExtracted ? "\u89C6\u56FE\uFF1A\u63D0\u53D6\u540E" : "\u89C6\u56FE\uFF1A\u539F\u6587";
-      this.refreshChatView();
-    });
-    const refreshBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0");
-    refreshBtn.addEventListener("click", () => this.refreshChatView());
-    headBtns.append(this.previewModeBtn, refreshBtn);
-    boxHead.append(headBtns);
-    this.historyEl = el("div", { class: "yc-history" });
-    ctxBox.append(boxHead, this.historyEl);
-    const controls = el("div", { class: "yc-play-controls" });
-    const taskField = el("label", { class: "yc-field" });
-    taskField.append(el("span", { class: "yc-label" }, "\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\uFF08\u6309\u804A\u5929\u4FDD\u5B58\uFF0C\u7559\u7A7A\u7528\u5168\u5C40\u9ED8\u8BA4\uFF09"));
-    this.taskInput = el("textarea", {
-      class: "yc-textarea",
-      style: "min-height: 54px;",
-      placeholder: "\u4F8B\u5982\uFF1A\u4FDD\u6301\u5584\u826F\u9009\u9879\uFF0C\u4E3B\u52A8\u524D\u5F80\u7070\u96FE\u8C37\u89E6\u53D1\u5E76\u63A8\u8FDB\u300A\u96FE\u4EBA\u7684\u65B0\u5973\u738B\u300B\u8D70\u5411\u300C\u7ACB\u738B\u300D\u7ED3\u5C40"
-    });
-    this.taskInput.addEventListener("change", () => this.saveChatFromForm());
-    taskField.append(this.taskInput);
-    const taskMetaRow = el("div", { class: "yc-row-between" });
-    const roundsWrap = el("label", { class: "yc-rounds-wrap" });
-    this.roundsInput = el("input", {
-      class: "yc-input yc-rounds-input",
-      type: "number",
-      min: "1",
-      max: "500",
-      value: String(this.globalSettings.defaultRounds)
-    });
-    this.roundsInput.addEventListener("change", () => {
-      const val = Math.max(1, Math.min(500, Math.round(Number(this.roundsInput.value) || 1)));
-      this.roundsInput.value = String(val);
-      this.chatState = this.host.writeChatState({ ...this.chatState, rounds: val });
-    });
-    roundsWrap.append("\u8FD0\u884C", this.roundsInput, "\u8F6E");
-    const chips = el("div", { class: "yc-chips" });
-    for (const presetN of [10, 30, 100]) {
-      const chip = el("button", { class: "yc-chip", type: "button" }, `${presetN}\u8F6E`);
-      chip.addEventListener("click", () => {
-        this.roundsInput.value = String(presetN);
-        this.chatState = this.host.writeChatState({ ...this.chatState, rounds: presetN });
-      });
-      chips.append(chip);
+  buildConfigApiPane() {
+    const pane = el("div", { class: "yc-config-pane" });
+    const secApi = el("section", { class: "yc-section" });
+    secApi.append(el("h3", { class: "yc-section-title" }, "API \u5207\u6362\u4E0E\u8FDE\u63A5\u8BBE\u7F6E"));
+    const modeField = el("label", { class: "yc-field" });
+    modeField.append(el("span", { class: "yc-label" }, "\u4EE3\u73A9 / \u6D4B\u8BD5 AI \u8FDE\u63A5\u65B9\u5F0F"));
+    this.apiModeSelect = el("select", { class: "yc-select" });
+    this.apiModeSelect.append(
+      el("option", { value: "tavern" }, "\u590D\u7528\u9152\u9986\u5F53\u524D\u8FDE\u63A5"),
+      el("option", { value: "profile" }, "\u9152\u9986 Connection Profile\uFF08\u4E00\u952E\u5207\u6362\uFF0C\u514D\u91CD\u586B Key\uFF09"),
+      el("option", { value: "custom" }, "\u81EA\u5B9A\u4E49 OpenAI \u517C\u5BB9 API")
+    );
+    this.apiModeSelect.addEventListener("change", () => this.saveGlobalFromForm());
+    modeField.append(this.apiModeSelect);
+    secApi.append(modeField);
+    this.profileWrap = el("label", { class: "yc-field yc-hidden" });
+    this.profileWrap.append(el("span", { class: "yc-label" }, "\u9009\u62E9 Connection Profile"));
+    this.profileSelect = el("select", { class: "yc-select" });
+    this.profileSelect.addEventListener("change", () => this.saveGlobalFromForm());
+    this.profileWrap.append(this.profileSelect);
+    secApi.append(this.profileWrap);
+    this.customApiWrap = el("div", { class: "yc-field yc-hidden", style: "gap:8px;" });
+    this.apiUrlInput = el("input", { class: "yc-input", type: "url", placeholder: "https://api.openai.com/v1" });
+    this.apiKeyInput = el("input", { class: "yc-input", type: "password", placeholder: "sk-...", autocomplete: "off" });
+    this.apiModelInput = el("input", { class: "yc-input", type: "text", placeholder: "gpt-4o-mini / deepseek-chat" });
+    this.apiMaxTokensInput = el("input", { class: "yc-input", type: "number", min: "64", max: "16384", step: "128" });
+    this.apiTempInput = el("input", { class: "yc-input", type: "number", min: "0", max: "2", step: "0.1" });
+    for (const inp of [
+      this.apiUrlInput,
+      this.apiKeyInput,
+      this.apiModelInput,
+      this.apiMaxTokensInput,
+      this.apiTempInput
+    ]) {
+      inp.addEventListener("change", () => this.saveGlobalFromForm());
     }
-    taskMetaRow.append(roundsWrap, chips);
-    const stopField = el("label", { class: "yc-field" });
-    this.stopRegexInput = el("input", {
-      class: "yc-input",
-      type: "text",
-      placeholder: "\u53EF\u9009\u505C\u6B62\u6761\u4EF6\u6B63\u5219\uFF08\u89D2\u8272\u56DE\u590D\u547D\u4E2D\u5373\u505C\uFF0C\u5982\uFF1A\u5F80\u4E8B\u5F52\u6863|\u7EC8\u5C40\uFF09"
+    const urlField = el("label", { class: "yc-field" });
+    urlField.append(el("span", { class: "yc-label" }, "API \u5730\u5740\uFF08OpenAI \u517C\u5BB9\uFF09"), this.apiUrlInput);
+    const keyField = el("label", { class: "yc-field" });
+    keyField.append(el("span", { class: "yc-label" }, "API Key"), this.apiKeyInput);
+    const modelField = el("label", { class: "yc-field" });
+    modelField.append(el("span", { class: "yc-label" }, "\u6A21\u578B\u540D\u79F0"), this.apiModelInput);
+    const paramGrid = el("div", { class: "yc-grid-2" });
+    const tokField = el("label", { class: "yc-field" });
+    tokField.append(el("span", { class: "yc-label" }, "Max Tokens"), this.apiMaxTokensInput);
+    const tempField = el("label", { class: "yc-field" });
+    tempField.append(el("span", { class: "yc-label" }, "Temperature"), this.apiTempInput);
+    paramGrid.append(tokField, tempField);
+    this.customApiWrap.append(urlField, keyField, modelField, paramGrid);
+    secApi.append(this.customApiWrap);
+    const testRow = el("div", { class: "yc-row-between" });
+    this.testApiBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6D4B\u8BD5\u5F53\u524D\u8FDE\u63A5");
+    this.testApiBtn.addEventListener("click", () => void this.handleTestApi());
+    this.testApiResult = el("span", { class: "yc-hint", style: "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" }, "");
+    testRow.append(this.testApiBtn, this.testApiResult);
+    secApi.append(testRow);
+    const secRun = el("section", { class: "yc-section" });
+    secRun.append(el("h3", { class: "yc-section-title" }, "\u8FD0\u884C\u7B56\u7565\u4E0E\u5F02\u6B65 MVU"));
+    const replyGrid = el("div", { class: "yc-grid-2" });
+    const presetField = el("label", { class: "yc-field" });
+    presetField.append(el("span", { class: "yc-label" }, "\u89D2\u8272\u56DE\u590D\u9884\u8BBE"));
+    this.presetSelect = el("select", { class: "yc-select" });
+    this.presetSelect.addEventListener("change", () => this.saveGlobalFromForm());
+    presetField.append(this.presetSelect);
+    const delayField = el("label", { class: "yc-field" });
+    delayField.append(el("span", { class: "yc-label" }, "\u8F6E\u95F4\u5EF6\u8FDF\uFF08\u79D2\uFF09"));
+    this.roundDelayInput = el("input", { class: "yc-input", type: "number", min: "0", max: "60", step: "0.5" });
+    this.roundDelayInput.addEventListener("change", () => this.saveGlobalFromForm());
+    delayField.append(this.roundDelayInput);
+    replyGrid.append(presetField, delayField);
+    secRun.append(replyGrid);
+    const mvuToggle = el("label", { class: "yc-check" });
+    this.waitForMvuCheck = el("input", { type: "checkbox" });
+    this.waitForMvuCheck.addEventListener("change", () => this.saveGlobalFromForm());
+    mvuToggle.append(this.waitForMvuCheck, "\u7B49\u5F85\u5F02\u6B65 MVU \u53D8\u91CF\u66F4\u65B0\uFF08\u542B\u989D\u5916\u6A21\u578B\u89E3\u6790\uFF09\u5B8C\u6210\u540E\u518D\u5F00\u4E0B\u4E00\u8F6E");
+    secRun.append(mvuToggle);
+    const mvuGrid = el("div", { class: "yc-grid-2" });
+    const mvuTimeoutField = el("label", { class: "yc-field" });
+    mvuTimeoutField.append(el("span", { class: "yc-label" }, "MVU \u7B49\u5F85\u4E0A\u9650\uFF08\u79D2\uFF09"));
+    this.mvuTimeoutInput = el("input", { class: "yc-input", type: "number", min: "5", max: "180" });
+    this.mvuTimeoutInput.addEventListener("change", () => this.saveGlobalFromForm());
+    mvuTimeoutField.append(this.mvuTimeoutInput);
+    const retryField = el("label", { class: "yc-field" });
+    retryField.append(el("span", { class: "yc-label" }, "\u5355\u8F6E\u5931\u8D25\u81EA\u52A8\u91CD\u8BD5 (0-3)"));
+    this.maxRetriesInput = el("input", { class: "yc-input", type: "number", min: "0", max: "3" });
+    this.maxRetriesInput.addEventListener("change", () => this.saveGlobalFromForm());
+    retryField.append(this.maxRetriesInput);
+    mvuGrid.append(mvuTimeoutField, retryField);
+    secRun.append(mvuGrid);
+    const showBallLabel = el("label", { class: "yc-check" });
+    this.showBallCheck = el("input", { type: "checkbox" });
+    this.showBallCheck.addEventListener("change", () => {
+      this.saveGlobalFromForm();
+      this.applyLauncherVisibility();
     });
-    this.stopRegexInput.addEventListener("change", () => this.saveChatFromForm());
-    stopField.append(this.stopRegexInput);
-    this.manualInput = el("textarea", {
-      class: "yc-textarea",
-      style: "min-height: 46px;",
-      placeholder: "\u53EF\u9009\uFF1A\u624B\u52A8\u8F93\u5165\u4E00\u8F6E\u884C\u52A8\uFF08\u7559\u7A7A\u5219\u6309\u4E0A\u65B9\u4EFB\u52A1\u81EA\u52A8\u8DD1\uFF1BCtrl+Enter \u53D1\u9001\uFF09"
-    });
-    this.manualInput.addEventListener("input", () => this.updateRunButtonLabel());
-    this.manualInput.addEventListener("keydown", (ev) => {
-      if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
-        ev.preventDefault();
-        void this.handleRun();
-      }
-    });
-    const actionRow = el("div", { class: "yc-action-row" });
-    this.statusBar = el("div", { class: "yc-status-bar", style: "flex:1;min-width:0;", "data-error": "false" }, "\u5C31\u7EEA");
-    const btnGroup = el("div", { class: "yc-btn-group" });
-    this.dryRunBtn = el("button", { class: "yc-btn", type: "button", title: "\u4EC5\u9884\u89C8\u53D1\u7ED9\u6D4B\u8BD5 AI \u7684\u5B8C\u6574 Prompt\uFF0C\u4E0D\u53D1\u9001\u8BF7\u6C42" }, "\u9884\u89C8");
-    this.dryRunBtn.addEventListener("click", () => void this.handleDryRun());
-    this.stopBtn = el("button", { class: "yc-btn yc-btn-danger yc-hidden", type: "button" }, "\u505C\u6B62");
-    this.stopBtn.addEventListener("click", () => this.runner.stop());
-    this.runBtn = el("button", { class: "yc-btn yc-btn-primary", type: "button" }, "\u5F00\u59CB\u4EFB\u52A1");
-    this.runBtn.addEventListener("click", () => void this.handleRun());
-    btnGroup.append(this.dryRunBtn, this.stopBtn, this.runBtn);
-    actionRow.append(this.statusBar, btnGroup);
-    controls.append(taskField, taskMetaRow, stopField, this.manualInput, actionRow);
-    pane.append(ctxBox, controls);
+    showBallLabel.append(this.showBallCheck, "\u663E\u793A\u53F3\u4E0B\u89D2\u60AC\u6D6E\u542F\u52A8\u6309\u94AE");
+    secRun.append(showBallLabel);
+    pane.append(secApi, secRun);
     return pane;
   }
-  // ==================== Tab 2: Context & Worldbook Entries ====================
-  buildContextPane() {
-    const pane = el("div", { class: "yc-pane yc-hidden" });
+  buildConfigContextPane() {
+    const pane = el("div", { class: "yc-config-pane yc-hidden" });
     const secScope = el("section", { class: "yc-section" });
     secScope.append(el("h3", { class: "yc-section-title" }, "\u4E0A\u4E0B\u6587\u53EF\u89C1\u8303\u56F4"));
     const gridScope = el("div", { class: "yc-grid-2" });
@@ -1684,11 +1722,11 @@ var YamadaCoopUI = class {
       this.saveGlobalFromForm();
       this.updateRegexPreview();
     });
-    regexToggle.append(this.regexEnabledCheck, "\u542F\u7528\u6B63\u5219\u63D0\u53D6\uFF08\u9002\u5408\u5265\u79BB\u72B6\u6001\u680F / \u53D8\u91CF\u5757\uFF0C\u53EA\u4FDD\u7559\u6B63\u6587\uFF09");
+    regexToggle.append(this.regexEnabledCheck, "\u542F\u7528\u6B63\u5219\u63D0\u53D6\uFF08\u5265\u79BB\u72B6\u6001\u680F / \u53D8\u91CF\u5757\uFF0C\u53EA\u4FDD\u7559\u6B63\u6587\uFF09");
     secRegex.append(regexToggle);
     this.regexFieldsWrap = el("div", { class: "yc-field yc-hidden", style: "gap:8px;" });
     const patField = el("label", { class: "yc-field" });
-    patField.append(el("span", { class: "yc-label" }, "\u6B63\u5219\u8868\u8FBE\u5F0F\uFF08\u4F8B\u5982\uFF1A<content>([\\s\\S]*?)</content>\uFF09"));
+    patField.append(el("span", { class: "yc-label" }, "\u6B63\u5219\u8868\u8FBE\u5F0F"));
     this.regexPatternInput = el("input", {
       class: "yc-input",
       type: "text",
@@ -1789,128 +1827,36 @@ var YamadaCoopUI = class {
     const secVars = el("section", { class: "yc-section" });
     secVars.append(el("h3", { class: "yc-section-title" }, "\u53EF\u9009\uFF1AMVU \u53D8\u91CF\u6CE8\u5165\u4E0E\u72B6\u6001\u5B88\u536B"));
     const varPathField = el("label", { class: "yc-field" });
-    varPathField.append(el("span", { class: "yc-label" }, "\u989D\u5916\u6CE8\u5165\u53D8\u91CF\u8DEF\u5F84\uFF08\u6BCF\u884C\u6216\u9017\u53F7\u5206\u9694\uFF0C\u6CE8\u5165\u5230 {{variables}}\uFF09"));
+    varPathField.append(el("span", { class: "yc-label" }, "\u989D\u5916\u6CE8\u5165\u53D8\u91CF\u8DEF\u5F84\uFF08\u6CE8\u5165\u5230 {{variables}}\uFF0C\u7559\u7A7A\u4E0D\u6CE8\u5165\uFF09"));
     this.variablePathsInput = el("textarea", {
       class: "yc-textarea",
-      style: "min-height: 46px;",
-      placeholder: "\u7559\u7A7A\u4E0D\u6CE8\u5165\uFF1B\u4F8B\u5982\uFF1Astat_data.\u4E8B\u4EF6.\u96FE\u4EBA\u65B0\u5973\u738B"
+      style: "min-height: 44px;",
+      placeholder: "\u4F8B\u5982\uFF1Astat_data.\u4E8B\u4EF6.\u96FE\u4EBA\u65B0\u5973\u738B"
     });
     this.variablePathsInput.addEventListener("change", () => this.saveGlobalFromForm());
     varPathField.append(this.variablePathsInput);
+    const varGuardGrid = el("div", { class: "yc-grid-2" });
     const varStopField = el("label", { class: "yc-field" });
     varStopField.append(el("span", { class: "yc-label" }, "\u53D8\u91CF\u505C\u6B62\u6761\u4EF6\uFF08\u53EF\u9009\uFF09"));
     this.variableStopInput = el("input", {
       class: "yc-input",
       type: "text",
-      placeholder: "\u4F8B\u5982\uFF1Astat_data.\u4E8B\u4EF6.\u96FE\u4EBA\u65B0\u5973\u738B.\u9636\u6BB5 == \u7EC8\u5C40"
+      placeholder: "stat_data.\u4E8B\u4EF6.\u96FE\u4EBA\u65B0\u5973\u738B.\u9636\u6BB5 == \u7EC8\u5C40"
     });
     this.variableStopInput.addEventListener("change", () => this.saveGlobalFromForm());
     varStopField.append(this.variableStopInput);
     const stallField = el("label", { class: "yc-field" });
-    stallField.append(el("span", { class: "yc-label" }, "\u76D1\u6D4B\u53D8\u91CF\u8FDE\u7EED\u65E0\u53D8\u5316 N \u8F6E\u81EA\u52A8\u6682\u505C\uFF080 \u5173\u95ED\uFF09"));
+    stallField.append(el("span", { class: "yc-label" }, "\u53D8\u91CF\u65E0\u53D8\u5316\u81EA\u52A8\u6682\u505C\u8F6E\u6570 (0\u5173\u95ED)"));
     this.stallLimitInput = el("input", { class: "yc-input", type: "number", min: "0", max: "50" });
     this.stallLimitInput.addEventListener("change", () => this.saveGlobalFromForm());
     stallField.append(this.stallLimitInput);
-    secVars.append(varPathField, varStopField, stallField);
+    varGuardGrid.append(varStopField, stallField);
+    secVars.append(varPathField, varGuardGrid);
     pane.append(secScope, secRegex, secEntries, secVars);
     return pane;
   }
-  // ==================== Tab 3: API & Prompt ====================
-  buildApiPromptPane() {
-    const pane = el("div", { class: "yc-pane yc-hidden" });
-    const secApi = el("section", { class: "yc-section" });
-    const apiHead = el("div", { class: "yc-section-head" });
-    apiHead.append(el("h3", { class: "yc-section-title" }, "API \u5207\u6362\u4E0E\u8BBE\u7F6E"));
-    const refreshApiBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0\u5217\u8868");
-    refreshApiBtn.addEventListener("click", () => {
-      this.refreshHostCatalogs();
-      this.syncSettingsToForm();
-    });
-    apiHead.append(refreshApiBtn);
-    secApi.append(apiHead);
-    const modeField = el("label", { class: "yc-field" });
-    modeField.append(el("span", { class: "yc-label" }, "\u4EE3\u73A9 / \u6D4B\u8BD5 AI \u8FDE\u63A5\u65B9\u5F0F"));
-    this.apiModeSelect = el("select", { class: "yc-select" });
-    this.apiModeSelect.append(
-      el("option", { value: "tavern" }, "\u590D\u7528\u9152\u9986\u5F53\u524D\u8FDE\u63A5"),
-      el("option", { value: "profile" }, "\u9152\u9986 Connection Profile\uFF08\u4E00\u952E\u5207\u6362\uFF0C\u514D\u91CD\u586B Key\uFF09"),
-      el("option", { value: "custom" }, "\u81EA\u5B9A\u4E49 OpenAI \u517C\u5BB9 API")
-    );
-    this.apiModeSelect.addEventListener("change", () => this.saveGlobalFromForm());
-    modeField.append(this.apiModeSelect);
-    secApi.append(modeField);
-    this.profileWrap = el("label", { class: "yc-field yc-hidden" });
-    this.profileWrap.append(el("span", { class: "yc-label" }, "\u9009\u62E9 Connection Profile"));
-    this.profileSelect = el("select", { class: "yc-select" });
-    this.profileSelect.addEventListener("change", () => this.saveGlobalFromForm());
-    this.profileWrap.append(this.profileSelect);
-    secApi.append(this.profileWrap);
-    this.customApiWrap = el("div", { class: "yc-field yc-hidden", style: "gap:8px;" });
-    this.apiUrlInput = el("input", { class: "yc-input", type: "url", placeholder: "https://api.openai.com/v1" });
-    this.apiKeyInput = el("input", { class: "yc-input", type: "password", placeholder: "sk-...", autocomplete: "off" });
-    this.apiModelInput = el("input", { class: "yc-input", type: "text", placeholder: "gpt-4o-mini / deepseek-chat" });
-    this.apiMaxTokensInput = el("input", { class: "yc-input", type: "number", min: "64", max: "16384", step: "128" });
-    this.apiTempInput = el("input", { class: "yc-input", type: "number", min: "0", max: "2", step: "0.1" });
-    for (const inp of [
-      this.apiUrlInput,
-      this.apiKeyInput,
-      this.apiModelInput,
-      this.apiMaxTokensInput,
-      this.apiTempInput
-    ]) {
-      inp.addEventListener("change", () => this.saveGlobalFromForm());
-    }
-    const urlField = el("label", { class: "yc-field" });
-    urlField.append(el("span", { class: "yc-label" }, "API \u5730\u5740\uFF08OpenAI \u517C\u5BB9\uFF09"), this.apiUrlInput);
-    const keyField = el("label", { class: "yc-field" });
-    keyField.append(el("span", { class: "yc-label" }, "API Key"), this.apiKeyInput);
-    const modelField = el("label", { class: "yc-field" });
-    modelField.append(el("span", { class: "yc-label" }, "\u6A21\u578B\u540D\u79F0"), this.apiModelInput);
-    const paramGrid = el("div", { class: "yc-grid-2" });
-    const tokField = el("label", { class: "yc-field" });
-    tokField.append(el("span", { class: "yc-label" }, "Max Tokens"), this.apiMaxTokensInput);
-    const tempField = el("label", { class: "yc-field" });
-    tempField.append(el("span", { class: "yc-label" }, "Temperature"), this.apiTempInput);
-    paramGrid.append(tokField, tempField);
-    this.customApiWrap.append(urlField, keyField, modelField, paramGrid);
-    secApi.append(this.customApiWrap);
-    const testRow = el("div", { class: "yc-row-between" });
-    this.testApiBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u6D4B\u8BD5\u5F53\u524D\u8FDE\u63A5");
-    this.testApiBtn.addEventListener("click", () => void this.handleTestApi());
-    this.testApiResult = el("span", { class: "yc-hint", style: "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" }, "");
-    testRow.append(this.testApiBtn, this.testApiResult);
-    secApi.append(testRow);
-    const replyGrid = el("div", { class: "yc-grid-2" });
-    const presetField = el("label", { class: "yc-field" });
-    presetField.append(el("span", { class: "yc-label" }, "\u89D2\u8272\u56DE\u590D\u9884\u8BBE"));
-    this.presetSelect = el("select", { class: "yc-select" });
-    this.presetSelect.addEventListener("change", () => this.saveGlobalFromForm());
-    presetField.append(this.presetSelect);
-    const delayField = el("label", { class: "yc-field" });
-    delayField.append(el("span", { class: "yc-label" }, "\u8F6E\u95F4\u5EF6\u8FDF\uFF08\u79D2\uFF09"));
-    this.roundDelayInput = el("input", { class: "yc-input", type: "number", min: "0", max: "60", step: "0.5" });
-    this.roundDelayInput.addEventListener("change", () => this.saveGlobalFromForm());
-    delayField.append(this.roundDelayInput);
-    replyGrid.append(presetField, delayField);
-    secApi.append(replyGrid);
-    const mvuToggle = el("label", { class: "yc-check" });
-    this.waitForMvuCheck = el("input", { type: "checkbox" });
-    this.waitForMvuCheck.addEventListener("change", () => this.saveGlobalFromForm());
-    mvuToggle.append(this.waitForMvuCheck, "\u7B49\u5F85\u5F02\u6B65 MVU \u53D8\u91CF\u66F4\u65B0\uFF08\u542B\u989D\u5916\u6A21\u578B\u89E3\u6790\uFF09\u5B8C\u6210\u540E\u518D\u5F00\u4E0B\u4E00\u8F6E");
-    secApi.append(mvuToggle);
-    const mvuGrid = el("div", { class: "yc-grid-2" });
-    const mvuTimeoutField = el("label", { class: "yc-field" });
-    mvuTimeoutField.append(el("span", { class: "yc-label" }, "MVU \u7B49\u5F85\u4E0A\u9650\uFF08\u79D2\uFF09"));
-    this.mvuTimeoutInput = el("input", { class: "yc-input", type: "number", min: "5", max: "180" });
-    this.mvuTimeoutInput.addEventListener("change", () => this.saveGlobalFromForm());
-    mvuTimeoutField.append(this.mvuTimeoutInput);
-    const retryField = el("label", { class: "yc-field" });
-    retryField.append(el("span", { class: "yc-label" }, "\u5355\u8F6E\u5931\u8D25\u81EA\u52A8\u91CD\u8BD5 (0-3)"));
-    this.maxRetriesInput = el("input", { class: "yc-input", type: "number", min: "0", max: "3" });
-    this.maxRetriesInput.addEventListener("change", () => this.saveGlobalFromForm());
-    retryField.append(this.maxRetriesInput);
-    mvuGrid.append(mvuTimeoutField, retryField);
-    secApi.append(mvuGrid);
+  buildConfigPromptPane() {
+    const pane = el("div", { class: "yc-config-pane yc-hidden" });
     const secPrompt = el("section", { class: "yc-section" });
     const promptHead = el("div", { class: "yc-section-head" });
     promptHead.append(el("h3", { class: "yc-section-title" }, "Prompt \u6A21\u677F\u914D\u7F6E"));
@@ -1947,51 +1893,155 @@ var YamadaCoopUI = class {
         "\u53EF\u7528\u53D8\u91CF\uFF1A{{user}} {{char}} {{task}} {{worldbook}} {{variables}} {{char_card}} {{round}} {{total_rounds}}\uFF0C\u652F\u6301 {{#if \u53D8\u91CF}}...{{/if}}\u3002"
       )
     );
-    const secMisc = el("section", { class: "yc-section" });
-    secMisc.append(el("h3", { class: "yc-section-title" }, "\u9ED8\u8BA4\u4EFB\u52A1\u4E0E\u754C\u9762"));
+    const secDef = el("section", { class: "yc-section" });
+    secDef.append(el("h3", { class: "yc-section-title" }, "\u5168\u5C40\u9ED8\u8BA4\u4EFB\u52A1"));
     const defTaskField = el("label", { class: "yc-field" });
-    defTaskField.append(el("span", { class: "yc-label" }, "\u5168\u5C40\u9ED8\u8BA4\u4EFB\u52A1\uFF08\u672C\u804A\u5929\u672A\u586B\u4EFB\u52A1\u65F6\u751F\u6548\uFF09"));
+    defTaskField.append(el("span", { class: "yc-label" }, "\u672C\u804A\u5929\u672A\u586B\u4EFB\u52A1\u65F6\u751F\u6548"));
     this.defaultTaskInput = el("textarea", {
       class: "yc-textarea",
-      style: "min-height: 54px;",
       placeholder: "\u4F8B\u5982\uFF1A\u4FDD\u6301\u5408\u7406\u4EBA\u8BBE\u81EA\u7136\u63A8\u8FDB\u5267\u60C5\uFF0C\u9047\u5230\u9009\u9879\u4F18\u5148\u63A2\u7D22\u65B0\u5206\u652F"
     });
     this.defaultTaskInput.addEventListener("change", () => this.saveGlobalFromForm());
     defTaskField.append(this.defaultTaskInput);
-    const showBallLabel = el("label", { class: "yc-check" });
-    this.showBallCheck = el("input", { type: "checkbox" });
-    this.showBallCheck.addEventListener("change", () => {
-      this.saveGlobalFromForm();
-      this.applyLauncherVisibility();
-    });
-    showBallLabel.append(this.showBallCheck, "\u663E\u793A\u53F3\u4E0B\u89D2\u60AC\u6D6E\u6309\u94AE\uFF08\u4E5F\u53EF\u5728\u6269\u5C55\u83DC\u5355\u6253\u5F00\uFF09");
-    secMisc.append(defTaskField, showBallLabel);
-    pane.append(secApi, secPrompt, secMisc);
+    secDef.append(defTaskField);
+    pane.append(secPrompt, secDef);
     return pane;
   }
-  mountSTExtensionsEntry() {
-    const container = document.getElementById("extensions_settings2") ?? document.getElementById("extensions_settings");
-    if (!container) return;
-    document.getElementById(ST_SETTINGS_ID)?.remove();
-    const wrapper = el("div", { id: ST_SETTINGS_ID, class: "inline-drawer" });
-    const header = el("div", { class: "inline-drawer-toggle inline-drawer-header" });
-    header.append(
-      el("b", void 0, "YamadaCoop \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
-      el("div", { class: "inline-drawer-icon fa-solid fa-circle-chevron-down down" })
+  // ==================== Focused Floating Task Runner ====================
+  buildRunnerHeader() {
+    const header = el("header", { class: "yc-header" });
+    const brand = el("div", { class: "yc-brand" });
+    const titleRow = el("div", { class: "yc-title-row" });
+    const title = el("span", { class: "yc-title" }, "YamadaCoop");
+    this.badgeEl = el("span", { class: "yc-badge", "data-state": "idle" }, "\u5C31\u7EEA");
+    titleRow.append(title, this.badgeEl);
+    this.subtitleEl = el("div", { class: "yc-subtitle" }, "\u672A\u9009\u62E9\u89D2\u8272");
+    brand.append(titleRow, this.subtitleEl);
+    const headerActions = el("div", { class: "yc-row-gap" });
+    const configBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button", title: "\u5728\u9152\u9986\u6269\u5C55\u9762\u677F\u4E2D\u6253\u5F00\u914D\u7F6E" }, "\u2699 \u914D\u7F6E");
+    configBtn.addEventListener("click", () => this.openConfig("api"));
+    const closeBtn = el(
+      "button",
+      { class: "yc-icon-btn", type: "button", title: "\u5173\u95ED\u9762\u677F (Esc)", "aria-label": "\u5173\u95ED\u9762\u677F" },
+      "\xD7"
     );
-    const content = el("div", { class: "inline-drawer-content" });
-    const inner = el("div", { class: "yc-st-settings" });
-    const row = el("div", { class: "yc-st-settings-row" });
-    const openTask = el("button", { class: "menu_button", type: "button" }, "\u6253\u5F00\u4EFB\u52A1\u9762\u677F");
-    openTask.addEventListener("click", () => this.open("task"));
-    const openApi = el("button", { class: "menu_button", type: "button" }, "API \u4E0E Prompt");
-    openApi.addEventListener("click", () => this.open("api"));
-    row.append(openTask, openApi);
-    inner.append(row);
-    content.append(inner);
-    wrapper.append(header, content);
-    container.append(wrapper);
+    closeBtn.addEventListener("click", () => this.close());
+    headerActions.append(configBtn, closeBtn);
+    header.append(brand, headerActions);
+    return header;
   }
+  buildRunnerBody() {
+    const body = el("div", { class: "yc-body" });
+    const ctxBox = el("div", { class: "yc-context-box" });
+    const boxHead = el("div", { class: "yc-box-head" });
+    boxHead.append(el("span", void 0, "\u6700\u8FD1\u5BF9\u8BDD"));
+    const headBtns = el("div", { class: "yc-row-gap" });
+    this.previewModeBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u89C6\u56FE\uFF1A\u539F\u6587");
+    this.previewModeBtn.addEventListener("click", () => {
+      this.previewExtracted = !this.previewExtracted;
+      this.previewModeBtn.textContent = this.previewExtracted ? "\u89C6\u56FE\uFF1A\u63D0\u53D6\u540E" : "\u89C6\u56FE\uFF1A\u539F\u6587";
+      this.refreshChatView();
+    });
+    const refreshBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0");
+    refreshBtn.addEventListener("click", () => this.refreshChatView());
+    headBtns.append(this.previewModeBtn, refreshBtn);
+    boxHead.append(headBtns);
+    this.historyEl = el("div", { class: "yc-history" });
+    ctxBox.append(boxHead, this.historyEl);
+    const controls = el("div", { class: "yc-play-controls" });
+    const taskField = el("label", { class: "yc-field" });
+    taskField.append(el("span", { class: "yc-label" }, "\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\uFF08\u6309\u804A\u5929\u4FDD\u5B58\uFF0C\u7559\u7A7A\u7528\u5168\u5C40\u9ED8\u8BA4\uFF09"));
+    this.taskInput = el("textarea", {
+      class: "yc-textarea",
+      style: "min-height: 54px;",
+      placeholder: "\u4F8B\u5982\uFF1A\u4FDD\u6301\u5584\u826F\u9009\u9879\uFF0C\u4E3B\u52A8\u524D\u5F80\u7070\u96FE\u8C37\u63A8\u8FDB\u300A\u96FE\u4EBA\u7684\u65B0\u5973\u738B\u300B\u8D70\u5411\u300C\u7ACB\u738B\u300D\u7ED3\u5C40"
+    });
+    this.taskInput.addEventListener("change", () => this.saveChatFromForm());
+    taskField.append(this.taskInput);
+    const taskMetaRow = el("div", { class: "yc-row-between" });
+    const roundsWrap = el("label", { class: "yc-rounds-wrap" });
+    this.roundsInput = el("input", {
+      class: "yc-input yc-rounds-input",
+      type: "number",
+      min: "1",
+      max: "500",
+      value: String(this.globalSettings.defaultRounds)
+    });
+    this.roundsInput.addEventListener("change", () => {
+      const val = Math.max(1, Math.min(500, Math.round(Number(this.roundsInput.value) || 1)));
+      this.roundsInput.value = String(val);
+      this.chatState = this.host.writeChatState({ ...this.chatState, rounds: val });
+    });
+    roundsWrap.append("\u8FD0\u884C", this.roundsInput, "\u8F6E");
+    const chips = el("div", { class: "yc-chips" });
+    for (const presetN of [10, 30, 100]) {
+      const chip = el("button", { class: "yc-chip", type: "button" }, `${presetN}\u8F6E`);
+      chip.addEventListener("click", () => {
+        this.roundsInput.value = String(presetN);
+        this.chatState = this.host.writeChatState({ ...this.chatState, rounds: presetN });
+      });
+      chips.append(chip);
+    }
+    taskMetaRow.append(roundsWrap, chips);
+    const stopField = el("label", { class: "yc-field" });
+    this.stopRegexInput = el("input", {
+      class: "yc-input",
+      type: "text",
+      placeholder: "\u53EF\u9009\u505C\u6B62\u6761\u4EF6\u6B63\u5219\uFF08\u89D2\u8272\u56DE\u590D\u547D\u4E2D\u5373\u505C\uFF0C\u5982\uFF1A\u5F80\u4E8B\u5F52\u6863|\u7EC8\u5C40\uFF09"
+    });
+    this.stopRegexInput.addEventListener("change", () => this.saveChatFromForm());
+    stopField.append(this.stopRegexInput);
+    this.manualInput = el("textarea", {
+      class: "yc-textarea",
+      style: "min-height: 44px;",
+      placeholder: "\u53EF\u9009\uFF1A\u624B\u52A8\u8F93\u5165\u4E00\u8F6E\u884C\u52A8\uFF08\u7559\u7A7A\u5219\u6309\u4E0A\u65B9\u4EFB\u52A1\u81EA\u52A8\u8DD1\uFF1BCtrl+Enter \u53D1\u9001\uFF09"
+    });
+    this.manualInput.addEventListener("input", () => this.updateRunButtonLabel());
+    this.manualInput.addEventListener("keydown", (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+        ev.preventDefault();
+        void this.handleRun();
+      }
+    });
+    const actionRow = el("div", { class: "yc-action-row" });
+    this.statusBar = el("div", { class: "yc-status-bar", style: "flex:1;min-width:0;", "data-error": "false" }, "\u5C31\u7EEA");
+    const btnGroup = el("div", { class: "yc-btn-group" });
+    this.dryRunBtn = el("button", { class: "yc-btn", type: "button", title: "\u4EC5\u9884\u89C8\u53D1\u7ED9\u6D4B\u8BD5 AI \u7684\u5B8C\u6574 Prompt\uFF0C\u4E0D\u53D1\u9001\u8BF7\u6C42" }, "\u9884\u89C8");
+    this.dryRunBtn.addEventListener("click", () => void this.handleDryRun());
+    this.stopBtn = el("button", { class: "yc-btn yc-btn-danger yc-hidden", type: "button" }, "\u505C\u6B62");
+    this.stopBtn.addEventListener("click", () => this.runner.stop());
+    this.runBtn = el("button", { class: "yc-btn yc-btn-primary", type: "button" }, "\u5F00\u59CB\u4EFB\u52A1");
+    this.runBtn.addEventListener("click", () => void this.handleRun());
+    btnGroup.append(this.dryRunBtn, this.stopBtn, this.runBtn);
+    actionRow.append(this.statusBar, btnGroup);
+    controls.append(taskField, taskMetaRow, stopField, this.manualInput, actionRow);
+    body.append(ctxBox, controls);
+    return body;
+  }
+  buildDryRunOverlay() {
+    const overlay = el("div", { class: "yc-dryrun-overlay yc-hidden" });
+    const header = el("header", { class: "yc-header" });
+    const title = el("span", { class: "yc-title" }, "Dry-Run Prompt \u9884\u89C8");
+    const actions = el("div", { class: "yc-row-gap" });
+    const copyBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u590D\u5236\u5168\u6587");
+    copyBtn.addEventListener("click", () => {
+      if (!this.lastDryRunText) return;
+      void navigator.clipboard?.writeText(this.lastDryRunText).then(
+        () => notifyToast("\u5DF2\u590D\u5236 Dry-Run Prompt", "success"),
+        () => notifyToast("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u4E2D\u590D\u5236", "error")
+      );
+    });
+    const closeBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u8FD4\u56DE");
+    closeBtn.addEventListener("click", () => overlay.classList.add("yc-hidden"));
+    actions.append(copyBtn, closeBtn);
+    header.append(title, actions);
+    this.dryRunStatsEl = el("div", { class: "yc-dryrun-stats" });
+    this.dryRunListEl = el("div", { class: "yc-dryrun-list" });
+    overlay.append(header, this.dryRunStatsEl, this.dryRunListEl);
+    this.dryRunOverlay = overlay;
+    return overlay;
+  }
+  // ==================== State Sync & Handlers ====================
   applyLauncherVisibility() {
     if (!this.launcher) return;
     this.launcher.classList.toggle("yc-hidden", !this.globalSettings.showFloatingBall);
@@ -2002,33 +2052,39 @@ var YamadaCoopUI = class {
     this.worldbookNames = this.host.getWorldbookNames();
     this.presetNames = this.host.getPresetNames();
     const profiles = this.host.getConnectionProfiles();
-    this.profileSelect.innerHTML = "";
-    if (profiles.length === 0) {
-      this.profileSelect.append(el("option", { value: "" }, "\u672A\u68C0\u6D4B\u5230\u53EF\u7528 Connection Profile"));
-    } else {
-      this.profileSelect.append(el("option", { value: "" }, "\u8BF7\u9009\u62E9 Connection Profile\u2026"));
-      for (const p of profiles) {
-        const label = p.model ? `${p.name} (${p.model})` : p.name;
-        this.profileSelect.append(el("option", { value: p.id }, label));
+    if (this.profileSelect) {
+      this.profileSelect.innerHTML = "";
+      if (profiles.length === 0) {
+        this.profileSelect.append(el("option", { value: "" }, "\u672A\u68C0\u6D4B\u5230\u53EF\u7528 Connection Profile"));
+      } else {
+        this.profileSelect.append(el("option", { value: "" }, "\u8BF7\u9009\u62E9 Connection Profile\u2026"));
+        for (const p of profiles) {
+          const label = p.model ? `${p.name} (${p.model})` : p.name;
+          this.profileSelect.append(el("option", { value: p.id }, label));
+        }
       }
     }
-    this.presetSelect.innerHTML = "";
-    this.presetSelect.append(el("option", { value: "in_use" }, "\u590D\u7528\u5F53\u524D\u9884\u8BBE"));
-    for (const name of this.presetNames) {
-      this.presetSelect.append(el("option", { value: name }, name));
+    if (this.presetSelect) {
+      this.presetSelect.innerHTML = "";
+      this.presetSelect.append(el("option", { value: "in_use" }, "\u590D\u7528\u5F53\u524D\u9884\u8BBE"));
+      for (const name of this.presetNames) {
+        this.presetSelect.append(el("option", { value: name }, name));
+      }
     }
-    this.bookSelect.innerHTML = "";
-    if (this.worldbookNames.length === 0) {
-      this.bookSelect.append(el("option", { value: "" }, "\u5F53\u524D\u9152\u9986\u6CA1\u6709\u4E16\u754C\u4E66"));
-      this.activeBookName = "";
-    } else {
-      for (const name of this.worldbookNames) {
-        this.bookSelect.append(el("option", { value: name }, name));
+    if (this.bookSelect) {
+      this.bookSelect.innerHTML = "";
+      if (this.worldbookNames.length === 0) {
+        this.bookSelect.append(el("option", { value: "" }, "\u5F53\u524D\u9152\u9986\u6CA1\u6709\u4E16\u754C\u4E66"));
+        this.activeBookName = "";
+      } else {
+        for (const name of this.worldbookNames) {
+          this.bookSelect.append(el("option", { value: name }, name));
+        }
+        if (!this.activeBookName || !this.worldbookNames.includes(this.activeBookName)) {
+          this.activeBookName = this.worldbookNames[0];
+        }
+        this.bookSelect.value = this.activeBookName;
       }
-      if (!this.activeBookName || !this.worldbookNames.includes(this.activeBookName)) {
-        this.activeBookName = this.worldbookNames[0];
-      }
-      this.bookSelect.value = this.activeBookName;
     }
   }
   syncSettingsToForm() {
@@ -2038,6 +2094,21 @@ var YamadaCoopUI = class {
     this.taskInput.value = c.task;
     this.roundsInput.value = String(eff.rounds);
     this.stopRegexInput.value = c.stopRegex;
+    if (!this.apiModeSelect) return;
+    this.apiModeSelect.value = g.plannerApiMode;
+    this.profileSelect.value = g.connectionProfileId;
+    this.apiUrlInput.value = g.customApi.apiUrl;
+    this.apiKeyInput.value = g.customApi.apiKey;
+    this.apiModelInput.value = g.customApi.model;
+    this.apiMaxTokensInput.value = String(g.customApi.maxTokens);
+    this.apiTempInput.value = String(g.customApi.temperature);
+    this.presetSelect.value = this.presetNames.includes(g.replyPreset) ? g.replyPreset : "in_use";
+    this.roundDelayInput.value = String(g.roundDelaySec);
+    this.waitForMvuCheck.checked = g.waitForMvu;
+    this.mvuTimeoutInput.value = String(g.mvuWaitTimeoutSec);
+    this.maxRetriesInput.value = String(g.maxRetries);
+    this.showBallCheck.checked = g.showFloatingBall;
+    this.toggleApiModeSections(g.plannerApiMode);
     this.historyWindowInput.value = String(g.contextFilter.historyWindow);
     this.roleFilterSelect.value = g.contextFilter.roleFilter;
     this.maxCharsInput.value = String(g.contextFilter.maxCharsPerMessage);
@@ -2052,31 +2123,18 @@ var YamadaCoopUI = class {
     this.variablePathsInput.value = g.variablePaths;
     this.variableStopInput.value = g.variableStopExpr;
     this.stallLimitInput.value = String(g.stallLimitRounds);
-    this.apiModeSelect.value = g.plannerApiMode;
-    this.profileSelect.value = g.connectionProfileId;
-    this.apiUrlInput.value = g.customApi.apiUrl;
-    this.apiKeyInput.value = g.customApi.apiKey;
-    this.apiModelInput.value = g.customApi.model;
-    this.apiMaxTokensInput.value = String(g.customApi.maxTokens);
-    this.apiTempInput.value = String(g.customApi.temperature);
-    this.presetSelect.value = this.presetNames.includes(g.replyPreset) ? g.replyPreset : "in_use";
-    this.roundDelayInput.value = String(g.roundDelaySec);
-    this.waitForMvuCheck.checked = g.waitForMvu;
-    this.mvuTimeoutInput.value = String(g.mvuWaitTimeoutSec);
-    this.maxRetriesInput.value = String(g.maxRetries);
     this.includeCharCardCheck.checked = g.promptTemplates.includeCharCard;
     this.systemPromptInput.value = g.promptTemplates.systemTemplate;
     this.turnPromptInput.value = g.promptTemplates.turnTemplate;
     this.defaultTaskInput.value = g.defaultTask;
-    this.showBallCheck.checked = g.showFloatingBall;
-    this.toggleApiModeSections(g.plannerApiMode);
     this.renderEntryList();
   }
   toggleApiModeSections(mode) {
-    this.profileWrap.classList.toggle("yc-hidden", mode !== "profile");
-    this.customApiWrap.classList.toggle("yc-hidden", mode !== "custom");
+    this.profileWrap?.classList.toggle("yc-hidden", mode !== "profile");
+    this.customApiWrap?.classList.toggle("yc-hidden", mode !== "custom");
   }
   saveGlobalFromForm() {
+    if (!this.apiModeSelect) return;
     const mode = this.apiModeSelect.value;
     this.globalSettings = this.host.writeGlobalSettings({
       ...this.globalSettings,
@@ -2124,11 +2182,11 @@ var YamadaCoopUI = class {
       ...this.chatState,
       task: this.taskInput.value,
       stopRegex: this.stopRegexInput.value.trim(),
-      useCustomEntries: this.useChatEntriesCheck.checked
+      useCustomEntries: this.useChatEntriesCheck ? this.useChatEntriesCheck.checked : this.chatState.useCustomEntries
     });
   }
   updateRegexPreview() {
-    if (!this.globalSettings.contextFilter.regexEnabled) return;
+    if (!this.regexStatusHint || !this.globalSettings.contextFilter.regexEnabled) return;
     const raw = this.host.getRecentMessages(this.globalSettings.contextFilter.historyWindow);
     const res = filterContextMessages(raw, this.globalSettings.contextFilter);
     if (res.regexError) {
@@ -2144,6 +2202,7 @@ var YamadaCoopUI = class {
 ${last.message.slice(0, 320)}${last.message.length > 320 ? "\u2026" : ""}` : "\u6CA1\u6709\u4FDD\u7559\u4EFB\u4F55\u6D88\u606F";
   }
   async ensureActiveBookLoaded(force = false) {
+    if (!this.entryListEl) return;
     const bookName = this.activeBookName;
     if (!bookName) {
       this.renderEntryList();
@@ -2196,6 +2255,7 @@ ${last.message.slice(0, 320)}${last.message.length > 320 ? "\u2026" : ""}` : "\u
     this.renderEntryList();
   }
   renderEntryList() {
+    if (!this.entryListEl) return;
     const map = this.getActiveEntriesMap();
     const selectedSet = new Set(map[this.activeBookName] ?? []);
     const entries = this.getFilteredBookEntries();
@@ -2256,7 +2316,11 @@ ${last.message.slice(0, 320)}${last.message.length > 320 ? "\u2026" : ""}` : "\u
   }
   refreshChatView() {
     const charCtx = this.host.getCharacterContext();
-    this.subtitleEl.textContent = charCtx ? `${charCtx.characterName} \xB7 \u73A9\u5BB6\uFF1A${charCtx.userName}` : "\u672A\u6253\u5F00\u89D2\u8272\u6216\u7FA4\u804A";
+    const sub = charCtx ? `${charCtx.characterName} \xB7 \u73A9\u5BB6\uFF1A${charCtx.userName}` : "\u672A\u6253\u5F00\u89D2\u8272\u6216\u7FA4\u804A";
+    this.subtitleEl.textContent = sub;
+    if (this.cfgStatusHint && !this.runner.getSnapshot().busy) {
+      this.cfgStatusHint.textContent = sub;
+    }
     const raw = this.host.getRecentMessages(this.globalSettings.contextFilter.historyWindow);
     const list = this.previewExtracted ? filterContextMessages(raw, this.globalSettings.contextFilter).messages : raw.filter((m) => !m.isHidden && m.message.trim());
     this.renderMessages(list);
@@ -2308,32 +2372,12 @@ ${last.message.slice(0, 320)}${last.message.length > 320 ? "\u2026" : ""}` : "\u
     this.statusBar.setAttribute("data-error", String(snap.phase === "error"));
     this.statusBar.textContent = snap.statusText || "\u5C31\u7EEA";
     this.statusBar.title = snap.statusText || "";
+    if (this.cfgStatusHint && snap.busy) {
+      this.cfgStatusHint.textContent = snap.statusText;
+    }
     if (snap.phase === "waiting_reply" || snap.phase === "idle") {
       this.refreshChatView();
     }
-  }
-  buildDryRunOverlay() {
-    const overlay = el("div", { class: "yc-dryrun-overlay yc-hidden" });
-    const header = el("header", { class: "yc-header" });
-    const title = el("span", { class: "yc-title" }, "Dry-Run Prompt \u9884\u89C8");
-    const actions = el("div", { class: "yc-row-gap" });
-    const copyBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u590D\u5236\u5168\u6587");
-    copyBtn.addEventListener("click", () => {
-      if (!this.lastDryRunText) return;
-      void navigator.clipboard?.writeText(this.lastDryRunText).then(
-        () => notifyToast("\u5DF2\u590D\u5236 Dry-Run Prompt", "success"),
-        () => notifyToast("\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u4E2D\u590D\u5236", "error")
-      );
-    });
-    const closeBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u8FD4\u56DE");
-    closeBtn.addEventListener("click", () => overlay.classList.add("yc-hidden"));
-    actions.append(copyBtn, closeBtn);
-    header.append(title, actions);
-    this.dryRunStatsEl = el("div", { class: "yc-dryrun-stats" });
-    this.dryRunListEl = el("div", { class: "yc-dryrun-list" });
-    overlay.append(header, this.dryRunStatsEl, this.dryRunListEl);
-    this.dryRunOverlay = overlay;
-    return overlay;
   }
   async handleDryRun() {
     this.saveChatFromForm();
@@ -2412,7 +2456,8 @@ function bootstrap() {
     ui,
     runner,
     host,
-    open: (tab) => ui.open(tab),
+    open: () => ui.open(),
+    openConfig: (tab) => ui.openConfig(tab),
     close: () => ui.close()
   };
 }

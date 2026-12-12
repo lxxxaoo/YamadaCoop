@@ -1,6 +1,9 @@
-/* YamadaCoop - SillyTavern Native Extension Styles (isolated from ST global form CSS) */
+/* YamadaCoop - SillyTavern Native Extension Styles
+ * Scoped to both #yc-root (floating task runner) and #yc-st-extension-settings (native Extensions drawer config)
+ */
 
-#yc-root {
+#yc-root,
+#yc-st-extension-settings {
   --yc-bg: var(--SmartThemeBlurTintColor, rgba(22, 24, 30, 0.97));
   --yc-surface: rgba(255, 255, 255, 0.045);
   --yc-surface-hover: rgba(255, 255, 255, 0.09);
@@ -11,9 +14,460 @@
   --yc-accent-strong: #c27b35;
   --yc-danger: #d95d5d;
   --yc-shadow: 0 18px 46px var(--SmartThemeShadowColor, rgba(0, 0, 0, 0.6));
-  --yc-radius: 14px;
+  --yc-radius: 12px;
   --yc-font: var(--mainFontFamily, system-ui, -apple-system, "Segoe UI", sans-serif);
+}
 
+#yc-root *,
+#yc-root *::before,
+#yc-root *::after,
+#yc-st-extension-settings .yc-st-config *,
+#yc-st-extension-settings .yc-st-config *::before,
+#yc-st-extension-settings .yc-st-config *::after {
+  box-sizing: border-box;
+}
+
+/* ==================== Shared Controls (both Runner & ST Extensions Config) ==================== */
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--yc-border);
+  flex-shrink: 0;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-tab {
+  position: relative;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--yc-muted);
+  font-family: var(--yc-font);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  padding: 8px 12px;
+  height: auto;
+  min-height: 0;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-tab:hover {
+  color: var(--yc-text);
+  background: transparent;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-tab.yc-active {
+  color: var(--yc-accent);
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-tab.yc-active::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--yc-accent);
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--yc-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-input,
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-select,
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-textarea {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--yc-border);
+  border-radius: 7px;
+  background-color: rgba(0, 0, 0, 0.32);
+  color: var(--yc-text);
+  font-family: var(--yc-font);
+  font-size: 12.5px;
+  line-height: 1.4;
+  outline: none;
+  box-shadow: none;
+  transition: border-color 0.15s ease;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-input,
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-select {
+  height: 32px;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23c8c4bc' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px 12px;
+  cursor: pointer;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-select option {
+  background-color: #1c1f27;
+  color: #ebe8e2;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-input:focus,
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-select:focus,
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-textarea:focus {
+  border-color: var(--yc-accent);
+  box-shadow: 0 0 0 1px rgba(212, 148, 82, 0.25);
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-textarea {
+  resize: vertical;
+  min-height: 54px;
+  max-height: 220px;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-code-textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  min-height: 116px;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--yc-text);
+  cursor: pointer;
+  user-select: none;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.38);
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: none;
+  filter: none;
+  transform: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) input[type="checkbox"]::before,
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) input[type="checkbox"]::after {
+  display: none !important;
+  content: none !important;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) input[type="checkbox"]:checked {
+  border-color: var(--yc-accent);
+  background-color: var(--yc-accent-strong);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 11px 11px;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 11px;
+  border: 1px solid var(--yc-border);
+  border-radius: 7px;
+  background: var(--yc-surface);
+  color: var(--yc-text);
+  font-family: var(--yc-font);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-btn:hover:not(:disabled) {
+  background: var(--yc-surface-hover);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-btn-sm {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-btn-primary {
+  border-color: transparent;
+  background: linear-gradient(135deg, #c9833f, #a76326);
+  color: #fff;
+  font-weight: 600;
+  padding: 0 14px;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background: linear-gradient(135deg, #d38d48, #b26b2a);
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-btn-danger {
+  border-color: rgba(217, 93, 93, 0.5);
+  background: rgba(217, 93, 93, 0.16);
+  color: #f6b0b0;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--yc-border);
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-section:last-child {
+  border-bottom: 0;
+  padding-bottom: 2px;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-section-title {
+  margin: 0;
+  padding: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--yc-accent);
+  letter-spacing: 0.02em;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-row-between) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-row-gap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-hint {
+  font-size: 11.5px;
+  color: var(--yc-muted);
+  margin: 0;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-hint-error {
+  color: #f4a4a4;
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-badge {
+  font-size: 11px;
+  line-height: 1.3;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--yc-border);
+  background: var(--yc-surface);
+  color: var(--yc-muted);
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-badge[data-state="busy"] {
+  border-color: rgba(91, 189, 123, 0.5);
+  color: #9af0b5;
+  background: rgba(91, 189, 123, 0.15);
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-badge[data-state="error"] {
+  border-color: rgba(217, 93, 93, 0.5);
+  color: #f4a4a4;
+  background: rgba(217, 93, 93, 0.16);
+}
+
+:is(#yc-root, #yc-st-extension-settings .yc-st-config) .yc-empty {
+  text-align: center;
+  color: var(--yc-muted);
+  font-size: 12px;
+  padding: 14px 8px;
+}
+
+/* ==================== Native SillyTavern Extensions Config Panel ==================== */
+#yc-st-extension-settings .yc-st-config {
+  padding: 8px 4px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color-scheme: dark;
+  font-family: var(--yc-font);
+  font-size: 13px;
+  color: var(--yc-text);
+}
+
+#yc-st-extension-settings .yc-st-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--yc-surface);
+  border: 1px solid var(--yc-border);
+}
+
+#yc-st-extension-settings .yc-config-pane {
+  display: flex;
+  flex-direction: column;
+}
+
+#yc-st-extension-settings .yc-entry-list {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--yc-border);
+  border-radius: 8px;
+  padding: 5px;
+  background: rgba(0, 0, 0, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+#yc-st-extension-settings .yc-entry-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#yc-st-extension-settings .yc-entry-item:hover {
+  background: var(--yc-surface-hover);
+}
+
+#yc-st-extension-settings .yc-entry-item input[type="checkbox"] {
+  margin-top: 2px;
+}
+
+#yc-st-extension-settings .yc-entry-meta {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+#yc-st-extension-settings .yc-entry-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+#yc-st-extension-settings .yc-entry-title {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#yc-st-extension-settings .yc-entry-size {
+  font-size: 10.5px;
+  color: var(--yc-muted);
+  flex-shrink: 0;
+}
+
+#yc-st-extension-settings .yc-entry-keys {
+  font-size: 11px;
+  color: var(--yc-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#yc-st-extension-settings .yc-preview-box {
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--yc-border);
+  background: rgba(0, 0, 0, 0.28);
+  font-size: 11.5px;
+  color: var(--yc-muted);
+  max-height: 96px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ==================== Floating Task Runner ==================== */
+#yc-root {
   color-scheme: dark;
   font-family: var(--yc-font);
   font-size: 13px;
@@ -21,13 +475,6 @@
   color: var(--yc-text);
 }
 
-#yc-root *,
-#yc-root *::before,
-#yc-root *::after {
-  box-sizing: border-box;
-}
-
-/* Floating launcher button */
 #yc-root #yc-launcher {
   position: fixed;
   right: 20px;
@@ -57,7 +504,6 @@
 #yc-root #yc-launcher:hover {
   transform: translateY(-1px);
   filter: brightness(1.07);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.56);
 }
 
 #yc-root #yc-launcher .yc-dot {
@@ -79,14 +525,13 @@
   50% { opacity: 0.45; transform: scale(0.8); }
 }
 
-/* Main Drawer Panel — safely below ST #top-bar and above #yc-launcher */
 #yc-root #yc-panel {
   position: fixed;
   right: 20px;
   bottom: 70px;
   z-index: 3050;
-  width: min(460px, calc(100vw - 24px));
-  height: min(680px, calc(100dvh - 132px));
+  width: min(440px, calc(100vw - 24px));
+  height: min(640px, calc(100dvh - 132px));
   max-height: calc(100dvh - 132px);
   display: flex;
   flex-direction: column;
@@ -100,12 +545,11 @@
   color: var(--yc-text);
 }
 
-/* Header */
 #yc-root .yc-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   padding: 11px 14px 9px;
   border-bottom: 1px solid var(--yc-border);
   flex-shrink: 0;
@@ -127,29 +571,6 @@
 #yc-root .yc-title {
   font-size: 14.5px;
   font-weight: 700;
-  letter-spacing: 0.01em;
-}
-
-#yc-root .yc-badge {
-  font-size: 11px;
-  line-height: 1.3;
-  padding: 1px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--yc-border);
-  background: var(--yc-surface);
-  color: var(--yc-muted);
-}
-
-#yc-root .yc-badge[data-state="busy"] {
-  border-color: rgba(91, 189, 123, 0.5);
-  color: #9af0b5;
-  background: rgba(91, 189, 123, 0.15);
-}
-
-#yc-root .yc-badge[data-state="error"] {
-  border-color: rgba(217, 93, 93, 0.5);
-  color: #f4a4a4;
-  background: rgba(217, 93, 93, 0.16);
 }
 
 #yc-root .yc-subtitle {
@@ -173,7 +594,7 @@
   border-radius: 7px;
   background: transparent;
   color: var(--yc-muted);
-  font-size: 18px;
+  font-size: 16px;
   line-height: 1;
   cursor: pointer;
   flex-shrink: 0;
@@ -185,101 +606,16 @@
   color: var(--yc-text);
 }
 
-/* Tabs */
-#yc-root .yc-tabs {
-  display: flex;
-  gap: 4px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--yc-border);
-  flex-shrink: 0;
-}
-
-#yc-root .yc-tab {
-  position: relative;
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--yc-muted);
-  font-family: var(--yc-font);
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 1.3;
-  padding: 9px 12px;
-  height: auto;
-  min-height: 0;
-  cursor: pointer;
-  box-shadow: none;
-}
-
-#yc-root .yc-tab:hover {
-  color: var(--yc-text);
-  background: transparent;
-}
-
-#yc-root .yc-tab.yc-active {
-  color: var(--yc-accent);
-}
-
-#yc-root .yc-tab.yc-active::after {
-  content: "";
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 0;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--yc-accent);
-}
-
-/* Body & Panes */
 #yc-root .yc-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-#yc-root .yc-pane {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   padding: 12px 14px;
   gap: 10px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
-}
-
-#yc-root .yc-pane-play {
   overflow: hidden;
 }
 
-#yc-root .yc-pane::-webkit-scrollbar,
-#yc-root .yc-history::-webkit-scrollbar,
-#yc-root .yc-entry-list::-webkit-scrollbar,
-#yc-root .yc-dryrun-list::-webkit-scrollbar {
-  width: 6px;
-}
-
-#yc-root .yc-pane::-webkit-scrollbar-thumb,
-#yc-root .yc-history::-webkit-scrollbar-thumb,
-#yc-root .yc-entry-list::-webkit-scrollbar-thumb,
-#yc-root .yc-dryrun-list::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.22);
-  border-radius: 999px;
-}
-
-#yc-root .yc-pane::-webkit-scrollbar-track,
-#yc-root .yc-history::-webkit-scrollbar-track,
-#yc-root .yc-entry-list::-webkit-scrollbar-track,
-#yc-root .yc-dryrun-list::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-/* Recent chat box */
 #yc-root .yc-context-box {
   flex: 1 1 auto;
   min-height: 110px;
@@ -315,6 +651,17 @@
   scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
 
+#yc-root .yc-history::-webkit-scrollbar,
+#yc-root .yc-dryrun-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+#yc-root .yc-history::-webkit-scrollbar-thumb,
+#yc-root .yc-dryrun-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
 #yc-root .yc-msg {
   flex-shrink: 0;
   padding: 7px 9px;
@@ -326,11 +673,6 @@
 #yc-root .yc-msg[data-role="user"] {
   border-left-color: #6ea8fe;
   background: rgba(110, 168, 254, 0.09);
-}
-
-#yc-root .yc-msg[data-role="system"] {
-  border-left-color: rgba(255, 255, 255, 0.3);
-  opacity: 0.8;
 }
 
 #yc-root .yc-msg-name {
@@ -351,146 +693,6 @@
   color: var(--yc-text);
 }
 
-#yc-root .yc-empty {
-  text-align: center;
-  color: var(--yc-muted);
-  font-size: 12px;
-  padding: 18px 8px;
-}
-
-/* Form controls (explicitly override SillyTavern global form styles) */
-#yc-root .yc-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-}
-
-#yc-root .yc-label {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--yc-muted);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 0;
-}
-
-#yc-root .yc-input,
-#yc-root .yc-select,
-#yc-root .yc-textarea {
-  width: 100%;
-  height: auto;
-  min-height: 0;
-  margin: 0;
-  padding: 6px 10px;
-  border: 1px solid var(--yc-border);
-  border-radius: 7px;
-  background-color: rgba(0, 0, 0, 0.32);
-  color: var(--yc-text);
-  font-family: var(--yc-font);
-  font-size: 12.5px;
-  line-height: 1.4;
-  outline: none;
-  box-shadow: none;
-  transition: border-color 0.15s ease;
-}
-
-#yc-root .yc-input,
-#yc-root .yc-select {
-  height: 32px;
-}
-
-#yc-root .yc-select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding-right: 28px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23c8c4bc' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 9px center;
-  background-size: 12px 12px;
-  cursor: pointer;
-}
-
-#yc-root .yc-select option {
-  background-color: #1c1f27;
-  color: #ebe8e2;
-}
-
-#yc-root .yc-input:focus,
-#yc-root .yc-select:focus,
-#yc-root .yc-textarea:focus {
-  border-color: var(--yc-accent);
-  box-shadow: 0 0 0 1px rgba(212, 148, 82, 0.25);
-}
-
-#yc-root .yc-textarea {
-  resize: vertical;
-  min-height: 56px;
-  max-height: 170px;
-}
-
-#yc-root .yc-code-textarea {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px;
-  line-height: 1.45;
-  min-height: 104px;
-}
-
-/* Custom checkbox — completely overrides SillyTavern's white global checkbox */
-#yc-root .yc-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  font-size: 12.5px;
-  line-height: 1.35;
-  color: var(--yc-text);
-  cursor: pointer;
-  user-select: none;
-}
-
-#yc-root input[type="checkbox"] {
-  appearance: none;
-  -webkit-appearance: none;
-  width: 16px;
-  height: 16px;
-  min-width: 16px;
-  min-height: 16px;
-  margin: 0;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.38);
-  display: inline-grid;
-  place-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  box-shadow: none;
-  filter: none;
-  transform: none;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
-}
-
-#yc-root input[type="checkbox"]::before,
-#yc-root input[type="checkbox"]::after {
-  display: none !important;
-  content: none !important;
-}
-
-#yc-root input[type="checkbox"]:checked {
-  border-color: var(--yc-accent);
-  background-color: var(--yc-accent-strong);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: 11px 11px;
-}
-
-/* Play controls */
 #yc-root .yc-play-controls {
   display: flex;
   flex-direction: column;
@@ -522,145 +724,6 @@
   padding: 4px 6px;
 }
 
-#yc-root .yc-btn-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-#yc-root .yc-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 30px;
-  min-height: 0;
-  margin: 0;
-  padding: 0 11px;
-  border: 1px solid var(--yc-border);
-  border-radius: 7px;
-  background: var(--yc-surface);
-  color: var(--yc-text);
-  font-family: var(--yc-font);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  white-space: nowrap;
-  box-shadow: none;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-#yc-root .yc-btn:hover:not(:disabled) {
-  background: var(--yc-surface-hover);
-  border-color: rgba(255, 255, 255, 0.28);
-}
-
-#yc-root .yc-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-#yc-root .yc-btn-sm {
-  height: 24px;
-  padding: 0 8px;
-  font-size: 11px;
-  border-radius: 6px;
-}
-
-#yc-root .yc-btn-primary {
-  border-color: transparent;
-  background: linear-gradient(135deg, #c9833f, #a76326);
-  color: #fff;
-  font-weight: 600;
-  padding: 0 14px;
-}
-
-#yc-root .yc-btn-primary:hover:not(:disabled) {
-  filter: brightness(1.08);
-  background: linear-gradient(135deg, #d38d48, #b26b2a);
-}
-
-#yc-root .yc-btn-danger {
-  border-color: rgba(217, 93, 93, 0.5);
-  background: rgba(217, 93, 93, 0.16);
-  color: #f6b0b0;
-}
-
-#yc-root .yc-btn-danger:hover:not(:disabled) {
-  background: rgba(217, 93, 93, 0.28);
-}
-
-#yc-root .yc-status-bar {
-  height: 30px;
-  display: flex;
-  align-items: center;
-  font-size: 11.5px;
-  color: var(--yc-muted);
-  padding: 0 9px;
-  border-radius: 7px;
-  background: rgba(0, 0, 0, 0.24);
-  border: 1px solid var(--yc-border);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-#yc-root .yc-status-bar[data-error="true"] {
-  color: #f4a4a4;
-  border-color: rgba(217, 93, 93, 0.45);
-  background: rgba(217, 93, 93, 0.14);
-}
-
-/* Settings sections */
-#yc-root .yc-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--yc-border);
-  flex-shrink: 0;
-}
-
-#yc-root .yc-section:last-child {
-  border-bottom: 0;
-  padding-bottom: 4px;
-}
-
-#yc-root .yc-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-#yc-root .yc-section-title {
-  margin: 0;
-  padding: 0;
-  font-size: 12.5px;
-  font-weight: 700;
-  line-height: 1.3;
-  color: var(--yc-accent);
-  letter-spacing: 0.02em;
-}
-
-#yc-root .yc-grid-2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-#yc-root .yc-hint {
-  font-size: 11.5px;
-  color: var(--yc-muted);
-  margin: 0;
-}
-
-#yc-root .yc-hint-error {
-  color: #f4a4a4;
-}
-
 #yc-root .yc-chips {
   display: inline-flex;
   align-items: center;
@@ -689,100 +752,35 @@
   border-color: var(--yc-accent);
 }
 
-#yc-root .yc-entry-list {
-  max-height: 210px;
-  overflow-y: auto;
-  border: 1px solid var(--yc-border);
-  border-radius: 8px;
-  padding: 5px;
-  background: rgba(0, 0, 0, 0.24);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
-}
-
-#yc-root .yc-entry-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 5px 6px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-#yc-root .yc-entry-item:hover {
-  background: var(--yc-surface-hover);
-}
-
-#yc-root .yc-entry-item input[type="checkbox"] {
-  margin-top: 2px;
-}
-
-#yc-root .yc-entry-meta {
-  min-width: 0;
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-#yc-root .yc-entry-title-row {
-  display: flex;
+#yc-root .yc-btn-group {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
-}
-
-#yc-root .yc-entry-title {
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-#yc-root .yc-entry-size {
-  font-size: 10.5px;
-  color: var(--yc-muted);
   flex-shrink: 0;
 }
 
-#yc-root .yc-entry-keys {
-  font-size: 11px;
-  color: var(--yc-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-#yc-root .yc-row-between {
+#yc-root .yc-status-bar {
+  height: 30px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-#yc-root .yc-row-gap {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-#yc-root .yc-preview-box {
-  padding: 7px 9px;
-  border-radius: 8px;
-  border: 1px solid var(--yc-border);
-  background: rgba(0, 0, 0, 0.28);
   font-size: 11.5px;
   color: var(--yc-muted);
-  max-height: 92px;
-  overflow-y: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--yc-border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* Dry-Run overlay inside panel */
+#yc-root .yc-status-bar[data-error="true"] {
+  color: #f4a4a4;
+  border-color: rgba(217, 93, 93, 0.45);
+  background: rgba(217, 93, 93, 0.14);
+}
+
+/* Dry-Run overlay */
 #yc-root .yc-dryrun-overlay {
   position: absolute;
   inset: 0;
@@ -856,26 +854,6 @@
   display: none !important;
 }
 
-/* SillyTavern Extensions Menu inline settings card */
-#yc-st-extension-settings .yc-st-settings {
-  padding: 8px 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-#yc-st-extension-settings .yc-st-settings-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-#yc-st-extension-settings .yc-st-settings-row .menu_button {
-  flex: 1;
-  margin: 0;
-}
-
-/* Mobile / narrow viewport */
 @media (max-width: 520px) {
   #yc-root #yc-panel {
     right: 8px;

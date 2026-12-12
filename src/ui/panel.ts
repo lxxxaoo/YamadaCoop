@@ -20,7 +20,7 @@ import type {
 import { summarizeWorldbookEntries } from '../core/worldbook';
 import { notifyToast, SillyTavernHostAdapter } from '../host/sillytavern';
 
-export type YamadaTab = 'task' | 'context' | 'api';
+export type ConfigTab = 'api' | 'context' | 'prompt';
 
 const ROOT_ID = 'yc-root';
 const ST_SETTINGS_ID = 'yc-st-extension-settings';
@@ -47,7 +47,7 @@ export class YamadaCoopUI {
   private launcher: HTMLButtonElement | null = null;
   private panel: HTMLElement | null = null;
   private isOpen = false;
-  private activeTab: YamadaTab = 'task';
+  private activeConfigTab: ConfigTab = 'api';
   private previewExtracted = false;
 
   private worldbookNames: string[] = [];
@@ -59,17 +59,9 @@ export class YamadaCoopUI {
   private chatState: ChatCoopState;
   private unsubscribers: Array<() => void> = [];
 
-  // Header & tabs
+  // Floating Task Runner refs
   private subtitleEl!: HTMLElement;
   private badgeEl!: HTMLElement;
-  private tabTaskBtn!: HTMLButtonElement;
-  private tabContextBtn!: HTMLButtonElement;
-  private tabApiBtn!: HTMLButtonElement;
-  private paneTask!: HTMLElement;
-  private paneContext!: HTMLElement;
-  private paneApi!: HTMLElement;
-
-  // Task tab refs
   private historyEl!: HTMLElement;
   private previewModeBtn!: HTMLButtonElement;
   private taskInput!: HTMLTextAreaElement;
@@ -85,7 +77,35 @@ export class YamadaCoopUI {
   private dryRunListEl!: HTMLElement;
   private lastDryRunText = '';
 
-  // Context tab refs
+  // Native ST Extensions Config refs
+  private cfgTabApiBtn!: HTMLButtonElement;
+  private cfgTabContextBtn!: HTMLButtonElement;
+  private cfgTabPromptBtn!: HTMLButtonElement;
+  private cfgPaneApi!: HTMLElement;
+  private cfgPaneContext!: HTMLElement;
+  private cfgPanePrompt!: HTMLElement;
+  private cfgStatusHint!: HTMLElement;
+
+  // API & Runtime config refs
+  private apiModeSelect!: HTMLSelectElement;
+  private profileWrap!: HTMLElement;
+  private profileSelect!: HTMLSelectElement;
+  private customApiWrap!: HTMLElement;
+  private apiUrlInput!: HTMLInputElement;
+  private apiKeyInput!: HTMLInputElement;
+  private apiModelInput!: HTMLInputElement;
+  private apiMaxTokensInput!: HTMLInputElement;
+  private apiTempInput!: HTMLInputElement;
+  private testApiBtn!: HTMLButtonElement;
+  private testApiResult!: HTMLElement;
+  private presetSelect!: HTMLSelectElement;
+  private roundDelayInput!: HTMLInputElement;
+  private waitForMvuCheck!: HTMLInputElement;
+  private mvuTimeoutInput!: HTMLInputElement;
+  private maxRetriesInput!: HTMLInputElement;
+  private showBallCheck!: HTMLInputElement;
+
+  // Context & Worldbook config refs
   private historyWindowInput!: HTMLInputElement;
   private roleFilterSelect!: HTMLSelectElement;
   private maxCharsInput!: HTMLInputElement;
@@ -108,29 +128,11 @@ export class YamadaCoopUI {
   private variableStopInput!: HTMLInputElement;
   private stallLimitInput!: HTMLInputElement;
 
-  // API & Prompt tab refs
-  private apiModeSelect!: HTMLSelectElement;
-  private profileWrap!: HTMLElement;
-  private profileSelect!: HTMLSelectElement;
-  private customApiWrap!: HTMLElement;
-  private apiUrlInput!: HTMLInputElement;
-  private apiKeyInput!: HTMLInputElement;
-  private apiModelInput!: HTMLInputElement;
-  private apiMaxTokensInput!: HTMLInputElement;
-  private apiTempInput!: HTMLInputElement;
-  private testApiBtn!: HTMLButtonElement;
-  private testApiResult!: HTMLElement;
-  private presetSelect!: HTMLSelectElement;
-  private roundDelayInput!: HTMLInputElement;
-  private waitForMvuCheck!: HTMLInputElement;
-  private mvuTimeoutInput!: HTMLInputElement;
-  private maxRetriesInput!: HTMLInputElement;
-
+  // Prompt config refs
   private includeCharCardCheck!: HTMLInputElement;
   private systemPromptInput!: HTMLTextAreaElement;
   private turnPromptInput!: HTMLTextAreaElement;
   private defaultTaskInput!: HTMLTextAreaElement;
-  private showBallCheck!: HTMLInputElement;
 
   constructor(
     private readonly host: SillyTavernHostAdapter,
@@ -143,11 +145,12 @@ export class YamadaCoopUI {
   mount(): void {
     this.unmount();
 
+    // 1. Mount floating Task Runner
     const root = el('div', { id: ROOT_ID });
     const launcher = el('button', {
       id: 'yc-launcher',
       type: 'button',
-      'aria-label': '打开 YamadaCoop 面板',
+      'aria-label': '打开 YamadaCoop 任务面板',
       'data-busy': 'false',
     });
     launcher.append(el('span', { class: 'yc-dot' }), el('span', undefined, 'YamadaCoop'));
@@ -156,10 +159,10 @@ export class YamadaCoopUI {
       id: 'yc-panel',
       class: 'yc-hidden',
       role: 'dialog',
-      'aria-label': 'YamadaCoop 自动化陪玩与测试面板',
+      'aria-label': 'YamadaCoop 自动化任务面板',
     });
 
-    panel.append(this.buildHeader(), this.buildTabs(), this.buildBody(), this.buildDryRunOverlay());
+    panel.append(this.buildRunnerHeader(), this.buildRunnerBody(), this.buildDryRunOverlay());
     root.append(launcher, panel);
     document.body.append(root);
 
@@ -177,6 +180,9 @@ export class YamadaCoopUI {
     window.addEventListener('keydown', onKeyDown);
     this.unsubscribers.push(() => window.removeEventListener('keydown', onKeyDown));
 
+    // 2. Mount full Configuration Panel inside SillyTavern's native Extensions drawer
+    this.mountSTExtensionsConfig();
+
     this.unsubscribers.push(this.runner.subscribe(snap => this.applyRunnerSnapshot(snap)));
 
     this.unsubscribers.push(
@@ -192,6 +198,7 @@ export class YamadaCoopUI {
     this.unsubscribers.push(
       this.host.onHostEvent('MESSAGE_RECEIVED', () => {
         if (this.isOpen) this.refreshChatView();
+        this.updateRegexPreview();
       }),
     );
     this.unsubscribers.push(
@@ -200,11 +207,12 @@ export class YamadaCoopUI {
       }),
     );
 
-    this.mountSTExtensionsEntry();
     this.applyLauncherVisibility();
-    this.syncSettingsToForm();
     this.refreshHostCatalogs();
+    this.syncSettingsToForm();
     this.refreshChatView();
+    this.updateRegexPreview();
+    void this.ensureActiveBookLoaded();
   }
 
   unmount(): void {
@@ -223,18 +231,13 @@ export class YamadaCoopUI {
     this.panel = null;
   }
 
-  open(tab?: YamadaTab): void {
-    if (tab) this.switchTab(tab);
+  open(): void {
     this.isOpen = true;
     this.panel?.classList.remove('yc-hidden');
     this.chatState = this.host.readChatState();
     this.globalSettings = this.host.readGlobalSettings();
-    this.refreshHostCatalogs();
     this.syncSettingsToForm();
     this.refreshChatView();
-    if (this.activeTab === 'context') {
-      void this.ensureActiveBookLoaded();
-    }
   }
 
   close(): void {
@@ -247,396 +250,114 @@ export class YamadaCoopUI {
     else this.open();
   }
 
-  private switchTab(tab: YamadaTab): void {
-    this.activeTab = tab;
-    this.tabTaskBtn.classList.toggle('yc-active', tab === 'task');
-    this.tabContextBtn.classList.toggle('yc-active', tab === 'context');
-    this.tabApiBtn.classList.toggle('yc-active', tab === 'api');
+  /**
+   * Opens SillyTavern's native Extensions drawer, expands YamadaCoop's config drawer,
+   * and switches to the requested config tab.
+   */
+  openConfig(tab: ConfigTab = 'api'): void {
+    this.switchConfigTab(tab);
+    this.refreshHostCatalogs();
+    this.syncSettingsToForm();
 
-    this.paneTask.classList.toggle('yc-hidden', tab !== 'task');
-    this.paneContext.classList.toggle('yc-hidden', tab !== 'context');
-    this.paneApi.classList.toggle('yc-hidden', tab !== 'api');
+    const extDrawer = document.getElementById('rm_extensions_block');
+    const isExtOpen = extDrawer?.classList.contains('openDrawer');
+    if (!isExtOpen) {
+      const toggleBtn = document.querySelector<HTMLElement>('#extensions-settings-button .drawer-toggle');
+      toggleBtn?.click();
+    }
 
-    if (tab === 'task') {
-      this.refreshChatView();
-    } else if (tab === 'context') {
+    setTimeout(() => {
+      const root = document.getElementById(ST_SETTINGS_ID);
+      if (!root) return;
+      const content = root.querySelector<HTMLElement>('.inline-drawer-content');
+      const isExpanded = content && getComputedStyle(content).display !== 'none';
+      if (!isExpanded) {
+        root.querySelector<HTMLElement>('.inline-drawer-toggle')?.click();
+      }
+      root.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 150);
+  }
+
+  switchConfigTab(tab: ConfigTab): void {
+    this.activeConfigTab = tab;
+    this.cfgTabApiBtn?.classList.toggle('yc-active', tab === 'api');
+    this.cfgTabContextBtn?.classList.toggle('yc-active', tab === 'context');
+    this.cfgTabPromptBtn?.classList.toggle('yc-active', tab === 'prompt');
+
+    this.cfgPaneApi?.classList.toggle('yc-hidden', tab !== 'api');
+    this.cfgPaneContext?.classList.toggle('yc-hidden', tab !== 'context');
+    this.cfgPanePrompt?.classList.toggle('yc-hidden', tab !== 'prompt');
+
+    if (tab === 'context') {
       this.refreshHostCatalogs();
-      this.syncSettingsToForm();
       this.updateRegexPreview();
       void this.ensureActiveBookLoaded();
-    } else {
+    } else if (tab === 'api') {
       this.refreshHostCatalogs();
       this.syncSettingsToForm();
     }
   }
 
-  private buildHeader(): HTMLElement {
-    const header = el('header', { class: 'yc-header' });
-    const brand = el('div', { class: 'yc-brand' });
-    const titleRow = el('div', { class: 'yc-title-row' });
-    const title = el('span', { class: 'yc-title' }, 'YamadaCoop');
-    this.badgeEl = el('span', { class: 'yc-badge', 'data-state': 'idle' }, '就绪');
-    titleRow.append(title, this.badgeEl);
+  // ==================== Native SillyTavern Extensions Config Panel ====================
+  private mountSTExtensionsConfig(): void {
+    const container =
+      document.getElementById('extensions_settings2') ?? document.getElementById('extensions_settings');
+    if (!container) return;
 
-    this.subtitleEl = el('div', { class: 'yc-subtitle' }, '未选择角色');
-    brand.append(titleRow, this.subtitleEl);
+    document.getElementById(ST_SETTINGS_ID)?.remove();
 
-    const closeBtn = el(
-      'button',
-      { class: 'yc-icon-btn', type: 'button', title: '关闭面板 (Esc)', 'aria-label': '关闭面板' },
-      '×',
+    const wrapper = el('div', { id: ST_SETTINGS_ID, class: 'inline-drawer' });
+    const header = el('div', { class: 'inline-drawer-toggle inline-drawer-header' });
+    header.append(
+      el('b', undefined, 'YamadaCoop · AI 自动化测试 / 陪玩'),
+      el('div', { class: 'inline-drawer-icon fa-solid fa-circle-chevron-down down' }),
     );
-    closeBtn.addEventListener('click', () => this.close());
 
-    header.append(brand, closeBtn);
-    return header;
-  }
+    const drawerContent = el('div', { class: 'inline-drawer-content' });
+    const cfg = el('div', { class: 'yc-st-config' });
 
-  private buildTabs(): HTMLElement {
-    const nav = el('nav', { class: 'yc-tabs' });
-    this.tabTaskBtn = el('button', { class: 'yc-tab yc-active', type: 'button' }, '任务');
-    this.tabContextBtn = el('button', { class: 'yc-tab', type: 'button' }, '上下文');
-    this.tabApiBtn = el('button', { class: 'yc-tab', type: 'button' }, 'API / Prompt');
-
-    this.tabTaskBtn.addEventListener('click', () => this.switchTab('task'));
-    this.tabContextBtn.addEventListener('click', () => this.switchTab('context'));
-    this.tabApiBtn.addEventListener('click', () => this.switchTab('api'));
-
-    nav.append(this.tabTaskBtn, this.tabContextBtn, this.tabApiBtn);
-    return nav;
-  }
-
-  private buildBody(): HTMLElement {
-    const body = el('div', { class: 'yc-body' });
-    this.paneTask = this.buildTaskPane();
-    this.paneContext = this.buildContextPane();
-    this.paneApi = this.buildApiPromptPane();
-    body.append(this.paneTask, this.paneContext, this.paneApi);
-    return body;
-  }
-
-  // ==================== Tab 1: Task ====================
-  private buildTaskPane(): HTMLElement {
-    const pane = el('div', { class: 'yc-pane yc-pane-play' });
-
-    const ctxBox = el('div', { class: 'yc-context-box' });
-    const boxHead = el('div', { class: 'yc-box-head' });
-    boxHead.append(el('span', undefined, '最近对话'));
-
-    const headBtns = el('div', { class: 'yc-row-gap' });
-    this.previewModeBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '视图：原文');
-    this.previewModeBtn.addEventListener('click', () => {
-      this.previewExtracted = !this.previewExtracted;
-      this.previewModeBtn.textContent = this.previewExtracted ? '视图：提取后' : '视图：原文';
-      this.refreshChatView();
-    });
-    const refreshBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '刷新');
-    refreshBtn.addEventListener('click', () => this.refreshChatView());
-    headBtns.append(this.previewModeBtn, refreshBtn);
-    boxHead.append(headBtns);
-
-    this.historyEl = el('div', { class: 'yc-history' });
-    ctxBox.append(boxHead, this.historyEl);
-
-    const controls = el('div', { class: 'yc-play-controls' });
-
-    // Current Task goal (per-chat persisted)
-    const taskField = el('label', { class: 'yc-field' });
-    taskField.append(el('span', { class: 'yc-label' }, '本次任务目标（按聊天保存，留空用全局默认）'));
-    this.taskInput = el('textarea', {
-      class: 'yc-textarea',
-      style: 'min-height: 54px;',
-      placeholder: '例如：保持善良选项，主动前往灰雾谷触发并推进《雾人的新女王》走向「立王」结局',
-    });
-    this.taskInput.addEventListener('change', () => this.saveChatFromForm());
-    taskField.append(this.taskInput);
-
-    // Rounds + quick presets + Stop regex
-    const taskMetaRow = el('div', { class: 'yc-row-between' });
-    const roundsWrap = el('label', { class: 'yc-rounds-wrap' });
-    this.roundsInput = el('input', {
-      class: 'yc-input yc-rounds-input',
-      type: 'number',
-      min: '1',
-      max: '500',
-      value: String(this.globalSettings.defaultRounds),
-    });
-    this.roundsInput.addEventListener('change', () => {
-      const val = Math.max(1, Math.min(500, Math.round(Number(this.roundsInput.value) || 1)));
-      this.roundsInput.value = String(val);
-      this.chatState = this.host.writeChatState({ ...this.chatState, rounds: val });
-    });
-    roundsWrap.append('运行', this.roundsInput, '轮');
-
-    const chips = el('div', { class: 'yc-chips' });
-    for (const presetN of [10, 30, 100]) {
-      const chip = el('button', { class: 'yc-chip', type: 'button' }, `${presetN}轮`);
-      chip.addEventListener('click', () => {
-        this.roundsInput.value = String(presetN);
-        this.chatState = this.host.writeChatState({ ...this.chatState, rounds: presetN });
-      });
-      chips.append(chip);
-    }
-    taskMetaRow.append(roundsWrap, chips);
-
-    const stopField = el('label', { class: 'yc-field' });
-    this.stopRegexInput = el('input', {
-      class: 'yc-input',
-      type: 'text',
-      placeholder: '可选停止条件正则（角色回复命中即停，如：往事归档|终局）',
-    });
-    this.stopRegexInput.addEventListener('change', () => this.saveChatFromForm());
-    stopField.append(this.stopRegexInput);
-
-    // Optional manual single-round action
-    this.manualInput = el('textarea', {
-      class: 'yc-textarea',
-      style: 'min-height: 46px;',
-      placeholder: '可选：手动输入一轮行动（留空则按上方任务自动跑；Ctrl+Enter 发送）',
-    });
-    this.manualInput.addEventListener('input', () => this.updateRunButtonLabel());
-    this.manualInput.addEventListener('keydown', ev => {
-      if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
-        ev.preventDefault();
-        void this.handleRun();
-      }
-    });
-
-    const actionRow = el('div', { class: 'yc-action-row' });
-    this.statusBar = el('div', { class: 'yc-status-bar', style: 'flex:1;min-width:0;', 'data-error': 'false' }, '就绪');
-
-    const btnGroup = el('div', { class: 'yc-btn-group' });
-    this.dryRunBtn = el('button', { class: 'yc-btn', type: 'button', title: '仅预览发给测试 AI 的完整 Prompt，不发送请求' }, '预览');
-    this.dryRunBtn.addEventListener('click', () => void this.handleDryRun());
-
-    this.stopBtn = el('button', { class: 'yc-btn yc-btn-danger yc-hidden', type: 'button' }, '停止');
-    this.stopBtn.addEventListener('click', () => this.runner.stop());
-
-    this.runBtn = el('button', { class: 'yc-btn yc-btn-primary', type: 'button' }, '开始任务');
-    this.runBtn.addEventListener('click', () => void this.handleRun());
-
-    btnGroup.append(this.dryRunBtn, this.stopBtn, this.runBtn);
-    actionRow.append(this.statusBar, btnGroup);
-
-    controls.append(taskField, taskMetaRow, stopField, this.manualInput, actionRow);
-    pane.append(ctxBox, controls);
-    return pane;
-  }
-
-  // ==================== Tab 2: Context & Worldbook Entries ====================
-  private buildContextPane(): HTMLElement {
-    const pane = el('div', { class: 'yc-pane yc-hidden' });
-
-    // Section 1: Context visibility scope
-    const secScope = el('section', { class: 'yc-section' });
-    secScope.append(el('h3', { class: 'yc-section-title' }, '上下文可见范围'));
-
-    const gridScope = el('div', { class: 'yc-grid-2' });
-    const winField = el('label', { class: 'yc-field' });
-    winField.append(el('span', { class: 'yc-label' }, '可见最近楼数 (1-200)'));
-    this.historyWindowInput = el('input', { class: 'yc-input', type: 'number', min: '1', max: '200' });
-    this.historyWindowInput.addEventListener('change', () => this.saveGlobalFromForm());
-    winField.append(this.historyWindowInput);
-
-    const maxField = el('label', { class: 'yc-field' });
-    maxField.append(el('span', { class: 'yc-label' }, '单条字数上限 (0不限)'));
-    this.maxCharsInput = el('input', { class: 'yc-input', type: 'number', min: '0', max: '50000', step: '200' });
-    this.maxCharsInput.addEventListener('change', () => this.saveGlobalFromForm());
-    maxField.append(this.maxCharsInput);
-    gridScope.append(winField, maxField);
-
-    const roleField = el('label', { class: 'yc-field' });
-    roleField.append(el('span', { class: 'yc-label' }, '包含消息角色'));
-    this.roleFilterSelect = el('select', { class: 'yc-select' });
-    this.roleFilterSelect.append(
-      el('option', { value: 'all' }, '全部消息（用户 + 角色 + 系统）'),
-      el('option', { value: 'dialog' }, '仅对话（用户 + 角色）'),
-      el('option', { value: 'assistant_only' }, '仅角色回复（assistant）'),
-    );
-    this.roleFilterSelect.addEventListener('change', () => this.saveGlobalFromForm());
-    roleField.append(this.roleFilterSelect);
-
-    secScope.append(gridScope, roleField);
-
-    // Section 2: Regex Context Extraction
-    const secRegex = el('section', { class: 'yc-section' });
-    secRegex.append(el('h3', { class: 'yc-section-title' }, '正则提取上下文（仅提取匹配内容）'));
-
-    const regexToggle = el('label', { class: 'yc-check' });
-    this.regexEnabledCheck = el('input', { type: 'checkbox' });
-    this.regexEnabledCheck.addEventListener('change', () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    regexToggle.append(this.regexEnabledCheck, '启用正则提取（适合剥离状态栏 / 变量块，只保留正文）');
-    secRegex.append(regexToggle);
-
-    this.regexFieldsWrap = el('div', { class: 'yc-field yc-hidden', style: 'gap:8px;' });
-
-    const patField = el('label', { class: 'yc-field' });
-    patField.append(el('span', { class: 'yc-label' }, '正则表达式（例如：<content>([\\s\\S]*?)</content>）'));
-    this.regexPatternInput = el('input', {
-      class: 'yc-input',
-      type: 'text',
-      placeholder: '<content>([\\s\\S]*?)</content>',
-    });
-    this.regexPatternInput.addEventListener('input', () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    patField.append(this.regexPatternInput);
-
-    const regexGrid = el('div', { class: 'yc-grid-2' });
-    const flagsField = el('label', { class: 'yc-field' });
-    flagsField.append(el('span', { class: 'yc-label' }, 'Flags'));
-    this.regexFlagsInput = el('input', { class: 'yc-input', type: 'text', placeholder: 'gs' });
-    this.regexFlagsInput.addEventListener('input', () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    flagsField.append(this.regexFlagsInput);
-
-    const modeField = el('label', { class: 'yc-field' });
-    modeField.append(el('span', { class: 'yc-label' }, '提取内容'));
-    this.regexModeSelect = el('select', { class: 'yc-select' });
-    this.regexModeSelect.append(
-      el('option', { value: 'group1' }, '优先第 1 捕获组'),
-      el('option', { value: 'full_match' }, '整段匹配结果'),
-    );
-    this.regexModeSelect.addEventListener('change', () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    modeField.append(this.regexModeSelect);
-    regexGrid.append(flagsField, modeField);
-
-    const noMatchField = el('label', { class: 'yc-field' });
-    noMatchField.append(el('span', { class: 'yc-label' }, '某条消息未命中时'));
-    this.regexNoMatchSelect = el('select', { class: 'yc-select' });
-    this.regexNoMatchSelect.append(
-      el('option', { value: 'fallback_original' }, '保留该条原文'),
-      el('option', { value: 'skip_message' }, '跳过该条消息'),
-    );
-    this.regexNoMatchSelect.addEventListener('change', () => {
-      this.saveGlobalFromForm();
-      this.updateRegexPreview();
-    });
-    noMatchField.append(this.regexNoMatchSelect);
-
-    this.regexStatusHint = el('p', { class: 'yc-hint' }, '预览将实时显示提取结果');
-    this.regexPreviewBox = el('div', { class: 'yc-preview-box' }, '暂无预览');
-
-    this.regexFieldsWrap.append(patField, regexGrid, noMatchField, this.regexStatusHint, this.regexPreviewBox);
-    secRegex.append(this.regexFieldsWrap);
-
-    // Section 3: Specific Worldbook Entries Visible to Planner
-    const secEntries = el('section', { class: 'yc-section' });
-    const entryHead = el('div', { class: 'yc-section-head' });
-    entryHead.append(el('h3', { class: 'yc-section-title' }, '可见世界书条目（供测试 AI 参考）'));
-    const refreshBooksBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '刷新');
-    refreshBooksBtn.addEventListener('click', () => {
+    // Top bar with status + open floating runner
+    const topbar = el('div', { class: 'yc-st-topbar' });
+    this.cfgStatusHint = el('span', { class: 'yc-hint' }, '就绪');
+    const topBtns = el('div', { class: 'yc-row-gap' });
+    const openRunnerBtn = el('button', { class: 'yc-btn yc-btn-primary yc-btn-sm', type: 'button' }, '打开任务面板');
+    openRunnerBtn.addEventListener('click', () => this.open());
+    const refreshAllBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '刷新目录');
+    refreshAllBtn.addEventListener('click', () => {
       this.entryCache.clear();
       this.refreshHostCatalogs();
+      this.syncSettingsToForm();
       void this.ensureActiveBookLoaded(true);
     });
-    entryHead.append(refreshBooksBtn);
-    secEntries.append(entryHead);
+    topBtns.append(refreshAllBtn, openRunnerBtn);
+    topbar.append(this.cfgStatusHint, topBtns);
 
-    const scopeToggle = el('label', { class: 'yc-check' });
-    this.useChatEntriesCheck = el('input', { type: 'checkbox' });
-    this.useChatEntriesCheck.addEventListener('change', () => {
-      this.saveChatFromForm();
-      this.renderEntryList();
-    });
-    scopeToggle.append(this.useChatEntriesCheck, '仅对当前聊天单独勾选世界书条目');
-    secEntries.append(scopeToggle);
+    // Config sub-tabs
+    const nav = el('div', { class: 'yc-tabs' });
+    this.cfgTabApiBtn = el('button', { class: 'yc-tab yc-active', type: 'button' }, 'API 与运行');
+    this.cfgTabContextBtn = el('button', { class: 'yc-tab', type: 'button' }, '上下文与世界书');
+    this.cfgTabPromptBtn = el('button', { class: 'yc-tab', type: 'button' }, 'Prompt 模板');
 
-    const bookRow = el('div', { class: 'yc-row-gap' });
-    this.bookSelect = el('select', { class: 'yc-select', style: 'flex:1;min-width:0;' });
-    this.bookSelect.addEventListener('change', () => {
-      this.activeBookName = this.bookSelect.value;
-      void this.ensureActiveBookLoaded();
-    });
-    const selectAllBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '全选筛选');
-    selectAllBtn.addEventListener('click', () => this.batchToggleFilteredEntries(true));
-    const clearBookBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '清空本书');
-    clearBookBtn.addEventListener('click', () => this.batchToggleFilteredEntries(false));
-    bookRow.append(this.bookSelect, selectAllBtn, clearBookBtn);
-    secEntries.append(bookRow);
+    this.cfgTabApiBtn.addEventListener('click', () => this.switchConfigTab('api'));
+    this.cfgTabContextBtn.addEventListener('click', () => this.switchConfigTab('context'));
+    this.cfgTabPromptBtn.addEventListener('click', () => this.switchConfigTab('prompt'));
+    nav.append(this.cfgTabApiBtn, this.cfgTabContextBtn, this.cfgTabPromptBtn);
 
-    this.entrySearchInput = el('input', {
-      class: 'yc-input',
-      type: 'search',
-      placeholder: '按条目名或关键词搜索（如：雾人的新女王）…',
-    });
-    this.entrySearchInput.addEventListener('input', () => {
-      this.entrySearch = this.entrySearchInput.value.trim().toLowerCase();
-      this.renderEntryList();
-    });
-    secEntries.append(this.entrySearchInput);
+    this.cfgPaneApi = this.buildConfigApiPane();
+    this.cfgPaneContext = this.buildConfigContextPane();
+    this.cfgPanePrompt = this.buildConfigPromptPane();
 
-    this.entryListEl = el('div', { class: 'yc-entry-list' });
-    this.entryCountHint = el('p', { class: 'yc-hint' }, '已勾选 0 条');
-
-    const budgetField = el('label', { class: 'yc-field' });
-    budgetField.append(el('span', { class: 'yc-label' }, '可见世界书总字数上限'));
-    this.loreBudgetInput = el('input', { class: 'yc-input', type: 'number', min: '500', max: '100000', step: '1000' });
-    this.loreBudgetInput.addEventListener('change', () => this.saveGlobalFromForm());
-    budgetField.append(this.loreBudgetInput);
-
-    secEntries.append(this.entryListEl, this.entryCountHint, budgetField);
-
-    // Section 4: Optional MVU Variable Visibility & Stop/Stall Guard
-    const secVars = el('section', { class: 'yc-section' });
-    secVars.append(el('h3', { class: 'yc-section-title' }, '可选：MVU 变量注入与状态守卫'));
-
-    const varPathField = el('label', { class: 'yc-field' });
-    varPathField.append(el('span', { class: 'yc-label' }, '额外注入变量路径（每行或逗号分隔，注入到 {{variables}}）'));
-    this.variablePathsInput = el('textarea', {
-      class: 'yc-textarea',
-      style: 'min-height: 46px;',
-      placeholder: '留空不注入；例如：stat_data.事件.雾人新女王',
-    });
-    this.variablePathsInput.addEventListener('change', () => this.saveGlobalFromForm());
-    varPathField.append(this.variablePathsInput);
-
-    const varStopField = el('label', { class: 'yc-field' });
-    varStopField.append(el('span', { class: 'yc-label' }, '变量停止条件（可选）'));
-    this.variableStopInput = el('input', {
-      class: 'yc-input',
-      type: 'text',
-      placeholder: '例如：stat_data.事件.雾人新女王.阶段 == 终局',
-    });
-    this.variableStopInput.addEventListener('change', () => this.saveGlobalFromForm());
-    varStopField.append(this.variableStopInput);
-
-    const stallField = el('label', { class: 'yc-field' });
-    stallField.append(el('span', { class: 'yc-label' }, '监测变量连续无变化 N 轮自动暂停（0 关闭）'));
-    this.stallLimitInput = el('input', { class: 'yc-input', type: 'number', min: '0', max: '50' });
-    this.stallLimitInput.addEventListener('change', () => this.saveGlobalFromForm());
-    stallField.append(this.stallLimitInput);
-
-    secVars.append(varPathField, varStopField, stallField);
-
-    pane.append(secScope, secRegex, secEntries, secVars);
-    return pane;
+    cfg.append(topbar, nav, this.cfgPaneApi, this.cfgPaneContext, this.cfgPanePrompt);
+    drawerContent.append(cfg);
+    wrapper.append(header, drawerContent);
+    container.append(wrapper);
   }
 
-  // ==================== Tab 3: API & Prompt ====================
-  private buildApiPromptPane(): HTMLElement {
-    const pane = el('div', { class: 'yc-pane yc-hidden' });
+  private buildConfigApiPane(): HTMLElement {
+    const pane = el('div', { class: 'yc-config-pane' });
 
-    // Section 1: API Switching & Config
     const secApi = el('section', { class: 'yc-section' });
-    const apiHead = el('div', { class: 'yc-section-head' });
-    apiHead.append(el('h3', { class: 'yc-section-title' }, 'API 切换与设置'));
-    const refreshApiBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '刷新列表');
-    refreshApiBtn.addEventListener('click', () => {
-      this.refreshHostCatalogs();
-      this.syncSettingsToForm();
-    });
-    apiHead.append(refreshApiBtn);
-    secApi.append(apiHead);
+    secApi.append(el('h3', { class: 'yc-section-title' }, 'API 切换与连接设置'));
 
     const modeField = el('label', { class: 'yc-field' });
     modeField.append(el('span', { class: 'yc-label' }, '代玩 / 测试 AI 连接方式'));
@@ -696,6 +417,10 @@ export class YamadaCoopUI {
     testRow.append(this.testApiBtn, this.testApiResult);
     secApi.append(testRow);
 
+    // Section 2: Runtime & MVU
+    const secRun = el('section', { class: 'yc-section' });
+    secRun.append(el('h3', { class: 'yc-section-title' }, '运行策略与异步 MVU'));
+
     const replyGrid = el('div', { class: 'yc-grid-2' });
     const presetField = el('label', { class: 'yc-field' });
     presetField.append(el('span', { class: 'yc-label' }, '角色回复预设'));
@@ -708,15 +433,14 @@ export class YamadaCoopUI {
     this.roundDelayInput = el('input', { class: 'yc-input', type: 'number', min: '0', max: '60', step: '0.5' });
     this.roundDelayInput.addEventListener('change', () => this.saveGlobalFromForm());
     delayField.append(this.roundDelayInput);
-
     replyGrid.append(presetField, delayField);
-    secApi.append(replyGrid);
+    secRun.append(replyGrid);
 
     const mvuToggle = el('label', { class: 'yc-check' });
     this.waitForMvuCheck = el('input', { type: 'checkbox' });
     this.waitForMvuCheck.addEventListener('change', () => this.saveGlobalFromForm());
     mvuToggle.append(this.waitForMvuCheck, '等待异步 MVU 变量更新（含额外模型解析）完成后再开下一轮');
-    secApi.append(mvuToggle);
+    secRun.append(mvuToggle);
 
     const mvuGrid = el('div', { class: 'yc-grid-2' });
     const mvuTimeoutField = el('label', { class: 'yc-field' });
@@ -730,11 +454,221 @@ export class YamadaCoopUI {
     this.maxRetriesInput = el('input', { class: 'yc-input', type: 'number', min: '0', max: '3' });
     this.maxRetriesInput.addEventListener('change', () => this.saveGlobalFromForm());
     retryField.append(this.maxRetriesInput);
-
     mvuGrid.append(mvuTimeoutField, retryField);
-    secApi.append(mvuGrid);
+    secRun.append(mvuGrid);
 
-    // Section 2: Prompt Templates
+    const showBallLabel = el('label', { class: 'yc-check' });
+    this.showBallCheck = el('input', { type: 'checkbox' });
+    this.showBallCheck.addEventListener('change', () => {
+      this.saveGlobalFromForm();
+      this.applyLauncherVisibility();
+    });
+    showBallLabel.append(this.showBallCheck, '显示右下角悬浮启动按钮');
+    secRun.append(showBallLabel);
+
+    pane.append(secApi, secRun);
+    return pane;
+  }
+
+  private buildConfigContextPane(): HTMLElement {
+    const pane = el('div', { class: 'yc-config-pane yc-hidden' });
+
+    // 1. Scope
+    const secScope = el('section', { class: 'yc-section' });
+    secScope.append(el('h3', { class: 'yc-section-title' }, '上下文可见范围'));
+
+    const gridScope = el('div', { class: 'yc-grid-2' });
+    const winField = el('label', { class: 'yc-field' });
+    winField.append(el('span', { class: 'yc-label' }, '可见最近楼数 (1-200)'));
+    this.historyWindowInput = el('input', { class: 'yc-input', type: 'number', min: '1', max: '200' });
+    this.historyWindowInput.addEventListener('change', () => this.saveGlobalFromForm());
+    winField.append(this.historyWindowInput);
+
+    const maxField = el('label', { class: 'yc-field' });
+    maxField.append(el('span', { class: 'yc-label' }, '单条字数上限 (0不限)'));
+    this.maxCharsInput = el('input', { class: 'yc-input', type: 'number', min: '0', max: '50000', step: '200' });
+    this.maxCharsInput.addEventListener('change', () => this.saveGlobalFromForm());
+    maxField.append(this.maxCharsInput);
+    gridScope.append(winField, maxField);
+
+    const roleField = el('label', { class: 'yc-field' });
+    roleField.append(el('span', { class: 'yc-label' }, '包含消息角色'));
+    this.roleFilterSelect = el('select', { class: 'yc-select' });
+    this.roleFilterSelect.append(
+      el('option', { value: 'all' }, '全部消息（用户 + 角色 + 系统）'),
+      el('option', { value: 'dialog' }, '仅对话（用户 + 角色）'),
+      el('option', { value: 'assistant_only' }, '仅角色回复（assistant）'),
+    );
+    this.roleFilterSelect.addEventListener('change', () => this.saveGlobalFromForm());
+    roleField.append(this.roleFilterSelect);
+    secScope.append(gridScope, roleField);
+
+    // 2. Regex Extraction
+    const secRegex = el('section', { class: 'yc-section' });
+    secRegex.append(el('h3', { class: 'yc-section-title' }, '正则提取上下文（仅提取匹配内容）'));
+
+    const regexToggle = el('label', { class: 'yc-check' });
+    this.regexEnabledCheck = el('input', { type: 'checkbox' });
+    this.regexEnabledCheck.addEventListener('change', () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    regexToggle.append(this.regexEnabledCheck, '启用正则提取（剥离状态栏 / 变量块，只保留正文）');
+    secRegex.append(regexToggle);
+
+    this.regexFieldsWrap = el('div', { class: 'yc-field yc-hidden', style: 'gap:8px;' });
+    const patField = el('label', { class: 'yc-field' });
+    patField.append(el('span', { class: 'yc-label' }, '正则表达式'));
+    this.regexPatternInput = el('input', {
+      class: 'yc-input',
+      type: 'text',
+      placeholder: '<content>([\\s\\S]*?)</content>',
+    });
+    this.regexPatternInput.addEventListener('input', () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    patField.append(this.regexPatternInput);
+
+    const regexGrid = el('div', { class: 'yc-grid-2' });
+    const flagsField = el('label', { class: 'yc-field' });
+    flagsField.append(el('span', { class: 'yc-label' }, 'Flags'));
+    this.regexFlagsInput = el('input', { class: 'yc-input', type: 'text', placeholder: 'gs' });
+    this.regexFlagsInput.addEventListener('input', () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    flagsField.append(this.regexFlagsInput);
+
+    const modeField = el('label', { class: 'yc-field' });
+    modeField.append(el('span', { class: 'yc-label' }, '提取内容'));
+    this.regexModeSelect = el('select', { class: 'yc-select' });
+    this.regexModeSelect.append(
+      el('option', { value: 'group1' }, '优先第 1 捕获组'),
+      el('option', { value: 'full_match' }, '整段匹配结果'),
+    );
+    this.regexModeSelect.addEventListener('change', () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    modeField.append(this.regexModeSelect);
+    regexGrid.append(flagsField, modeField);
+
+    const noMatchField = el('label', { class: 'yc-field' });
+    noMatchField.append(el('span', { class: 'yc-label' }, '某条消息未命中时'));
+    this.regexNoMatchSelect = el('select', { class: 'yc-select' });
+    this.regexNoMatchSelect.append(
+      el('option', { value: 'fallback_original' }, '保留该条原文'),
+      el('option', { value: 'skip_message' }, '跳过该条消息'),
+    );
+    this.regexNoMatchSelect.addEventListener('change', () => {
+      this.saveGlobalFromForm();
+      this.updateRegexPreview();
+    });
+    noMatchField.append(this.regexNoMatchSelect);
+
+    this.regexStatusHint = el('p', { class: 'yc-hint' }, '预览将实时显示提取结果');
+    this.regexPreviewBox = el('div', { class: 'yc-preview-box' }, '暂无预览');
+    this.regexFieldsWrap.append(patField, regexGrid, noMatchField, this.regexStatusHint, this.regexPreviewBox);
+    secRegex.append(this.regexFieldsWrap);
+
+    // 3. Specific Worldbook Entries
+    const secEntries = el('section', { class: 'yc-section' });
+    const entryHead = el('div', { class: 'yc-section-head' });
+    entryHead.append(el('h3', { class: 'yc-section-title' }, '可见世界书条目（供测试 AI 参考）'));
+    const refreshBooksBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '刷新');
+    refreshBooksBtn.addEventListener('click', () => {
+      this.entryCache.clear();
+      this.refreshHostCatalogs();
+      void this.ensureActiveBookLoaded(true);
+    });
+    entryHead.append(refreshBooksBtn);
+    secEntries.append(entryHead);
+
+    const scopeToggle = el('label', { class: 'yc-check' });
+    this.useChatEntriesCheck = el('input', { type: 'checkbox' });
+    this.useChatEntriesCheck.addEventListener('change', () => {
+      this.saveChatFromForm();
+      this.renderEntryList();
+    });
+    scopeToggle.append(this.useChatEntriesCheck, '仅对当前聊天单独勾选世界书条目');
+    secEntries.append(scopeToggle);
+
+    const bookRow = el('div', { class: 'yc-row-gap' });
+    this.bookSelect = el('select', { class: 'yc-select', style: 'flex:1;min-width:0;' });
+    this.bookSelect.addEventListener('change', () => {
+      this.activeBookName = this.bookSelect.value;
+      void this.ensureActiveBookLoaded();
+    });
+    const selectAllBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '全选筛选');
+    selectAllBtn.addEventListener('click', () => this.batchToggleFilteredEntries(true));
+    const clearBookBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '清空本书');
+    clearBookBtn.addEventListener('click', () => this.batchToggleFilteredEntries(false));
+    bookRow.append(this.bookSelect, selectAllBtn, clearBookBtn);
+    secEntries.append(bookRow);
+
+    this.entrySearchInput = el('input', {
+      class: 'yc-input',
+      type: 'search',
+      placeholder: '按条目名或关键词搜索（如：雾人的新女王）…',
+    });
+    this.entrySearchInput.addEventListener('input', () => {
+      this.entrySearch = this.entrySearchInput.value.trim().toLowerCase();
+      this.renderEntryList();
+    });
+    secEntries.append(this.entrySearchInput);
+
+    this.entryListEl = el('div', { class: 'yc-entry-list' });
+    this.entryCountHint = el('p', { class: 'yc-hint' }, '已勾选 0 条');
+
+    const budgetField = el('label', { class: 'yc-field' });
+    budgetField.append(el('span', { class: 'yc-label' }, '可见世界书总字数上限'));
+    this.loreBudgetInput = el('input', { class: 'yc-input', type: 'number', min: '500', max: '100000', step: '1000' });
+    this.loreBudgetInput.addEventListener('change', () => this.saveGlobalFromForm());
+    budgetField.append(this.loreBudgetInput);
+    secEntries.append(this.entryListEl, this.entryCountHint, budgetField);
+
+    // 4. Optional MVU Variable Injection & Guard
+    const secVars = el('section', { class: 'yc-section' });
+    secVars.append(el('h3', { class: 'yc-section-title' }, '可选：MVU 变量注入与状态守卫'));
+
+    const varPathField = el('label', { class: 'yc-field' });
+    varPathField.append(el('span', { class: 'yc-label' }, '额外注入变量路径（注入到 {{variables}}，留空不注入）'));
+    this.variablePathsInput = el('textarea', {
+      class: 'yc-textarea',
+      style: 'min-height: 44px;',
+      placeholder: '例如：stat_data.事件.雾人新女王',
+    });
+    this.variablePathsInput.addEventListener('change', () => this.saveGlobalFromForm());
+    varPathField.append(this.variablePathsInput);
+
+    const varGuardGrid = el('div', { class: 'yc-grid-2' });
+    const varStopField = el('label', { class: 'yc-field' });
+    varStopField.append(el('span', { class: 'yc-label' }, '变量停止条件（可选）'));
+    this.variableStopInput = el('input', {
+      class: 'yc-input',
+      type: 'text',
+      placeholder: 'stat_data.事件.雾人新女王.阶段 == 终局',
+    });
+    this.variableStopInput.addEventListener('change', () => this.saveGlobalFromForm());
+    varStopField.append(this.variableStopInput);
+
+    const stallField = el('label', { class: 'yc-field' });
+    stallField.append(el('span', { class: 'yc-label' }, '变量无变化自动暂停轮数 (0关闭)'));
+    this.stallLimitInput = el('input', { class: 'yc-input', type: 'number', min: '0', max: '50' });
+    this.stallLimitInput.addEventListener('change', () => this.saveGlobalFromForm());
+    stallField.append(this.stallLimitInput);
+    varGuardGrid.append(varStopField, stallField);
+
+    secVars.append(varPathField, varGuardGrid);
+
+    pane.append(secScope, secRegex, secEntries, secVars);
+    return pane;
+  }
+
+  private buildConfigPromptPane(): HTMLElement {
+    const pane = el('div', { class: 'yc-config-pane yc-hidden' });
+
     const secPrompt = el('section', { class: 'yc-section' });
     const promptHead = el('div', { class: 'yc-section-head' });
     promptHead.append(el('h3', { class: 'yc-section-title' }, 'Prompt 模板配置'));
@@ -776,60 +710,181 @@ export class YamadaCoopUI {
       ),
     );
 
-    // Section 3: Global Default Task & Launcher
-    const secMisc = el('section', { class: 'yc-section' });
-    secMisc.append(el('h3', { class: 'yc-section-title' }, '默认任务与界面'));
-
+    const secDef = el('section', { class: 'yc-section' });
+    secDef.append(el('h3', { class: 'yc-section-title' }, '全局默认任务'));
     const defTaskField = el('label', { class: 'yc-field' });
-    defTaskField.append(el('span', { class: 'yc-label' }, '全局默认任务（本聊天未填任务时生效）'));
+    defTaskField.append(el('span', { class: 'yc-label' }, '本聊天未填任务时生效'));
     this.defaultTaskInput = el('textarea', {
       class: 'yc-textarea',
-      style: 'min-height: 54px;',
       placeholder: '例如：保持合理人设自然推进剧情，遇到选项优先探索新分支',
     });
     this.defaultTaskInput.addEventListener('change', () => this.saveGlobalFromForm());
     defTaskField.append(this.defaultTaskInput);
+    secDef.append(defTaskField);
 
-    const showBallLabel = el('label', { class: 'yc-check' });
-    this.showBallCheck = el('input', { type: 'checkbox' });
-    this.showBallCheck.addEventListener('change', () => {
-      this.saveGlobalFromForm();
-      this.applyLauncherVisibility();
-    });
-    showBallLabel.append(this.showBallCheck, '显示右下角悬浮按钮（也可在扩展菜单打开）');
-
-    secMisc.append(defTaskField, showBallLabel);
-
-    pane.append(secApi, secPrompt, secMisc);
+    pane.append(secPrompt, secDef);
     return pane;
   }
 
-  private mountSTExtensionsEntry(): void {
-    const container =
-      document.getElementById('extensions_settings2') ?? document.getElementById('extensions_settings');
-    if (!container) return;
+  // ==================== Focused Floating Task Runner ====================
+  private buildRunnerHeader(): HTMLElement {
+    const header = el('header', { class: 'yc-header' });
+    const brand = el('div', { class: 'yc-brand' });
+    const titleRow = el('div', { class: 'yc-title-row' });
+    const title = el('span', { class: 'yc-title' }, 'YamadaCoop');
+    this.badgeEl = el('span', { class: 'yc-badge', 'data-state': 'idle' }, '就绪');
+    titleRow.append(title, this.badgeEl);
 
-    document.getElementById(ST_SETTINGS_ID)?.remove();
-    const wrapper = el('div', { id: ST_SETTINGS_ID, class: 'inline-drawer' });
-    const header = el('div', { class: 'inline-drawer-toggle inline-drawer-header' });
-    header.append(
-      el('b', undefined, 'YamadaCoop · AI 自动化测试 / 陪玩'),
-      el('div', { class: 'inline-drawer-icon fa-solid fa-circle-chevron-down down' }),
+    this.subtitleEl = el('div', { class: 'yc-subtitle' }, '未选择角色');
+    brand.append(titleRow, this.subtitleEl);
+
+    const headerActions = el('div', { class: 'yc-row-gap' });
+    const configBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button', title: '在酒馆扩展面板中打开配置' }, '⚙ 配置');
+    configBtn.addEventListener('click', () => this.openConfig('api'));
+    const closeBtn = el(
+      'button',
+      { class: 'yc-icon-btn', type: 'button', title: '关闭面板 (Esc)', 'aria-label': '关闭面板' },
+      '×',
     );
-    const content = el('div', { class: 'inline-drawer-content' });
-    const inner = el('div', { class: 'yc-st-settings' });
-    const row = el('div', { class: 'yc-st-settings-row' });
-    const openTask = el('button', { class: 'menu_button', type: 'button' }, '打开任务面板');
-    openTask.addEventListener('click', () => this.open('task'));
-    const openApi = el('button', { class: 'menu_button', type: 'button' }, 'API 与 Prompt');
-    openApi.addEventListener('click', () => this.open('api'));
-    row.append(openTask, openApi);
-    inner.append(row);
-    content.append(inner);
-    wrapper.append(header, content);
-    container.append(wrapper);
+    closeBtn.addEventListener('click', () => this.close());
+    headerActions.append(configBtn, closeBtn);
+
+    header.append(brand, headerActions);
+    return header;
   }
 
+  private buildRunnerBody(): HTMLElement {
+    const body = el('div', { class: 'yc-body' });
+
+    const ctxBox = el('div', { class: 'yc-context-box' });
+    const boxHead = el('div', { class: 'yc-box-head' });
+    boxHead.append(el('span', undefined, '最近对话'));
+
+    const headBtns = el('div', { class: 'yc-row-gap' });
+    this.previewModeBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '视图：原文');
+    this.previewModeBtn.addEventListener('click', () => {
+      this.previewExtracted = !this.previewExtracted;
+      this.previewModeBtn.textContent = this.previewExtracted ? '视图：提取后' : '视图：原文';
+      this.refreshChatView();
+    });
+    const refreshBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '刷新');
+    refreshBtn.addEventListener('click', () => this.refreshChatView());
+    headBtns.append(this.previewModeBtn, refreshBtn);
+    boxHead.append(headBtns);
+
+    this.historyEl = el('div', { class: 'yc-history' });
+    ctxBox.append(boxHead, this.historyEl);
+
+    const controls = el('div', { class: 'yc-play-controls' });
+
+    const taskField = el('label', { class: 'yc-field' });
+    taskField.append(el('span', { class: 'yc-label' }, '本次任务目标（按聊天保存，留空用全局默认）'));
+    this.taskInput = el('textarea', {
+      class: 'yc-textarea',
+      style: 'min-height: 54px;',
+      placeholder: '例如：保持善良选项，主动前往灰雾谷推进《雾人的新女王》走向「立王」结局',
+    });
+    this.taskInput.addEventListener('change', () => this.saveChatFromForm());
+    taskField.append(this.taskInput);
+
+    const taskMetaRow = el('div', { class: 'yc-row-between' });
+    const roundsWrap = el('label', { class: 'yc-rounds-wrap' });
+    this.roundsInput = el('input', {
+      class: 'yc-input yc-rounds-input',
+      type: 'number',
+      min: '1',
+      max: '500',
+      value: String(this.globalSettings.defaultRounds),
+    });
+    this.roundsInput.addEventListener('change', () => {
+      const val = Math.max(1, Math.min(500, Math.round(Number(this.roundsInput.value) || 1)));
+      this.roundsInput.value = String(val);
+      this.chatState = this.host.writeChatState({ ...this.chatState, rounds: val });
+    });
+    roundsWrap.append('运行', this.roundsInput, '轮');
+
+    const chips = el('div', { class: 'yc-chips' });
+    for (const presetN of [10, 30, 100]) {
+      const chip = el('button', { class: 'yc-chip', type: 'button' }, `${presetN}轮`);
+      chip.addEventListener('click', () => {
+        this.roundsInput.value = String(presetN);
+        this.chatState = this.host.writeChatState({ ...this.chatState, rounds: presetN });
+      });
+      chips.append(chip);
+    }
+    taskMetaRow.append(roundsWrap, chips);
+
+    const stopField = el('label', { class: 'yc-field' });
+    this.stopRegexInput = el('input', {
+      class: 'yc-input',
+      type: 'text',
+      placeholder: '可选停止条件正则（角色回复命中即停，如：往事归档|终局）',
+    });
+    this.stopRegexInput.addEventListener('change', () => this.saveChatFromForm());
+    stopField.append(this.stopRegexInput);
+
+    this.manualInput = el('textarea', {
+      class: 'yc-textarea',
+      style: 'min-height: 44px;',
+      placeholder: '可选：手动输入一轮行动（留空则按上方任务自动跑；Ctrl+Enter 发送）',
+    });
+    this.manualInput.addEventListener('input', () => this.updateRunButtonLabel());
+    this.manualInput.addEventListener('keydown', ev => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+        ev.preventDefault();
+        void this.handleRun();
+      }
+    });
+
+    const actionRow = el('div', { class: 'yc-action-row' });
+    this.statusBar = el('div', { class: 'yc-status-bar', style: 'flex:1;min-width:0;', 'data-error': 'false' }, '就绪');
+
+    const btnGroup = el('div', { class: 'yc-btn-group' });
+    this.dryRunBtn = el('button', { class: 'yc-btn', type: 'button', title: '仅预览发给测试 AI 的完整 Prompt，不发送请求' }, '预览');
+    this.dryRunBtn.addEventListener('click', () => void this.handleDryRun());
+
+    this.stopBtn = el('button', { class: 'yc-btn yc-btn-danger yc-hidden', type: 'button' }, '停止');
+    this.stopBtn.addEventListener('click', () => this.runner.stop());
+
+    this.runBtn = el('button', { class: 'yc-btn yc-btn-primary', type: 'button' }, '开始任务');
+    this.runBtn.addEventListener('click', () => void this.handleRun());
+
+    btnGroup.append(this.dryRunBtn, this.stopBtn, this.runBtn);
+    actionRow.append(this.statusBar, btnGroup);
+
+    controls.append(taskField, taskMetaRow, stopField, this.manualInput, actionRow);
+    body.append(ctxBox, controls);
+    return body;
+  }
+
+  private buildDryRunOverlay(): HTMLElement {
+    const overlay = el('div', { class: 'yc-dryrun-overlay yc-hidden' });
+
+    const header = el('header', { class: 'yc-header' });
+    const title = el('span', { class: 'yc-title' }, 'Dry-Run Prompt 预览');
+    const actions = el('div', { class: 'yc-row-gap' });
+    const copyBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '复制全文');
+    copyBtn.addEventListener('click', () => {
+      if (!this.lastDryRunText) return;
+      void navigator.clipboard?.writeText(this.lastDryRunText).then(
+        () => notifyToast('已复制 Dry-Run Prompt', 'success'),
+        () => notifyToast('复制失败，请手动选中复制', 'error'),
+      );
+    });
+    const closeBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '返回');
+    closeBtn.addEventListener('click', () => overlay.classList.add('yc-hidden'));
+    actions.append(copyBtn, closeBtn);
+    header.append(title, actions);
+
+    this.dryRunStatsEl = el('div', { class: 'yc-dryrun-stats' });
+    this.dryRunListEl = el('div', { class: 'yc-dryrun-list' });
+
+    overlay.append(header, this.dryRunStatsEl, this.dryRunListEl);
+    this.dryRunOverlay = overlay;
+    return overlay;
+  }
+
+  // ==================== State Sync & Handlers ====================
   private applyLauncherVisibility(): void {
     if (!this.launcher) return;
     this.launcher.classList.toggle('yc-hidden', !this.globalSettings.showFloatingBall);
@@ -842,38 +897,41 @@ export class YamadaCoopUI {
     this.presetNames = this.host.getPresetNames();
     const profiles = this.host.getConnectionProfiles();
 
-    // Profiles
-    this.profileSelect.innerHTML = '';
-    if (profiles.length === 0) {
-      this.profileSelect.append(el('option', { value: '' }, '未检测到可用 Connection Profile'));
-    } else {
-      this.profileSelect.append(el('option', { value: '' }, '请选择 Connection Profile…'));
-      for (const p of profiles) {
-        const label = p.model ? `${p.name} (${p.model})` : p.name;
-        this.profileSelect.append(el('option', { value: p.id }, label));
+    if (this.profileSelect) {
+      this.profileSelect.innerHTML = '';
+      if (profiles.length === 0) {
+        this.profileSelect.append(el('option', { value: '' }, '未检测到可用 Connection Profile'));
+      } else {
+        this.profileSelect.append(el('option', { value: '' }, '请选择 Connection Profile…'));
+        for (const p of profiles) {
+          const label = p.model ? `${p.name} (${p.model})` : p.name;
+          this.profileSelect.append(el('option', { value: p.id }, label));
+        }
       }
     }
 
-    // Presets
-    this.presetSelect.innerHTML = '';
-    this.presetSelect.append(el('option', { value: 'in_use' }, '复用当前预设'));
-    for (const name of this.presetNames) {
-      this.presetSelect.append(el('option', { value: name }, name));
+    if (this.presetSelect) {
+      this.presetSelect.innerHTML = '';
+      this.presetSelect.append(el('option', { value: 'in_use' }, '复用当前预设'));
+      for (const name of this.presetNames) {
+        this.presetSelect.append(el('option', { value: name }, name));
+      }
     }
 
-    // Worldbook selector
-    this.bookSelect.innerHTML = '';
-    if (this.worldbookNames.length === 0) {
-      this.bookSelect.append(el('option', { value: '' }, '当前酒馆没有世界书'));
-      this.activeBookName = '';
-    } else {
-      for (const name of this.worldbookNames) {
-        this.bookSelect.append(el('option', { value: name }, name));
+    if (this.bookSelect) {
+      this.bookSelect.innerHTML = '';
+      if (this.worldbookNames.length === 0) {
+        this.bookSelect.append(el('option', { value: '' }, '当前酒馆没有世界书'));
+        this.activeBookName = '';
+      } else {
+        for (const name of this.worldbookNames) {
+          this.bookSelect.append(el('option', { value: name }, name));
+        }
+        if (!this.activeBookName || !this.worldbookNames.includes(this.activeBookName)) {
+          this.activeBookName = this.worldbookNames[0];
+        }
+        this.bookSelect.value = this.activeBookName;
       }
-      if (!this.activeBookName || !this.worldbookNames.includes(this.activeBookName)) {
-        this.activeBookName = this.worldbookNames[0];
-      }
-      this.bookSelect.value = this.activeBookName;
     }
   }
 
@@ -882,12 +940,30 @@ export class YamadaCoopUI {
     const c = this.chatState;
     const eff = resolveEffectiveRunConfig(g, c);
 
-    // Task tab
+    // Runner fields
     this.taskInput.value = c.task;
     this.roundsInput.value = String(eff.rounds);
     this.stopRegexInput.value = c.stopRegex;
 
-    // Context tab
+    if (!this.apiModeSelect) return;
+
+    // API & Runtime
+    this.apiModeSelect.value = g.plannerApiMode;
+    this.profileSelect.value = g.connectionProfileId;
+    this.apiUrlInput.value = g.customApi.apiUrl;
+    this.apiKeyInput.value = g.customApi.apiKey;
+    this.apiModelInput.value = g.customApi.model;
+    this.apiMaxTokensInput.value = String(g.customApi.maxTokens);
+    this.apiTempInput.value = String(g.customApi.temperature);
+    this.presetSelect.value = this.presetNames.includes(g.replyPreset) ? g.replyPreset : 'in_use';
+    this.roundDelayInput.value = String(g.roundDelaySec);
+    this.waitForMvuCheck.checked = g.waitForMvu;
+    this.mvuTimeoutInput.value = String(g.mvuWaitTimeoutSec);
+    this.maxRetriesInput.value = String(g.maxRetries);
+    this.showBallCheck.checked = g.showFloatingBall;
+    this.toggleApiModeSections(g.plannerApiMode);
+
+    // Context & Worldbook
     this.historyWindowInput.value = String(g.contextFilter.historyWindow);
     this.roleFilterSelect.value = g.contextFilter.roleFilter;
     this.maxCharsInput.value = String(g.contextFilter.maxCharsPerMessage);
@@ -904,36 +980,22 @@ export class YamadaCoopUI {
     this.variableStopInput.value = g.variableStopExpr;
     this.stallLimitInput.value = String(g.stallLimitRounds);
 
-    // API & Prompt tab
-    this.apiModeSelect.value = g.plannerApiMode;
-    this.profileSelect.value = g.connectionProfileId;
-    this.apiUrlInput.value = g.customApi.apiUrl;
-    this.apiKeyInput.value = g.customApi.apiKey;
-    this.apiModelInput.value = g.customApi.model;
-    this.apiMaxTokensInput.value = String(g.customApi.maxTokens);
-    this.apiTempInput.value = String(g.customApi.temperature);
-    this.presetSelect.value = this.presetNames.includes(g.replyPreset) ? g.replyPreset : 'in_use';
-    this.roundDelayInput.value = String(g.roundDelaySec);
-    this.waitForMvuCheck.checked = g.waitForMvu;
-    this.mvuTimeoutInput.value = String(g.mvuWaitTimeoutSec);
-    this.maxRetriesInput.value = String(g.maxRetries);
-
+    // Prompt
     this.includeCharCardCheck.checked = g.promptTemplates.includeCharCard;
     this.systemPromptInput.value = g.promptTemplates.systemTemplate;
     this.turnPromptInput.value = g.promptTemplates.turnTemplate;
     this.defaultTaskInput.value = g.defaultTask;
-    this.showBallCheck.checked = g.showFloatingBall;
 
-    this.toggleApiModeSections(g.plannerApiMode);
     this.renderEntryList();
   }
 
   private toggleApiModeSections(mode: PlannerApiMode): void {
-    this.profileWrap.classList.toggle('yc-hidden', mode !== 'profile');
-    this.customApiWrap.classList.toggle('yc-hidden', mode !== 'custom');
+    this.profileWrap?.classList.toggle('yc-hidden', mode !== 'profile');
+    this.customApiWrap?.classList.toggle('yc-hidden', mode !== 'custom');
   }
 
   private saveGlobalFromForm(): void {
+    if (!this.apiModeSelect) return;
     const mode = this.apiModeSelect.value as PlannerApiMode;
     this.globalSettings = this.host.writeGlobalSettings({
       ...this.globalSettings,
@@ -982,12 +1044,12 @@ export class YamadaCoopUI {
       ...this.chatState,
       task: this.taskInput.value,
       stopRegex: this.stopRegexInput.value.trim(),
-      useCustomEntries: this.useChatEntriesCheck.checked,
+      useCustomEntries: this.useChatEntriesCheck ? this.useChatEntriesCheck.checked : this.chatState.useCustomEntries,
     });
   }
 
   private updateRegexPreview(): void {
-    if (!this.globalSettings.contextFilter.regexEnabled) return;
+    if (!this.regexStatusHint || !this.globalSettings.contextFilter.regexEnabled) return;
     const raw = this.host.getRecentMessages(this.globalSettings.contextFilter.historyWindow);
     const res = filterContextMessages(raw, this.globalSettings.contextFilter);
 
@@ -1008,6 +1070,7 @@ export class YamadaCoopUI {
   }
 
   private async ensureActiveBookLoaded(force = false): Promise<void> {
+    if (!this.entryListEl) return;
     const bookName = this.activeBookName;
     if (!bookName) {
       this.renderEntryList();
@@ -1069,6 +1132,7 @@ export class YamadaCoopUI {
   }
 
   private renderEntryList(): void {
+    if (!this.entryListEl) return;
     const map = this.getActiveEntriesMap();
     const selectedSet = new Set(map[this.activeBookName] ?? []);
     const entries = this.getFilteredBookEntries();
@@ -1135,9 +1199,11 @@ export class YamadaCoopUI {
 
   private refreshChatView(): void {
     const charCtx = this.host.getCharacterContext();
-    this.subtitleEl.textContent = charCtx
-      ? `${charCtx.characterName} · 玩家：${charCtx.userName}`
-      : '未打开角色或群聊';
+    const sub = charCtx ? `${charCtx.characterName} · 玩家：${charCtx.userName}` : '未打开角色或群聊';
+    this.subtitleEl.textContent = sub;
+    if (this.cfgStatusHint && !this.runner.getSnapshot().busy) {
+      this.cfgStatusHint.textContent = sub;
+    }
 
     const raw = this.host.getRecentMessages(this.globalSettings.contextFilter.historyWindow);
     const list = this.previewExtracted
@@ -1201,37 +1267,13 @@ export class YamadaCoopUI {
     this.statusBar.setAttribute('data-error', String(snap.phase === 'error'));
     this.statusBar.textContent = snap.statusText || '就绪';
     this.statusBar.title = snap.statusText || '';
+    if (this.cfgStatusHint && snap.busy) {
+      this.cfgStatusHint.textContent = snap.statusText;
+    }
 
     if (snap.phase === 'waiting_reply' || snap.phase === 'idle') {
       this.refreshChatView();
     }
-  }
-
-  private buildDryRunOverlay(): HTMLElement {
-    const overlay = el('div', { class: 'yc-dryrun-overlay yc-hidden' });
-
-    const header = el('header', { class: 'yc-header' });
-    const title = el('span', { class: 'yc-title' }, 'Dry-Run Prompt 预览');
-    const actions = el('div', { class: 'yc-row-gap' });
-    const copyBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '复制全文');
-    copyBtn.addEventListener('click', () => {
-      if (!this.lastDryRunText) return;
-      void navigator.clipboard?.writeText(this.lastDryRunText).then(
-        () => notifyToast('已复制 Dry-Run Prompt', 'success'),
-        () => notifyToast('复制失败，请手动选中复制', 'error'),
-      );
-    });
-    const closeBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '返回');
-    closeBtn.addEventListener('click', () => overlay.classList.add('yc-hidden'));
-    actions.append(copyBtn, closeBtn);
-    header.append(title, actions);
-
-    this.dryRunStatsEl = el('div', { class: 'yc-dryrun-stats' });
-    this.dryRunListEl = el('div', { class: 'yc-dryrun-list' });
-
-    overlay.append(header, this.dryRunStatsEl, this.dryRunListEl);
-    this.dryRunOverlay = overlay;
-    return overlay;
   }
 
   async handleDryRun(): Promise<void> {

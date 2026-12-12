@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YamadaCoop · SillyTavern 本地预览</title>
+  <link rel="stylesheet" href="../dist/style.css">
+  <style>
+    :root {
+      --SmartThemeBodyColor: #ebe8e2;
+      --SmartThemeBlurTintColor: rgba(24, 26, 33, 0.94);
+      --SmartThemeBorderColor: rgba(255, 255, 255, 0.14);
+      --SmartThemeQuoteColor: #d49452;
+      --SmartThemeShadowColor: rgba(0, 0, 0, 0.55);
+    }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: radial-gradient(circle at 20% 15%, #262c3a, #12151c 70%);
+      color: var(--SmartThemeBodyColor);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    .st-mock-chat {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 28px 18px;
+      opacity: 0.55;
+    }
+    .st-mock-card {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--SmartThemeBorderColor);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="st-mock-chat">
+    <div class="st-mock-card">
+      <strong>SillyTavern 模拟宿主页面</strong>
+      <p>用于在浏览器中预览 YamadaCoop 扩展的悬浮按钮、抽屉面板、响应式布局与交互状态。</p>
+    </div>
+  </div>
+  <div id="extensions_settings2" style="display:none"></div>
+
+  <script>
+    const listeners = new Map();
+    const chat = [
+      {
+        name: '船长艾琳',
+        is_user: false,
+        mes: '里斯本港的晨雾尚未散去，咸湿的海风吹动着帆索。她将航海图摊在木桌上，抬眼看向你：“补给只够支撑七天，你是打算先去酒馆打听航路，还是直接去船坞检查船体？”',
+      },
+      {
+        name: '山田',
+        is_user: true,
+        mes: '我先去码头边的酒馆，找老水手打听最近的洋流和海盗动向。',
+      },
+      {
+        name: '船长艾琳',
+        is_user: false,
+        mes: '推开吱呀作响的橡木门，酒馆里弥漫着朗姆酒与烤鱼的味道。吧台角落里，一位独眼老水手正用小刀削着木头，似乎注意到了你的来意。',
+      },
+    ];
+
+    const extensionSettings = {
+      yamada_coop: {
+        plannerApiMode: new URLSearchParams(location.search).get('mode') || 'profile',
+        connectionProfileId: 'prof-deepseek',
+        customApi: {
+          apiUrl: 'https://api.example.com/v1',
+          apiKey: 'sk-demo-masked',
+          model: 'deepseek-chat',
+        },
+        replyPreset: '沉浸叙事预设',
+        defaultRounds: 3,
+        historyWindow: 20,
+        loreBudgetChars: 6000,
+        defaultDirection: '重视角色互动，慢节奏推进',
+        playerStyle: '第一人称简洁描写，冷静观察',
+        worldbooks: ['大航海时代-地理', '港口事件库'],
+        showFloatingBall: true,
+      },
+    };
+
+    const chatMetadata = {
+      yamada_coop: {
+        direction: '探索优先、先收集港口情报再出海',
+        playerStyle: '',
+        worldbooks: ['港口事件库'],
+        useCustomWorldbooks: false,
+      },
+    };
+
+    window.__YAMADA_COOP_SEND_USER__ = async text => {
+      chat.push({ name: '山田', is_user: true, mes: text });
+    };
+
+    window.SillyTavern = {
+      getContext() {
+        return {
+          chat,
+          characters: [
+            {
+              name: '船长艾琳 · 大航海时代',
+              description: '经验丰富的远洋船长',
+              personality: '冷静果断',
+              scenario: '16世纪里斯本港',
+            },
+          ],
+          characterId: '0',
+          groupId: null,
+          name1: '山田',
+          name2: '船长艾琳 · 大航海时代',
+          getCurrentChatId: () => 'preview-chat-1',
+          chatMetadata,
+          saveMetadata: async () => {},
+          saveMetadataDebounced: () => {},
+          extensionSettings,
+          saveSettingsDebounced: () => {},
+          eventSource: {
+            on(ev, cb) {
+              if (!listeners.has(ev)) listeners.set(ev, new Set());
+              listeners.get(ev).add(cb);
+            },
+            off(ev, cb) {
+              listeners.get(ev)?.delete(cb);
+            },
+          },
+          eventTypes: {
+            CHAT_CHANGED: 'chat_id_changed',
+            MESSAGE_RECEIVED: 'message_received',
+            MESSAGE_SENT: 'message_sent',
+            APP_READY: 'app_ready',
+          },
+          getWorldInfoNames: () => [
+            '大航海时代-地理',
+            '港口事件库',
+            'NPC人物志',
+            '海盗传说与黑市情报（长标题截断测试）',
+            '贸易行情表',
+          ],
+          loadWorldInfo: async () => ({ entries: {} }),
+          getPresetManager: () => ({
+            getAllPresets: () => ['默认叙事预设', '沉浸叙事预设', '轻量快节奏'],
+            getSelectedPresetName: () => '默认叙事预设',
+            findPreset: name => name,
+            selectPreset: async () => {},
+          }),
+          ConnectionManagerRequestService: {
+            getSupportedProfiles: () => [
+              { id: 'prof-deepseek', name: 'DeepSeek 主力', model: 'deepseek-chat' },
+              { id: 'prof-gemini', name: 'Gemini Flash', model: 'gemini-2.5-flash' },
+            ],
+            sendRequest: async () => ({ content: '我走近吧台，点了一杯朗姆酒推到独眼老水手面前，低声打听近期航道上的海盗动向。' }),
+          },
+          generateRaw: async () => '我走近吧台，点了一杯朗姆酒推到独眼老水手面前，低声打听近期航道上的海盗动向。',
+          generate: async () => {
+            chat.push({
+              name: '船长艾琳',
+              is_user: false,
+              mes: '老水手停下手中的小刀，浑浊的独眼上下打量了你一番，压低声音道：“最近三天，有三艘挂黑帆的快船在圣文森特角一带出没。”',
+            });
+          },
+          stopGeneration: () => true,
+          setExtensionPrompt: () => {},
+        };
+      },
+    };
+  </script>
+  <script type="module" src="../dist/index.js"></script>
+  <script type="module">
+    const params = new URLSearchParams(location.search);
+    const openTab = params.get('open');
+    window.addEventListener('load', () => {
+      setTimeout(() => {
+        if (openTab === 'play' || openTab === 'settings') {
+          window.__YAMADA_COOP__?.open(openTab);
+        }
+      }, 150);
+    });
+  </script>
+</body>
+</html>

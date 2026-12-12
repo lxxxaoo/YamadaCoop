@@ -1,0 +1,449 @@
+import {
+  DEFAULT_CHAT_STATE,
+  DEFAULT_GLOBAL_SETTINGS,
+  normalizeChatState,
+  normalizeGlobalSettings,
+} from '../core/settings';
+import type {
+  CharacterContext,
+  ChatCoopState,
+  ChatMessageView,
+  ConnectionProfileView,
+  CoopHostAdapter,
+  GlobalSettings,
+  PlannerMessage,
+  WorldbookEntryLike,
+} from '../core/types';
+import { normalizeWorldbookEntries } from '../core/worldbook';
+
+export const EXTENSION_KEY = 'yamada_coop';
+const PROMPT_INJECT_KEY = 'yamada_coop_inject';
+// Verified constants from SillyTavern 1.19.0 public/script.js
+const EXTENSION_PROMPT_TYPE_IN_CHAT = 1;
+const EXTENSION_PROMPT_ROLE_SYSTEM = 0;
+
+interface STContext {
+  chat?: any[];
+  characters?: any[];
+  characterId?: string | number;
+  groupId?: string | null;
+  name1?: string;
+  name2?: string;
+  chatId?: string;
+  getCurrentChatId?: () => string | null | undefined;
+  chatMetadata?: Record<string, any>;
+  saveMetadata?: () => Promise<void>;
+  saveMetadataDebounced?: () => void;
+  extensionSettings?: Record<string, any>;
+  saveSettingsDebounced?: () => void;
+  eventSource?: {
+    on: (event: string, cb: (...args: any[]) => void) => void;
+    off?: (event: string, cb: (...args: any[]) => void) => void;
+    removeListener?: (event: string, cb: (...args: any[]) => void) => void;
+  };
+  eventTypes?: Record<string, string>;
+  generate?: (type?: string, options?: Record<string, any>, dryRun?: boolean) => Promise<any>;
+  generateRaw?: (options: Record<string, any>) => Promise<string>;
+  stopGeneration?: () => boolean;
+  setExtensionPrompt?: (
+    key: string,
+    value: string,
+    position: number,
+    depth: number,
+    scan?: boolean,
+    role?: number,
+  ) => void;
+  executeSlashCommandsWithOptions?: (command: string, options?: Record<string, any>) => Promise<any>;
+  getWorldInfoNames?: () => string[];
+  loadWorldInfo?: (name: string) => Promise<any>;
+  getPresetManager?: (apiId?: string) => {
+    getAllPresets?: () => string[];
+    getSelectedPresetName?: () => string;
+    findPreset?: (name: string) => any;
+    selectPreset?: (value: any) => Promise<void> | void;
+  } | null;
+  ConnectionManagerRequestService?: {
+    getSupportedProfiles?: () => any[];
+    sendRequest?: (
+      profileId: string,
+      prompt: any,
+      maxTokens: number,
+      custom?: Record<string, any>,
+      overridePayload?: Record<string, any>,
+    ) => Promise<{ content?: string } | string>;
+  };
+}
+
+export function getSTContext(): STContext | null {
+  const st = (globalThis as any).SillyTavern;
+  if (st && typeof st.getContext === 'function') {
+    return st.getContext() as STContext;
+  }
+  return null;
+}
+
+type SendMessageAsUserFn = (
+  messageText: string,
+  messageBias?: string,
+  insertAt?: number | null,
+  compact?: boolean,
+) => Promise<void>;
+
+let cachedSendMessageAsUser: SendMessageAsUserFn | null | undefined;
+
+async function resolveSendMessageAsUser(): Promise<SendMessageAsUserFn | null> {
+  if (cachedSendMessageAsUser !== undefined) {
+    return cachedSendMessageAsUser;
+  }
+  // Allow test/preview environments to inject a hook directly
+  const customHook = (globalThis as any).__YAMADA_COOP_SEND_USER__;
+  if (typeof customHook === 'function') {
+    cachedSendMessageAsUser = customHook as SendMessageAsUserFn;
+    return cachedSendMessageAsUser;
+  }
+  try {
+    const scriptUrl = new URL('/script.js', window.location.origin).href;
+    const mod = await import(/* @vite-ignore */ scriptUrl);
+    cachedSendMessageAsUser = typeof mod?.sendMessageAsUser === 'function' ? mod.sendMessageAsUser : null;
+  } catch {
+    cachedSendMessageAsUser = null;
+  }
+  return cachedSendMessageAsUser ?? null;
+}
+
+function normalizeCustomChatCompletionsUrl(apiUrl: string): string {
+  const trimmed = apiUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (/\/chat\/completions$/i.test(trimmed)) return trimmed;
+  return `${trimmed}/chat/completions`;
+}
+
+export class SillyTavernHostAdapter implements CoopHostAdapter {
+  private ctx(): STContext {
+    const c = getSTContext();
+    if (!c) {
+      throw new Error('未检测到 SillyTavern 运行上下文');
+    }
+    return c;
+  }
+
+  readGlobalSettings(): GlobalSettings {
+    const c = getSTContext();
+    const raw = c?.extensionSettings?.[EXTENSION_KEY];
+    return normalizeGlobalSettings(raw ?? DEFAULT_GLOBAL_SETTINGS);
+  }
+
+  writeGlobalSettings(next: GlobalSettings): GlobalSettings {
+    const normalized = normalizeGlobalSettings(next);
+    const c = getSTContext();
+    if (c?.extensionSettings) {
+      c.extensionSettings[EXTENSION_KEY] = normalized;
+      c.saveSettingsDebounced?.();
+    }
+    return normalized;
+  }
+
+  readChatState(): ChatCoopState {
+    const c = getSTContext();
+    const raw = c?.chatMetadata?.[EXTENSION_KEY];
+    return normalizeChatState(raw ?? DEFAULT_CHAT_STATE);
+  }
+
+  writeChatState(next: ChatCoopState): ChatCoopState {
+    const normalized = normalizeChatState(next);
+    const c = getSTContext();
+    if (c?.chatMetadata) {
+      c.chatMetadata[EXTENSION_KEY] = normalized;
+      if (typeof c.saveMetadataDebounced === 'function') {
+        c.saveMetadataDebounced();
+      } else {
+        void c.saveMetadata?.();
+      }
+    }
+    return normalized;
+  }
+
+  onHostEvent(eventKey: string, handler: (...args: any[]) => void): () => void {
+    const c = getSTContext();
+    const eventName = c?.eventTypes?.[eventKey] ?? eventKey;
+    if (!c?.eventSource || !eventName) return () => {};
+    c.eventSource.on(eventName, handler);
+    return () => {
+      c.eventSource?.off?.(eventName, handler);
+      c.eventSource?.removeListener?.(eventName, handler);
+    };
+  }
+
+  getCharacterContext(): CharacterContext | null {
+    const c = getSTContext();
+    if (!c) return null;
+    const chid = c.characterId;
+    const hasChar = chid !== undefined && chid !== null && chid !== '';
+    const hasGroup = Boolean(c.groupId);
+    if (!hasChar && !hasGroup) return null;
+
+    const charObj = hasChar && Array.isArray(c.characters) ? c.characters[Number(chid)] : null;
+    const chatId =
+      (typeof c.getCurrentChatId === 'function' ? c.getCurrentChatId() : c.chatId) ||
+      `${c.groupId ?? chid ?? 'unknown'}`;
+
+    return {
+      chatId: String(chatId),
+      characterName: String(c.name2 || charObj?.name || (hasGroup ? '群聊' : '当前角色')),
+      userName: String(c.name1 || '玩家'),
+      description: String(charObj?.description ?? charObj?.data?.description ?? ''),
+      personality: String(charObj?.personality ?? charObj?.data?.personality ?? ''),
+      scenario: String(charObj?.scenario ?? charObj?.data?.scenario ?? ''),
+    };
+  }
+
+  getRecentMessages(limit: number): ChatMessageView[] {
+    const c = getSTContext();
+    const chat = Array.isArray(c?.chat) ? c.chat : [];
+    const safeLimit = Math.max(1, Math.min(100, limit));
+    const start = Math.max(0, chat.length - safeLimit);
+    const slice = chat.slice(start);
+
+    return slice.map((m: any, idx: number) => {
+      let role: 'user' | 'assistant' | 'system' = 'assistant';
+      if (m?.is_system) role = 'system';
+      else if (m?.is_user) role = 'user';
+      return {
+        id: start + idx,
+        name: String(m?.name || (role === 'user' ? c?.name1 || '玩家' : c?.name2 || '角色')),
+        role,
+        message: String(m?.mes ?? m?.message ?? ''),
+        isHidden: Boolean(m?.is_system && m?.extra?.isSmallSys),
+      };
+    });
+  }
+
+  getWorldbookNames(): string[] {
+    const c = getSTContext();
+    if (typeof c?.getWorldInfoNames === 'function') {
+      return c.getWorldInfoNames().filter(Boolean);
+    }
+    return [];
+  }
+
+  async loadWorldbook(name: string): Promise<WorldbookEntryLike[] | null> {
+    const c = getSTContext();
+    if (typeof c?.loadWorldInfo !== 'function') return null;
+    const data = await c.loadWorldInfo(name);
+    if (!data) return null;
+    return normalizeWorldbookEntries(data);
+  }
+
+  getPresetNames(): string[] {
+    const c = getSTContext();
+    const pm = c?.getPresetManager?.('openai');
+    const names = pm?.getAllPresets?.() ?? [];
+    return [...new Set(names.filter(n => typeof n === 'string' && n.trim() && n !== 'in_use'))];
+  }
+
+  getCurrentPresetName(): string | null {
+    const c = getSTContext();
+    const pm = c?.getPresetManager?.('openai');
+    const name = pm?.getSelectedPresetName?.();
+    return name ? String(name) : null;
+  }
+
+  async selectPreset(name: string): Promise<boolean> {
+    const c = getSTContext();
+    const pm = c?.getPresetManager?.('openai');
+    if (!pm?.findPreset || !pm?.selectPreset) return false;
+    const value = pm.findPreset(name);
+    if (value === undefined || value === null || value === '') return false;
+    await pm.selectPreset(value);
+    return true;
+  }
+
+  getConnectionProfiles(): ConnectionProfileView[] {
+    const c = getSTContext();
+    try {
+      const profiles =
+        c?.ConnectionManagerRequestService?.getSupportedProfiles?.() ??
+        c?.extensionSettings?.connectionManager?.profiles ??
+        [];
+      if (!Array.isArray(profiles)) return [];
+      return profiles
+        .filter((p: any) => p && typeof p.id === 'string' && p.id)
+        .map((p: any) => ({
+          id: String(p.id),
+          name: String(p.name || p.id),
+          api: typeof p.api === 'string' ? p.api : undefined,
+          model: typeof p.model === 'string' ? p.model : undefined,
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  async generatePlan(
+    messages: PlannerMessage[],
+    settings: GlobalSettings,
+    signal: AbortSignal,
+  ): Promise<string> {
+    if (signal.aborted) {
+      throw new Error('已取消生成');
+    }
+
+    const c = this.ctx();
+
+    // Mode 1: SillyTavern Connection Manager Profile
+    if (settings.plannerApiMode === 'profile') {
+      const profileId = settings.connectionProfileId;
+      if (!profileId) {
+        throw new Error('已选择「Connection Profile」模式，但尚未选择任何 Profile。');
+      }
+      const svc = c.ConnectionManagerRequestService;
+      if (!svc?.sendRequest) {
+        throw new Error('当前酒馆未启用 Connection Manager，无法使用 Profile 模式。');
+      }
+      const res = await svc.sendRequest(profileId, messages, 1024, {
+        stream: false,
+        signal,
+        extractData: true,
+        includePreset: true,
+        includeInstruct: true,
+      });
+      return typeof res === 'string' ? res : String(res?.content ?? '');
+    }
+
+    // Mode 2: Independent OpenAI-compatible HTTP endpoint
+    if (settings.plannerApiMode === 'custom') {
+      const url = normalizeCustomChatCompletionsUrl(settings.customApi.apiUrl);
+      if (!url) throw new Error('请先填写独立 API 地址。');
+      if (!settings.customApi.model) throw new Error('请先填写独立 API 模型名称。');
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (settings.customApi.apiKey) {
+        headers.Authorization = `Bearer ${settings.customApi.apiKey}`;
+      }
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: settings.customApi.model,
+          messages,
+          stream: false,
+        }),
+        signal,
+      });
+      if (!resp.ok) {
+        const body = await resp.text().catch(() => '');
+        throw new Error(`独立 API 请求失败 (${resp.status})${body ? `：${body.slice(0, 120)}` : ''}`);
+      }
+      const json: any = await resp.json();
+      const content = json?.choices?.[0]?.message?.content ?? json?.content ?? '';
+      return String(content);
+    }
+
+    // Mode 3: Default — SillyTavern current connection via generateRaw
+    if (typeof c.generateRaw !== 'function') {
+      throw new Error('当前酒馆上下文不支持 generateRaw。');
+    }
+    const systemPrompt = messages
+      .filter(m => m.role === 'system')
+      .map(m => m.content)
+      .join('\n\n');
+    const transcript = messages
+      .filter(m => m.role !== 'system')
+      .map(m => (m.role === 'user' ? `[玩家]\n${m.content}` : `[角色]\n${m.content}`))
+      .join('\n\n');
+
+    const result = await c.generateRaw({
+      systemPrompt,
+      prompt: transcript,
+      trimNames: true,
+    });
+    return typeof result === 'string' ? result : String(result ?? '');
+  }
+
+  setTemporaryPrompt(content: string): void {
+    const c = getSTContext();
+    c?.setExtensionPrompt?.(
+      PROMPT_INJECT_KEY,
+      content,
+      EXTENSION_PROMPT_TYPE_IN_CHAT,
+      0,
+      false,
+      EXTENSION_PROMPT_ROLE_SYSTEM,
+    );
+  }
+
+  clearTemporaryPrompt(): void {
+    const c = getSTContext();
+    c?.setExtensionPrompt?.(
+      PROMPT_INJECT_KEY,
+      '',
+      EXTENSION_PROMPT_TYPE_IN_CHAT,
+      0,
+      false,
+      EXTENSION_PROMPT_ROLE_SYSTEM,
+    );
+  }
+
+  async sendUserMessageAndWaitReply(actionText: string, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return;
+    const c = this.ctx();
+
+    // Preserve any unrelated draft text in #send_textarea while calling Generate('normal')
+    const textarea = document.getElementById('send_textarea') as HTMLTextAreaElement | null;
+    const savedDraft = textarea ? textarea.value : null;
+    if (textarea && savedDraft) {
+      textarea.value = '';
+    }
+
+    const onAbort = () => {
+      try {
+        c.stopGeneration?.();
+      } catch {
+        // ignore
+      }
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+
+    try {
+      const sendFn = await resolveSendMessageAsUser();
+      if (sendFn) {
+        await sendFn(actionText, '');
+      } else if (typeof c.executeSlashCommandsWithOptions === 'function') {
+        await c.executeSlashCommandsWithOptions(`/send ${actionText}`, { handleParserErrors: false });
+      } else {
+        throw new Error('无法发送用户消息：未找到 sendMessageAsUser 或 slash command 接口。');
+      }
+
+      if (signal.aborted) return;
+
+      if (typeof c.generate === 'function') {
+        await c.generate('normal');
+      } else if (typeof c.executeSlashCommandsWithOptions === 'function') {
+        await c.executeSlashCommandsWithOptions('/trigger await=true');
+      } else {
+        throw new Error('无法触发角色回复：未找到 generate 接口。');
+      }
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+      if (textarea && savedDraft !== null && textarea.value === '') {
+        textarea.value = savedDraft;
+      }
+    }
+  }
+
+  stopGeneration(): void {
+    const c = getSTContext();
+    c?.stopGeneration?.();
+  }
+}
+
+export function notifyToast(message: string, kind: 'info' | 'success' | 'error' = 'info'): void {
+  const toastr = (globalThis as any).toastr;
+  if (toastr && typeof toastr[kind] === 'function') {
+    toastr[kind](message, 'YamadaCoop');
+  } else if (kind === 'error') {
+    console.error(`[YamadaCoop] ${message}`);
+  } else {
+    console.info(`[YamadaCoop] ${message}`);
+  }
+}

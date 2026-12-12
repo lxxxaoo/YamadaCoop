@@ -1,0 +1,56 @@
+import { CoopRunner } from './core/runner';
+import { getSTContext, SillyTavernHostAdapter } from './host/sillytavern';
+import { YamadaCoopUI } from './ui/panel';
+
+declare global {
+  interface Window {
+    __YAMADA_COOP__?: {
+      ui: YamadaCoopUI;
+      runner: CoopRunner;
+      host: SillyTavernHostAdapter;
+      open: (tab?: 'play' | 'settings') => void;
+      close: () => void;
+    };
+  }
+}
+
+function bootstrap(): void {
+  // Clean up previous instance on hot reload
+  window.__YAMADA_COOP__?.ui.unmount();
+
+  const host = new SillyTavernHostAdapter();
+  const runner = new CoopRunner(host);
+  const ui = new YamadaCoopUI(host, runner);
+  ui.mount();
+
+  window.__YAMADA_COOP__ = {
+    ui,
+    runner,
+    host,
+    open: tab => ui.open(tab),
+    close: () => ui.close(),
+  };
+}
+
+function init(): void {
+  const ctx = getSTContext();
+  if (ctx?.eventSource && ctx.eventTypes?.APP_READY && document.readyState === 'loading') {
+    let booted = false;
+    const runOnce = () => {
+      if (booted) return;
+      booted = true;
+      bootstrap();
+    };
+    ctx.eventSource.on(ctx.eventTypes.APP_READY, runOnce);
+    window.addEventListener('DOMContentLoaded', runOnce, { once: true });
+    return;
+  }
+
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', bootstrap, { once: true });
+  } else {
+    bootstrap();
+  }
+}
+
+init();

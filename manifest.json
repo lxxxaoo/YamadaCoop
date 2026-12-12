@@ -1,0 +1,12 @@
+{
+  "display_name": "YamadaCoop",
+  "loading_order": 100,
+  "requires": [],
+  "optional": [],
+  "js": "dist/index.js",
+  "css": "dist/style.css",
+  "author": "lxxxaoo",
+  "version": "0.1.0",
+  "homePage": "https://github.com/lxxxaoo/YamadaCoop",
+  "auto_update": true
+}

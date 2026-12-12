@@ -787,10 +787,10 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
         ? c.getRequestHeaders()
         : { 'Content-Type': 'application/json' };
 
-    let extensionName = 'third-party/YamadaCoop';
+    let extensionName = 'YamadaCoop';
     try {
       const urlPath = decodeURIComponent(new URL(import.meta.url).pathname);
-      const m = urlPath.match(/\/scripts\/extensions\/(third-party\/[^/]+)\//);
+      const m = urlPath.match(/\/scripts\/extensions\/third-party\/([^/]+)\//);
       if (m?.[1]) extensionName = m[1];
     } catch {
       // Fallback to default folder name

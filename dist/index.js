@@ -1589,10 +1589,10 @@ ${m.content}`).join("\n\n");
   async updateSelfExtension() {
     const c = this.ctx();
     const headers = typeof c.getRequestHeaders === "function" ? c.getRequestHeaders() : { "Content-Type": "application/json" };
-    let extensionName = "third-party/YamadaCoop";
+    let extensionName = "YamadaCoop";
     try {
       const urlPath = decodeURIComponent(new URL(import.meta.url).pathname);
-      const m = urlPath.match(/\/scripts\/extensions\/(third-party\/[^/]+)\//);
+      const m = urlPath.match(/\/scripts\/extensions\/third-party\/([^/]+)\//);
       if (m?.[1]) extensionName = m[1];
     } catch {
     }
@@ -1918,7 +1918,7 @@ var YamadaCoopUI = class {
     const wrapper = el("div", { id: ST_SETTINGS_ID, class: "inline-drawer" });
     const header = el("div", { class: "inline-drawer-toggle inline-drawer-header" });
     header.append(
-      el("b", void 0, "YamadaCoop v0.6.3 \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
+      el("b", void 0, "YamadaCoop v0.6.4 \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
       el("div", { class: "inline-drawer-icon fa-solid fa-circle-chevron-down down" })
     );
     const drawerContent = el("div", { class: "inline-drawer-content" });

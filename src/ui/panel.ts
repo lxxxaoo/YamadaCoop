@@ -1,4 +1,5 @@
 import { filterContextMessages } from '../core/context';
+import { extractAutoOptions } from '../core/options';
 import { CoopRunner } from '../core/runner';
 import {
   countSelectedEntries,
@@ -8,6 +9,7 @@ import {
   resolveEffectiveRunConfig,
 } from '../core/settings';
 import type {
+  AutoOptionSelectMode,
   BoundWorldbookInfo,
   ChatCoopState,
   ChatMessageView,
@@ -124,6 +126,17 @@ export class YamadaCoopUI {
   private regexStatusHint!: HTMLElement;
   private regexPreviewToggleBtn!: HTMLButtonElement;
   private regexPreviewListEl!: HTMLElement;
+
+  // Auto-Option Direct Picker refs
+  private autoOptEnabledCheck!: HTMLInputElement;
+  private autoOptFieldsWrap!: HTMLElement;
+  private autoOptBlockInput!: HTMLInputElement;
+  private autoOptItemInput!: HTMLInputElement;
+  private autoOptModeSelect!: HTMLSelectElement;
+  private autoOptFixedWrap!: HTMLElement;
+  private autoOptFixedInput!: HTMLInputElement;
+  private autoOptPreviewStatus!: HTMLElement;
+  private autoOptPreviewList!: HTMLElement;
 
   private useChatEntriesCheck!: HTMLInputElement;
   private bookSelect!: HTMLSelectElement;
@@ -249,7 +262,10 @@ export class YamadaCoopUI {
       this.host.onHostEvent('MESSAGE_RECEIVED', () => {
         if (!this.isOpen) return;
         if (this.activeRunnerTab === 'task') this.refreshChatView();
-        else this.updateRegexPreview();
+        else if (this.activeRunnerTab === 'context') {
+          this.updateRegexPreview();
+          this.updateAutoOptionPreview();
+        }
       }),
     );
     this.unsubscribers.push(
@@ -328,6 +344,7 @@ export class YamadaCoopUI {
 
     if (tab === 'context') {
       this.updateRegexPreview();
+      this.updateAutoOptionPreview();
       void this.refreshWorldbookCatalogAndSelection();
     } else if (tab === 'logs') {
       this.renderLogs();
@@ -382,7 +399,7 @@ export class YamadaCoopUI {
     const wrapper = el('div', { id: ST_SETTINGS_ID, class: 'inline-drawer' });
     const header = el('div', { class: 'inline-drawer-toggle inline-drawer-header' });
     header.append(
-      el('b', undefined, 'YamadaCoop v0.7.1 · AI 自动化测试 / 陪玩'),
+      el('b', undefined, 'YamadaCoop v0.8.0 · AI 自动化测试 / 陪玩'),
       el('div', { class: 'inline-drawer-icon fa-solid fa-circle-chevron-down down' }),
     );
 
@@ -1015,6 +1032,82 @@ export class YamadaCoopUI {
     previewBox.append(previewHead, this.regexPreviewListEl);
     secRegex.append(previewBox);
 
+    // 2.5 Auto-Option Direct Picker (Skip Planner AI when structured options are present!)
+    const secAutoOpt = el('section', { class: 'yc-section' });
+    secAutoOpt.append(el('h3', { class: 'yc-section-title' }, '选项直选（命中则跳过玩家 AI 直接发送）'));
+
+    const autoOptToggle = el('label', { class: 'yc-check' });
+    this.autoOptEnabledCheck = el('input', { type: 'checkbox' });
+    this.autoOptEnabledCheck.addEventListener('change', () => {
+      this.saveGlobalFromForm();
+      this.updateAutoOptionPreview();
+    });
+    autoOptToggle.append(this.autoOptEnabledCheck, '启用选项直选（未命中时自动回退至玩家 AI）');
+    secAutoOpt.append(autoOptToggle);
+
+    this.autoOptFieldsWrap = el('div', { class: 'yc-field yc-hidden', style: 'gap:8px;' });
+    const onAutoOptDebounced = () => {
+      if (this.regexDebounceTimer) clearTimeout(this.regexDebounceTimer);
+      this.regexDebounceTimer = setTimeout(() => {
+        this.saveGlobalFromForm();
+        this.updateAutoOptionPreview();
+      }, 250);
+    };
+
+    const blkField = el('label', { class: 'yc-field' });
+    blkField.append(el('span', { class: 'yc-label' }, '1. 定位选项块正则（如：<options>([\\s\\S]*?)</options>）'));
+    this.autoOptBlockInput = el('input', {
+      class: 'yc-input',
+      type: 'text',
+      placeholder: '<options>([\\s\\S]*?)</options>',
+    });
+    this.autoOptBlockInput.addEventListener('input', onAutoOptDebounced);
+    blkField.append(this.autoOptBlockInput);
+
+    const itemField = el('label', { class: 'yc-field' });
+    itemField.append(el('span', { class: 'yc-label' }, '2. 定位单条选项正则（如：^\\s*\\d+[\\.、\\)]\\s*(.+)$）'));
+    this.autoOptItemInput = el('input', {
+      class: 'yc-input',
+      type: 'text',
+      placeholder: '^\\s*\\d+[\\.、\\)]\\s*(.+)$',
+    });
+    this.autoOptItemInput.addEventListener('input', onAutoOptDebounced);
+    itemField.append(this.autoOptItemInput);
+
+    const optModeGrid = el('div', { class: 'yc-grid-2' });
+    const optModeField = el('label', { class: 'yc-field' });
+    optModeField.append(el('span', { class: 'yc-label' }, '3. 选择方式'));
+    this.autoOptModeSelect = el('select', { class: 'yc-select' });
+    this.autoOptModeSelect.append(
+      el('option', { value: 'random' }, '随机选择一个选项'),
+      el('option', { value: 'fixed' }, '固定选择第 N 个选项'),
+      el('option', { value: 'cycle' }, '按轮次顺序轮选 (1→2→3…)'),
+    );
+    this.autoOptModeSelect.addEventListener('change', () => {
+      this.saveGlobalFromForm();
+      this.autoOptFixedWrap.classList.toggle('yc-hidden', this.autoOptModeSelect.value !== 'fixed');
+    });
+    optModeField.append(this.autoOptModeSelect);
+
+    this.autoOptFixedWrap = el('label', { class: 'yc-field yc-hidden' });
+    this.autoOptFixedWrap.append(el('span', { class: 'yc-label' }, '固定序号 (从 1 开始)'));
+    this.autoOptFixedInput = el('input', { class: 'yc-input', type: 'number', min: '1', max: '50' });
+    this.autoOptFixedInput.addEventListener('change', () => this.saveGlobalFromForm());
+    this.autoOptFixedWrap.append(this.autoOptFixedInput);
+    optModeGrid.append(optModeField, this.autoOptFixedWrap);
+
+    const optPrevBox = el('div', { class: 'yc-regex-preview-box' });
+    const optPrevHead = el('div', { class: 'yc-box-head' });
+    this.autoOptPreviewStatus = el('span', { class: 'yc-hint' }, '实时选项解析预览');
+    const optRefreshBtn = el('button', { class: 'yc-btn yc-btn-sm', type: 'button' }, '刷新');
+    optRefreshBtn.addEventListener('click', () => this.updateAutoOptionPreview());
+    optPrevHead.append(this.autoOptPreviewStatus, optRefreshBtn);
+    this.autoOptPreviewList = el('div', { class: 'yc-regex-preview-list' });
+    optPrevBox.append(optPrevHead, this.autoOptPreviewList);
+
+    this.autoOptFieldsWrap.append(blkField, itemField, optModeGrid, optPrevBox);
+    secAutoOpt.append(this.autoOptFieldsWrap);
+
     // 3. Specific Worldbook Entries (grouped by bound Chat / Character / Global first!)
     const secEntries = el('section', { class: 'yc-section' });
     const entryHead = el('div', { class: 'yc-section-head' });
@@ -1109,7 +1202,7 @@ export class YamadaCoopUI {
 
     secVars.append(varPathField, varGuardGrid);
 
-    pane.append(secRules, secScope, secRegex, secEntries, secVars);
+    pane.append(secRules, secScope, secRegex, secAutoOpt, secEntries, secVars);
     return pane;
   }
 
@@ -1251,6 +1344,14 @@ export class YamadaCoopUI {
     this.regexNoMatchSelect.value = g.contextFilter.regexNoMatch;
     this.regexFieldsWrap.classList.toggle('yc-hidden', !g.contextFilter.regexEnabled);
 
+    this.autoOptEnabledCheck.checked = g.autoOption.enabled;
+    this.autoOptBlockInput.value = g.autoOption.blockPattern;
+    this.autoOptItemInput.value = g.autoOption.itemPattern;
+    this.autoOptModeSelect.value = g.autoOption.selectMode;
+    this.autoOptFixedInput.value = String(g.autoOption.fixedIndex);
+    this.autoOptFieldsWrap.classList.toggle('yc-hidden', !g.autoOption.enabled);
+    this.autoOptFixedWrap.classList.toggle('yc-hidden', g.autoOption.selectMode !== 'fixed');
+
     this.useChatEntriesCheck.checked = c.useCustomEntries;
     this.loreBudgetInput.value = String(g.loreBudgetChars);
     this.variablePathsInput.value = g.variablePaths;
@@ -1322,6 +1423,13 @@ export class YamadaCoopUI {
         regexMode: this.regexModeSelect.value as RegexExtractMode,
         regexNoMatch: this.regexNoMatchSelect.value as RegexNoMatchBehavior,
       },
+      autoOption: {
+        enabled: this.autoOptEnabledCheck.checked,
+        blockPattern: this.autoOptBlockInput.value,
+        itemPattern: this.autoOptItemInput.value,
+        selectMode: this.autoOptModeSelect.value as AutoOptionSelectMode,
+        fixedIndex: Number(this.autoOptFixedInput.value) || 1,
+      },
       promptTemplates: {
         ...this.globalSettings.promptTemplates,
         globalRules: this.globalRulesInput.value,
@@ -1367,6 +1475,8 @@ export class YamadaCoopUI {
 
     this.globalSettings = this.host.writeGlobalSettings(next);
     this.regexFieldsWrap.classList.toggle('yc-hidden', !this.globalSettings.contextFilter.regexEnabled);
+    this.autoOptFieldsWrap.classList.toggle('yc-hidden', !this.globalSettings.autoOption.enabled);
+    this.autoOptFixedWrap.classList.toggle('yc-hidden', this.globalSettings.autoOption.selectMode !== 'fixed');
     this.toggleApiModeSections(this.globalSettings.plannerApiMode);
   }
 
@@ -1416,6 +1526,50 @@ export class YamadaCoopUI {
       this.regexPreviewListEl.append(card);
     }
     this.regexPreviewListEl.scrollTop = this.regexPreviewListEl.scrollHeight;
+  }
+
+  private updateAutoOptionPreview(): void {
+    if (!this.autoOptPreviewList || !this.globalSettings.autoOption.enabled) return;
+    const raw = this.host.getRecentMessages(6);
+    const lastAssistant = [...raw].reverse().find(m => m.role === 'assistant');
+
+    this.autoOptPreviewList.innerHTML = '';
+    if (!lastAssistant) {
+      this.autoOptPreviewStatus.className = 'yc-hint';
+      this.autoOptPreviewStatus.textContent = '暂无角色回复可供预览';
+      this.autoOptPreviewList.append(el('div', { class: 'yc-empty' }, '暂无角色回复'));
+      return;
+    }
+
+    const res = extractAutoOptions(lastAssistant.message, this.globalSettings.autoOption);
+    if (res.error) {
+      this.autoOptPreviewStatus.className = 'yc-hint yc-hint-error';
+      this.autoOptPreviewStatus.textContent = res.error;
+      this.autoOptPreviewList.append(el('div', { class: 'yc-empty' }, '请修正正则表达式'));
+      return;
+    }
+
+    this.autoOptPreviewStatus.className = 'yc-hint';
+    if (!res.matchedBlock) {
+      this.autoOptPreviewStatus.textContent = '最新回复未命中定位块（将回退玩家 AI）';
+      this.autoOptPreviewList.append(el('div', { class: 'yc-empty' }, '未命中选项块'));
+      return;
+    }
+    if (res.options.length === 0) {
+      this.autoOptPreviewStatus.textContent = '已命中选项块，但未提取到任何选项';
+      this.autoOptPreviewList.append(el('div', { class: 'yc-empty' }, '未提取到选项，请检查第 2 条正则'));
+      return;
+    }
+
+    this.autoOptPreviewStatus.textContent = `已解析出 ${res.options.length} 个选项（将跳过玩家 AI）`;
+    res.options.forEach((opt, idx) => {
+      const card = el('article', { class: 'yc-msg', 'data-role': 'user' });
+      card.append(
+        el('div', { class: 'yc-msg-name' }, `选项 #${idx + 1}`),
+        el('div', { class: 'yc-msg-text' }, opt),
+      );
+      this.autoOptPreviewList.append(card);
+    });
   }
 
   private async ensureActiveBookLoaded(force = false): Promise<void> {
@@ -1822,6 +1976,7 @@ export class YamadaCoopUI {
       stopRegex: eff.stopRegex,
       enableAiStop: this.globalSettings.enableAiStop,
       contextFilter: { ...this.globalSettings.contextFilter },
+      autoOption: { ...this.globalSettings.autoOption },
       selectedEntries: JSON.parse(JSON.stringify(eff.selectedEntries)),
       variablePaths: this.globalSettings.variablePaths,
       variableStopExpr: this.globalSettings.variableStopExpr,
@@ -1857,6 +2012,7 @@ export class YamadaCoopUI {
       activeProfileId: profile.id,
       enableAiStop: profile.enableAiStop,
       contextFilter: { ...profile.contextFilter },
+      autoOption: { ...profile.autoOption },
       selectedEntries: JSON.parse(JSON.stringify(profile.selectedEntries)),
       variablePaths: profile.variablePaths,
       variableStopExpr: profile.variableStopExpr,

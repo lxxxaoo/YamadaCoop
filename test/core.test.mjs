@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   CoopRunner,
+  DEFAULT_AUTO_OPTION,
   DEFAULT_CHAT_STATE,
   DEFAULT_CONTEXT_FILTER,
   DEFAULT_GLOBAL_SETTINGS,
@@ -10,12 +11,14 @@ import {
   buildSelectedEntriesLore,
   compileContextRegex,
   evaluateVariableCondition,
+  extractAutoOptions,
   filterContextMessages,
   formatSelectedVariables,
   normalizeChatState,
   normalizeGlobalSettings,
   normalizeSavedProfiles,
   parseAiStopSignal,
+  pickAutoOption,
   renderPromptTemplate,
   resolveEffectiveRunConfig,
   sanitizePlannedAction,
@@ -395,4 +398,67 @@ test('AI self-stop signal stops cleanly before sending user message, stopRegex i
   const saved = normalizeSavedProfiles([{ id: 'p1', name: '立王方案', rounds: 100, task: '走立王' }]);
   assert.equal(saved.length, 1);
   assert.equal(saved[0].rounds, 100);
+});
+
+test('autoOption extracts structured <options>, skips Planner AI on match, and falls back when unmatched', async () => {
+  const sampleReply = `正文结束。\n<options>\n1. 莫墨趁这五分钟休整走向鄂芜身边，低声确认出怪方位。\n2. 莫墨顺手检查了一下制式防毒呼吸器的滤芯接口。\n3. 莫墨看向正靠在舱壁边活动手腕的02和柏崎星奈。\n4. 莫墨留在原地调整呼吸。\n</options>`;
+  const ext = extractAutoOptions(sampleReply, { ...DEFAULT_AUTO_OPTION, enabled: true });
+  assert.equal(ext.error, null);
+  assert.equal(ext.matchedBlock, true);
+  assert.equal(ext.options.length, 4);
+  assert.match(ext.options[1], /防毒呼吸器/);
+
+  assert.equal(pickAutoOption(ext.options, { ...DEFAULT_AUTO_OPTION, selectMode: 'fixed', fixedIndex: 2 }, 0).index, 1);
+  assert.equal(pickAutoOption(ext.options, { ...DEFAULT_AUTO_OPTION, selectMode: 'cycle' }, 2).index, 2);
+  assert.equal(pickAutoOption(ext.options, { ...DEFAULT_AUTO_OPTION, selectMode: 'random' }, 0, () => 0.75).index, 3);
+
+  let plannerCalls = 0;
+  const sentActions = [];
+  const msgs = [{ id: 0, name: '叙事者', role: 'assistant', message: sampleReply }];
+
+  const host = {
+    getCharacterContext: () => ({
+      chatId: 'c-opt',
+      characterName: '测试卡',
+      userName: '莫墨',
+      personaDescription: '',
+      description: '',
+      personality: '',
+      scenario: '',
+    }),
+    getRecentMessages: () => [...msgs],
+    getLatestVariables: () => null,
+    getWorldbookNames: () => [],
+    loadWorldbook: async () => [],
+    getPresetNames: () => [],
+    getCurrentPresetName: () => null,
+    selectPreset: () => true,
+    getConnectionProfiles: () => [],
+    generatePlan: async () => {
+      plannerCalls++;
+      return '回退 AI 生成的行动';
+    },
+    sendUserMessageAndWaitReply: async action => {
+      sentActions.push(action);
+      msgs.push({ id: msgs.length, name: '莫墨', role: 'user', message: action });
+      // Round 2 reply has no <options>, so round 2 should fall back to Planner AI
+      msgs.push({ id: msgs.length, name: '叙事者', role: 'assistant', message: '没有选项块的普通回复。' });
+    },
+    stopGeneration: () => {},
+  };
+
+  const runner = new CoopRunner(host);
+  const res = await runner.run({
+    rounds: 2,
+    globalSettings: normalizeGlobalSettings({
+      ...DEFAULT_GLOBAL_SETTINGS,
+      autoOption: { ...DEFAULT_AUTO_OPTION, enabled: true, selectMode: 'fixed', fixedIndex: 2 },
+    }),
+    chatState: DEFAULT_CHAT_STATE,
+  });
+
+  assert.equal(res.completedRounds, 2);
+  assert.equal(plannerCalls, 1); // Round 1 skipped AI, Round 2 fell back to AI!
+  assert.match(sentActions[0], /防毒呼吸器/);
+  assert.equal(sentActions[1], '回退 AI 生成的行动');
 });

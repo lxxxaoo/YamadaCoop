@@ -1,4 +1,5 @@
 import { compileContextRegex, filterContextMessages } from './context';
+import { extractAutoOptions, pickAutoOption } from './options';
 import { buildPlannerMessages, parseAiStopSignal, sanitizePlannedAction } from './planner';
 import { resolveEffectiveRunConfig } from './settings';
 import type {
@@ -352,84 +353,116 @@ export class CoopRunner {
             statusText: `第 ${roundNum}/${totalRounds} 轮：发送手动行动…`,
           });
         } else {
-          const plannerMessages = buildPlannerMessages({
-            character: currentChar,
-            filteredMessages: filtered.messages,
-            task: effective.task,
-            loreText: selectedLore.text,
-            variablesText: varsBefore.text,
-            enableAiStop: liveGlobal.enableAiStop,
-            round: roundNum,
-            totalRounds,
-            templates: liveGlobal.promptTemplates,
-          });
-
-          const maxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
-          const retryMs = Math.max(1, liveGlobal.retryDelaySec || 3) * 1000;
-          let rawPlan = '';
-          let lastErr: unknown = null;
-          const planStartAt = Date.now();
-
-          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-            if (this.stopRequested || signal.aborted) break;
-            this.emit({
-              phase: 'planning',
-              currentRound: roundNum,
-              statusText:
-                attempt === 1
-                  ? `第 ${roundNum}/${totalRounds} 轮：生成玩家回复…`
-                  : `第 ${roundNum}/${totalRounds} 轮：重试生成玩家回复 (${attempt}/${maxAttempts})…`,
-            });
-            try {
-              rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
-              const checkStop = liveGlobal.enableAiStop && parseAiStopSignal(rawPlan).shouldStop;
-              if (!checkStop && !sanitizePlannedAction(rawPlan, currentChar.userName)) {
-                throw new Error('AI 返回了空的玩家行动');
+          // Optional: Direct Option Picker — skip Planner AI if latest assistant message has matching options!
+          let pickedDirectly = false;
+          if (liveGlobal.autoOption.enabled) {
+            const lastAssistant = [...rawRecent].reverse().find(m => m.role === 'assistant');
+            if (lastAssistant) {
+              const extracted = extractAutoOptions(lastAssistant.message, liveGlobal.autoOption);
+              if (extracted.error) {
+                throw new Error(extracted.error);
               }
-              lastErr = null;
-              break;
-            } catch (err) {
-              lastErr = err;
-              this.pushLog(
-                'warn',
-                roundNum,
-                `玩家回复生成失败 (${attempt}/${maxAttempts})：${err instanceof Error ? err.message : String(err)}${attempt < maxAttempts ? `，${liveGlobal.retryDelaySec}s 后重试` : ''}`,
-              );
-              if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
+              const chosen = pickAutoOption(extracted.options, liveGlobal.autoOption, i);
+              if (chosen) {
+                action = chosen.text;
+                pickedDirectly = true;
+                this.pushLog(
+                  'info',
+                  roundNum,
+                  `[直选选项 #${chosen.index + 1}/${extracted.options.length}，跳过 AI] ${action.slice(0, 80)}${action.length > 80 ? '…' : ''}`,
+                );
+                this.emit({
+                  phase: 'sending_user',
+                  currentRound: roundNum,
+                  lastPlannedAction: action,
+                  statusText: `第 ${roundNum}/${totalRounds} 轮：直选选项 #${chosen.index + 1}…`,
+                });
+              } else {
+                this.pushLog('info', roundNum, '未匹配到可选选项，回退至玩家 AI 生成');
+              }
+            }
+          }
+
+          if (!pickedDirectly) {
+            const plannerMessages = buildPlannerMessages({
+              character: currentChar,
+              filteredMessages: filtered.messages,
+              task: effective.task,
+              loreText: selectedLore.text,
+              variablesText: varsBefore.text,
+              enableAiStop: liveGlobal.enableAiStop,
+              round: roundNum,
+              totalRounds,
+              templates: liveGlobal.promptTemplates,
+            });
+
+            const maxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
+            const retryMs = Math.max(1, liveGlobal.retryDelaySec || 3) * 1000;
+            let rawPlan = '';
+            let lastErr: unknown = null;
+            const planStartAt = Date.now();
+
+            for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+              if (this.stopRequested || signal.aborted) break;
+              this.emit({
+                phase: 'planning',
+                currentRound: roundNum,
+                statusText:
+                  attempt === 1
+                    ? `第 ${roundNum}/${totalRounds} 轮：生成玩家回复…`
+                    : `第 ${roundNum}/${totalRounds} 轮：重试生成玩家回复 (${attempt}/${maxAttempts})…`,
+              });
+              try {
+                rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
+                const checkStop = liveGlobal.enableAiStop && parseAiStopSignal(rawPlan).shouldStop;
+                if (!checkStop && !sanitizePlannedAction(rawPlan, currentChar.userName)) {
+                  throw new Error('AI 返回了空的玩家行动');
+                }
+                lastErr = null;
+                break;
+              } catch (err) {
+                lastErr = err;
+                this.pushLog(
+                  'warn',
+                  roundNum,
+                  `玩家回复生成失败 (${attempt}/${maxAttempts})：${err instanceof Error ? err.message : String(err)}${attempt < maxAttempts ? `，${liveGlobal.retryDelaySec}s 后重试` : ''}`,
+                );
+                if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
+                  break;
+                }
+                await abortableSleep(retryMs, signal);
+              }
+            }
+
+            if (this.stopRequested || signal.aborted) break;
+            if (lastErr) throw lastErr;
+            const planMs = Date.now() - planStartAt;
+
+            // Check AI self-stop signal BEFORE sending any user message!
+            if (liveGlobal.enableAiStop) {
+              const aiStop = parseAiStopSignal(rawPlan);
+              if (aiStop.shouldStop) {
+                stoppedByAi = true;
+                matchedStopRegex = true;
+                stopReason = `AI 判定停止：${aiStop.reason}`;
+                this.pushLog('success', roundNum, stopReason, planMs);
                 break;
               }
-              await abortableSleep(retryMs, signal);
             }
-          }
 
-          if (this.stopRequested || signal.aborted) break;
-          if (lastErr) throw lastErr;
-          const planMs = Date.now() - planStartAt;
-
-          // Check AI self-stop signal BEFORE sending any user message!
-          if (liveGlobal.enableAiStop) {
-            const aiStop = parseAiStopSignal(rawPlan);
-            if (aiStop.shouldStop) {
-              stoppedByAi = true;
-              matchedStopRegex = true;
-              stopReason = `AI 判定停止：${aiStop.reason}`;
-              this.pushLog('success', roundNum, stopReason, planMs);
-              break;
+            action = sanitizePlannedAction(rawPlan, currentChar.userName);
+            if (!action) {
+              throw new Error('AI 未生成有效的玩家行动，请检查 API 或 Prompt 配置。');
             }
-          }
+            this.pushLog('info', roundNum, `玩家行动：${action.slice(0, 80)}${action.length > 80 ? '…' : ''}`, planMs);
 
-          action = sanitizePlannedAction(rawPlan, currentChar.userName);
-          if (!action) {
-            throw new Error('AI 未生成有效的玩家行动，请检查 API 或 Prompt 配置。');
+            this.emit({
+              phase: 'sending_user',
+              currentRound: roundNum,
+              lastPlannedAction: action,
+              statusText: `第 ${roundNum}/${totalRounds} 轮：发送玩家行动…`,
+            });
           }
-          this.pushLog('info', roundNum, `玩家行动：${action.slice(0, 80)}${action.length > 80 ? '…' : ''}`, planMs);
-
-          this.emit({
-            phase: 'sending_user',
-            currentRound: roundNum,
-            lastPlannedAction: action,
-            statusText: `第 ${roundNum}/${totalRounds} 轮：发送玩家行动…`,
-          });
         }
 
         if (this.stopRequested || signal.aborted) break;

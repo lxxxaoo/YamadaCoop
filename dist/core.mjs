@@ -42,6 +42,13 @@ var DEFAULT_CONTEXT_FILTER = {
   regexMode: "group1",
   regexNoMatch: "fallback_original"
 };
+var DEFAULT_AUTO_OPTION = {
+  enabled: false,
+  blockPattern: "<options>([\\s\\S]*?)</options>",
+  itemPattern: "^\\s*\\d+[\\.\u3001\\)]\\s*(.+)$",
+  selectMode: "random",
+  fixedIndex: 1
+};
 var DEFAULT_PROMPT_TEMPLATES = {
   systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
   turnTemplate: DEFAULT_TURN_TEMPLATE,
@@ -85,6 +92,7 @@ var DEFAULT_GLOBAL_SETTINGS = {
   defaultTask: "",
   stopRegex: "",
   contextFilter: { ...DEFAULT_CONTEXT_FILTER },
+  autoOption: { ...DEFAULT_AUTO_OPTION },
   promptTemplates: { ...DEFAULT_PROMPT_TEMPLATES },
   selectedEntries: {},
   savedProfiles: [],
@@ -106,6 +114,7 @@ var VALID_ROLES = /* @__PURE__ */ new Set(["all", "dialog", "assistant_only"]);
 var VALID_REGEX_SCOPES = /* @__PURE__ */ new Set(["assistant_only", "all"]);
 var VALID_REGEX_MODES = /* @__PURE__ */ new Set(["full_match", "group1"]);
 var VALID_NO_MATCH = /* @__PURE__ */ new Set(["fallback_original", "skip_message"]);
+var VALID_AUTO_OPT_MODES = /* @__PURE__ */ new Set(["random", "fixed", "cycle"]);
 function clampInt(value, min, max, fallback) {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
@@ -174,6 +183,16 @@ function normalizeContextFilter(raw) {
     regexNoMatch: VALID_NO_MATCH.has(String(src.regexNoMatch)) ? src.regexNoMatch : DEFAULT_CONTEXT_FILTER.regexNoMatch
   };
 }
+function normalizeAutoOption(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    enabled: Boolean(src.enabled),
+    blockPattern: typeof src.blockPattern === "string" && src.blockPattern.trim() ? src.blockPattern : DEFAULT_AUTO_OPTION.blockPattern,
+    itemPattern: typeof src.itemPattern === "string" && src.itemPattern.trim() ? src.itemPattern : DEFAULT_AUTO_OPTION.itemPattern,
+    selectMode: VALID_AUTO_OPT_MODES.has(String(src.selectMode)) ? src.selectMode : DEFAULT_AUTO_OPTION.selectMode,
+    fixedIndex: clampInt(src.fixedIndex, 1, 50, DEFAULT_AUTO_OPTION.fixedIndex)
+  };
+}
 function normalizePromptTemplates(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   return {
@@ -203,6 +222,7 @@ function normalizeSavedProfiles(raw) {
       stopRegex: typeof p.stopRegex === "string" ? p.stopRegex : "",
       enableAiStop: typeof p.enableAiStop === "boolean" ? p.enableAiStop : true,
       contextFilter: normalizeContextFilter(p.contextFilter),
+      autoOption: normalizeAutoOption(p.autoOption),
       selectedEntries: normalizeSelectedEntries(p.selectedEntries),
       variablePaths: typeof p.variablePaths === "string" ? p.variablePaths : "",
       variableStopExpr: typeof p.variableStopExpr === "string" ? p.variableStopExpr : "",
@@ -251,6 +271,7 @@ function normalizeGlobalSettings(raw) {
     defaultTask: typeof src.defaultTask === "string" ? src.defaultTask : "",
     stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
     contextFilter: normalizeContextFilter(src.contextFilter),
+    autoOption: normalizeAutoOption(src.autoOption),
     promptTemplates: normalizePromptTemplates(src.promptTemplates),
     selectedEntries: normalizeSelectedEntries(src.selectedEntries),
     savedProfiles: normalizeSavedProfiles(src.savedProfiles),
@@ -371,6 +392,68 @@ function filterContextMessages(rawMessages, filter) {
     keptCount: out.length,
     skippedCount
   };
+}
+
+// src/core/options.ts
+function extractAutoOptions(messageText, settings) {
+  const blockPat = settings.blockPattern.trim();
+  const itemPat = settings.itemPattern.trim();
+  if (!blockPat || !itemPat) {
+    return { matchedBlock: false, options: [], error: null };
+  }
+  let blockRe;
+  try {
+    blockRe = new RegExp(blockPat, "is");
+  } catch (err) {
+    return {
+      matchedBlock: false,
+      options: [],
+      error: `\u5B9A\u4F4D\u5757\u6B63\u5219\u9519\u8BEF\uFF1A${err instanceof Error ? err.message : String(err)}`
+    };
+  }
+  let itemRe;
+  try {
+    itemRe = new RegExp(itemPat, "gm");
+  } catch (err) {
+    return {
+      matchedBlock: false,
+      options: [],
+      error: `\u5B9A\u4F4D\u9009\u9879\u6B63\u5219\u9519\u8BEF\uFF1A${err instanceof Error ? err.message : String(err)}`
+    };
+  }
+  const blockMatch = blockRe.exec(messageText);
+  if (!blockMatch) {
+    return { matchedBlock: false, options: [], error: null };
+  }
+  const blockContent = (blockMatch[1] !== void 0 ? blockMatch[1] : blockMatch[0]).trim();
+  if (!blockContent) {
+    return { matchedBlock: true, options: [], error: null };
+  }
+  const options = [];
+  let m;
+  while ((m = itemRe.exec(blockContent)) !== null) {
+    const picked = (m[1] !== void 0 ? m[1] : m[0]).trim();
+    if (picked) {
+      options.push(picked);
+    }
+    if (m[0].length === 0) {
+      itemRe.lastIndex++;
+    }
+  }
+  return { matchedBlock: true, options, error: null };
+}
+function pickAutoOption(options, settings, roundZeroBased, rng = Math.random) {
+  if (options.length === 0) return null;
+  let index = 0;
+  if (settings.selectMode === "fixed") {
+    const wanted = Math.max(1, Math.round(settings.fixedIndex || 1)) - 1;
+    index = Math.min(options.length - 1, wanted);
+  } else if (settings.selectMode === "cycle") {
+    index = Math.abs(roundZeroBased) % options.length;
+  } else {
+    index = Math.min(options.length - 1, Math.floor(rng() * options.length));
+  }
+  return { index, text: options[index] };
 }
 
 // src/core/variables.ts
@@ -927,74 +1010,104 @@ var CoopRunner = class {
             statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u624B\u52A8\u884C\u52A8\u2026`
           });
         } else {
-          const plannerMessages = buildPlannerMessages({
-            character: currentChar,
-            filteredMessages: filtered.messages,
-            task: effective.task,
-            loreText: selectedLore.text,
-            variablesText: varsBefore.text,
-            enableAiStop: liveGlobal.enableAiStop,
-            round: roundNum,
-            totalRounds,
-            templates: liveGlobal.promptTemplates
-          });
-          const maxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
-          const retryMs = Math.max(1, liveGlobal.retryDelaySec || 3) * 1e3;
-          let rawPlan = "";
-          let lastErr = null;
-          const planStartAt = Date.now();
-          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-            if (this.stopRequested || signal.aborted) break;
-            this.emit({
-              phase: "planning",
-              currentRound: roundNum,
-              statusText: attempt === 1 ? `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u751F\u6210\u73A9\u5BB6\u56DE\u590D\u2026` : `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u91CD\u8BD5\u751F\u6210\u73A9\u5BB6\u56DE\u590D (${attempt}/${maxAttempts})\u2026`
-            });
-            try {
-              rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
-              const checkStop = liveGlobal.enableAiStop && parseAiStopSignal(rawPlan).shouldStop;
-              if (!checkStop && !sanitizePlannedAction(rawPlan, currentChar.userName)) {
-                throw new Error("AI \u8FD4\u56DE\u4E86\u7A7A\u7684\u73A9\u5BB6\u884C\u52A8");
+          let pickedDirectly = false;
+          if (liveGlobal.autoOption.enabled) {
+            const lastAssistant = [...rawRecent].reverse().find((m) => m.role === "assistant");
+            if (lastAssistant) {
+              const extracted = extractAutoOptions(lastAssistant.message, liveGlobal.autoOption);
+              if (extracted.error) {
+                throw new Error(extracted.error);
               }
-              lastErr = null;
-              break;
-            } catch (err) {
-              lastErr = err;
-              this.pushLog(
-                "warn",
-                roundNum,
-                `\u73A9\u5BB6\u56DE\u590D\u751F\u6210\u5931\u8D25 (${attempt}/${maxAttempts})\uFF1A${err instanceof Error ? err.message : String(err)}${attempt < maxAttempts ? `\uFF0C${liveGlobal.retryDelaySec}s \u540E\u91CD\u8BD5` : ""}`
-              );
-              if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
+              const chosen = pickAutoOption(extracted.options, liveGlobal.autoOption, i);
+              if (chosen) {
+                action = chosen.text;
+                pickedDirectly = true;
+                this.pushLog(
+                  "info",
+                  roundNum,
+                  `[\u76F4\u9009\u9009\u9879 #${chosen.index + 1}/${extracted.options.length}\uFF0C\u8DF3\u8FC7 AI] ${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`
+                );
+                this.emit({
+                  phase: "sending_user",
+                  currentRound: roundNum,
+                  lastPlannedAction: action,
+                  statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u76F4\u9009\u9009\u9879 #${chosen.index + 1}\u2026`
+                });
+              } else {
+                this.pushLog("info", roundNum, "\u672A\u5339\u914D\u5230\u53EF\u9009\u9009\u9879\uFF0C\u56DE\u9000\u81F3\u73A9\u5BB6 AI \u751F\u6210");
+              }
+            }
+          }
+          if (!pickedDirectly) {
+            const plannerMessages = buildPlannerMessages({
+              character: currentChar,
+              filteredMessages: filtered.messages,
+              task: effective.task,
+              loreText: selectedLore.text,
+              variablesText: varsBefore.text,
+              enableAiStop: liveGlobal.enableAiStop,
+              round: roundNum,
+              totalRounds,
+              templates: liveGlobal.promptTemplates
+            });
+            const maxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
+            const retryMs = Math.max(1, liveGlobal.retryDelaySec || 3) * 1e3;
+            let rawPlan = "";
+            let lastErr = null;
+            const planStartAt = Date.now();
+            for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+              if (this.stopRequested || signal.aborted) break;
+              this.emit({
+                phase: "planning",
+                currentRound: roundNum,
+                statusText: attempt === 1 ? `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u751F\u6210\u73A9\u5BB6\u56DE\u590D\u2026` : `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u91CD\u8BD5\u751F\u6210\u73A9\u5BB6\u56DE\u590D (${attempt}/${maxAttempts})\u2026`
+              });
+              try {
+                rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
+                const checkStop = liveGlobal.enableAiStop && parseAiStopSignal(rawPlan).shouldStop;
+                if (!checkStop && !sanitizePlannedAction(rawPlan, currentChar.userName)) {
+                  throw new Error("AI \u8FD4\u56DE\u4E86\u7A7A\u7684\u73A9\u5BB6\u884C\u52A8");
+                }
+                lastErr = null;
+                break;
+              } catch (err) {
+                lastErr = err;
+                this.pushLog(
+                  "warn",
+                  roundNum,
+                  `\u73A9\u5BB6\u56DE\u590D\u751F\u6210\u5931\u8D25 (${attempt}/${maxAttempts})\uFF1A${err instanceof Error ? err.message : String(err)}${attempt < maxAttempts ? `\uFF0C${liveGlobal.retryDelaySec}s \u540E\u91CD\u8BD5` : ""}`
+                );
+                if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
+                  break;
+                }
+                await abortableSleep(retryMs, signal);
+              }
+            }
+            if (this.stopRequested || signal.aborted) break;
+            if (lastErr) throw lastErr;
+            const planMs = Date.now() - planStartAt;
+            if (liveGlobal.enableAiStop) {
+              const aiStop = parseAiStopSignal(rawPlan);
+              if (aiStop.shouldStop) {
+                stoppedByAi = true;
+                matchedStopRegex = true;
+                stopReason = `AI \u5224\u5B9A\u505C\u6B62\uFF1A${aiStop.reason}`;
+                this.pushLog("success", roundNum, stopReason, planMs);
                 break;
               }
-              await abortableSleep(retryMs, signal);
             }
-          }
-          if (this.stopRequested || signal.aborted) break;
-          if (lastErr) throw lastErr;
-          const planMs = Date.now() - planStartAt;
-          if (liveGlobal.enableAiStop) {
-            const aiStop = parseAiStopSignal(rawPlan);
-            if (aiStop.shouldStop) {
-              stoppedByAi = true;
-              matchedStopRegex = true;
-              stopReason = `AI \u5224\u5B9A\u505C\u6B62\uFF1A${aiStop.reason}`;
-              this.pushLog("success", roundNum, stopReason, planMs);
-              break;
+            action = sanitizePlannedAction(rawPlan, currentChar.userName);
+            if (!action) {
+              throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
             }
+            this.pushLog("info", roundNum, `\u73A9\u5BB6\u884C\u52A8\uFF1A${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`, planMs);
+            this.emit({
+              phase: "sending_user",
+              currentRound: roundNum,
+              lastPlannedAction: action,
+              statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u73A9\u5BB6\u884C\u52A8\u2026`
+            });
           }
-          action = sanitizePlannedAction(rawPlan, currentChar.userName);
-          if (!action) {
-            throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
-          }
-          this.pushLog("info", roundNum, `\u73A9\u5BB6\u884C\u52A8\uFF1A${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`, planMs);
-          this.emit({
-            phase: "sending_user",
-            currentRound: roundNum,
-            lastPlannedAction: action,
-            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u73A9\u5BB6\u884C\u52A8\u2026`
-          });
         }
         if (this.stopRequested || signal.aborted) break;
         const replyMaxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
@@ -1139,6 +1252,7 @@ var CoopRunner = class {
 export {
   AI_STOP_RULE_TEXT,
   CoopRunner,
+  DEFAULT_AUTO_OPTION,
   DEFAULT_CHAT_STATE,
   DEFAULT_CONTEXT_FILTER,
   DEFAULT_GLOBAL_SETTINGS,
@@ -1152,11 +1266,13 @@ export {
   compileContextRegex,
   countSelectedEntries,
   evaluateVariableCondition,
+  extractAutoOptions,
   extractTextWithRegex,
   filterContextMessages,
   formatSelectedVariables,
   getEntryId,
   getEntryTitle,
+  normalizeAutoOption,
   normalizeChatState,
   normalizeContextFilter,
   normalizeGlobalSettings,
@@ -1167,6 +1283,7 @@ export {
   normalizeWorldbookEntries,
   parseAiStopSignal,
   parseVariablePaths,
+  pickAutoOption,
   readDotPath,
   renderPromptTemplate,
   resolveEffectiveRunConfig,

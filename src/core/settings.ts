@@ -1,4 +1,6 @@
 import type {
+  AutoOptionSelectMode,
+  AutoOptionSettings,
   ChatCoopState,
   ContextFilterSettings,
   ContextRoleFilter,
@@ -60,6 +62,14 @@ export const DEFAULT_CONTEXT_FILTER: ContextFilterSettings = {
   regexNoMatch: 'fallback_original',
 };
 
+export const DEFAULT_AUTO_OPTION: AutoOptionSettings = {
+  enabled: false,
+  blockPattern: '<options>([\\s\\S]*?)</options>',
+  itemPattern: '^\\s*\\d+[\\.、\\)]\\s*(.+)$',
+  selectMode: 'random',
+  fixedIndex: 1,
+};
+
 export const DEFAULT_PROMPT_TEMPLATES: PromptTemplateSettings = {
   systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
   turnTemplate: DEFAULT_TURN_TEMPLATE,
@@ -105,6 +115,7 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   defaultTask: '',
   stopRegex: '',
   contextFilter: { ...DEFAULT_CONTEXT_FILTER },
+  autoOption: { ...DEFAULT_AUTO_OPTION },
   promptTemplates: { ...DEFAULT_PROMPT_TEMPLATES },
   selectedEntries: {},
   savedProfiles: [],
@@ -128,6 +139,7 @@ const VALID_ROLES = new Set<string>(['all', 'dialog', 'assistant_only']);
 const VALID_REGEX_SCOPES = new Set<string>(['assistant_only', 'all']);
 const VALID_REGEX_MODES = new Set<string>(['full_match', 'group1']);
 const VALID_NO_MATCH = new Set<string>(['fallback_original', 'skip_message']);
+const VALID_AUTO_OPT_MODES = new Set<string>(['random', 'fixed', 'cycle']);
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
   const n = typeof value === 'number' ? value : Number(value);
@@ -220,6 +232,25 @@ export function normalizeContextFilter(raw: Partial<ContextFilterSettings> | nul
   };
 }
 
+export function normalizeAutoOption(raw: Partial<AutoOptionSettings> | null | undefined): AutoOptionSettings {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    enabled: Boolean(src.enabled),
+    blockPattern:
+      typeof src.blockPattern === 'string' && src.blockPattern.trim()
+        ? src.blockPattern
+        : DEFAULT_AUTO_OPTION.blockPattern,
+    itemPattern:
+      typeof src.itemPattern === 'string' && src.itemPattern.trim()
+        ? src.itemPattern
+        : DEFAULT_AUTO_OPTION.itemPattern,
+    selectMode: VALID_AUTO_OPT_MODES.has(String(src.selectMode))
+      ? (src.selectMode as AutoOptionSelectMode)
+      : DEFAULT_AUTO_OPTION.selectMode,
+    fixedIndex: clampInt(src.fixedIndex, 1, 50, DEFAULT_AUTO_OPTION.fixedIndex),
+  };
+}
+
 export function normalizePromptTemplates(raw: Partial<PromptTemplateSettings> | null | undefined): PromptTemplateSettings {
   const src = raw && typeof raw === 'object' ? raw : {};
   return {
@@ -262,6 +293,7 @@ export function normalizeSavedProfiles(raw: unknown): SavedTestProfile[] {
       stopRegex: typeof p.stopRegex === 'string' ? p.stopRegex : '',
       enableAiStop: typeof p.enableAiStop === 'boolean' ? p.enableAiStop : true,
       contextFilter: normalizeContextFilter(p.contextFilter),
+      autoOption: normalizeAutoOption(p.autoOption),
       selectedEntries: normalizeSelectedEntries(p.selectedEntries),
       variablePaths: typeof p.variablePaths === 'string' ? p.variablePaths : '',
       variableStopExpr: typeof p.variableStopExpr === 'string' ? p.variableStopExpr : '',
@@ -332,6 +364,7 @@ export function normalizeGlobalSettings(raw: Partial<GlobalSettings> | null | un
     defaultTask: typeof src.defaultTask === 'string' ? src.defaultTask : '',
     stopRegex: typeof src.stopRegex === 'string' ? src.stopRegex : '',
     contextFilter: normalizeContextFilter(src.contextFilter),
+    autoOption: normalizeAutoOption(src.autoOption),
     promptTemplates: normalizePromptTemplates(src.promptTemplates),
     selectedEntries: normalizeSelectedEntries(src.selectedEntries),
     savedProfiles: normalizeSavedProfiles(src.savedProfiles),

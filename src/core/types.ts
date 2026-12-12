@@ -4,6 +4,20 @@ export type ContextRoleFilter = 'all' | 'dialog' | 'assistant_only';
 export type RegexApplyScope = 'assistant_only' | 'all';
 export type RegexExtractMode = 'full_match' | 'group1';
 export type RegexNoMatchBehavior = 'fallback_original' | 'skip_message';
+export type AutoOptionSelectMode = 'random' | 'fixed' | 'cycle';
+
+export interface AutoOptionSettings {
+  /** When enabled, if the latest assistant message contains matching options, pick one directly and skip Planner AI */
+  enabled: boolean;
+  /** Regex to locate the options block in the assistant message (uses group 1 if present) */
+  blockPattern: string;
+  /** Regex to extract each option from the located block (gm flags; uses group 1 if present) */
+  itemPattern: string;
+  /** How to pick an option */
+  selectMode: AutoOptionSelectMode;
+  /** 1-based option index when selectMode === 'fixed' */
+  fixedIndex: number;
+}
 
 export interface CustomApiSettings {
   apiUrl: string;
@@ -67,6 +81,7 @@ export interface SavedTestProfile {
   stopRegex: string;
   enableAiStop: boolean;
   contextFilter: ContextFilterSettings;
+  autoOption: AutoOptionSettings;
   selectedEntries: SelectedEntriesMap;
   variablePaths: string;
   variableStopExpr: string;
@@ -111,6 +126,7 @@ export interface GlobalSettings {
   defaultTask: string;
   stopRegex: string;
   contextFilter: ContextFilterSettings;
+  autoOption: AutoOptionSettings;
   promptTemplates: PromptTemplateSettings;
   /** Selected specific worldbook entries visible to the planner */
   selectedEntries: SelectedEntriesMap;

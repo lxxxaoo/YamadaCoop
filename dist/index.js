@@ -84,6 +84,68 @@ function filterContextMessages(rawMessages, filter) {
   };
 }
 
+// src/core/options.ts
+function extractAutoOptions(messageText, settings) {
+  const blockPat = settings.blockPattern.trim();
+  const itemPat = settings.itemPattern.trim();
+  if (!blockPat || !itemPat) {
+    return { matchedBlock: false, options: [], error: null };
+  }
+  let blockRe;
+  try {
+    blockRe = new RegExp(blockPat, "is");
+  } catch (err) {
+    return {
+      matchedBlock: false,
+      options: [],
+      error: `\u5B9A\u4F4D\u5757\u6B63\u5219\u9519\u8BEF\uFF1A${err instanceof Error ? err.message : String(err)}`
+    };
+  }
+  let itemRe;
+  try {
+    itemRe = new RegExp(itemPat, "gm");
+  } catch (err) {
+    return {
+      matchedBlock: false,
+      options: [],
+      error: `\u5B9A\u4F4D\u9009\u9879\u6B63\u5219\u9519\u8BEF\uFF1A${err instanceof Error ? err.message : String(err)}`
+    };
+  }
+  const blockMatch = blockRe.exec(messageText);
+  if (!blockMatch) {
+    return { matchedBlock: false, options: [], error: null };
+  }
+  const blockContent = (blockMatch[1] !== void 0 ? blockMatch[1] : blockMatch[0]).trim();
+  if (!blockContent) {
+    return { matchedBlock: true, options: [], error: null };
+  }
+  const options = [];
+  let m;
+  while ((m = itemRe.exec(blockContent)) !== null) {
+    const picked = (m[1] !== void 0 ? m[1] : m[0]).trim();
+    if (picked) {
+      options.push(picked);
+    }
+    if (m[0].length === 0) {
+      itemRe.lastIndex++;
+    }
+  }
+  return { matchedBlock: true, options, error: null };
+}
+function pickAutoOption(options, settings, roundZeroBased, rng = Math.random) {
+  if (options.length === 0) return null;
+  let index = 0;
+  if (settings.selectMode === "fixed") {
+    const wanted = Math.max(1, Math.round(settings.fixedIndex || 1)) - 1;
+    index = Math.min(options.length - 1, wanted);
+  } else if (settings.selectMode === "cycle") {
+    index = Math.abs(roundZeroBased) % options.length;
+  } else {
+    index = Math.min(options.length - 1, Math.floor(rng() * options.length));
+  }
+  return { index, text: options[index] };
+}
+
 // src/core/planner.ts
 var AI_STOP_RULE_TEXT = "\u505C\u6B62\u5224\u5B9A\uFF1A\u5F53\u4F60\u786E\u8BA4\u672C\u6B21\u4EFB\u52A1\u76EE\u6807\u5DF2\u8FBE\u6210\u3001\u76EE\u6807\u4E8B\u4EF6\u5206\u652F\u5DF2\u7ED3\u675F\uFF0C\u6216\u5267\u60C5\u5DF2\u660E\u786E\u65E0\u6CD5\u7EE7\u7EED\u63A8\u8FDB\u65F6\uFF0C\u8BF7\u4E0D\u8981\u8F93\u51FA\u73A9\u5BB6\u884C\u52A8\uFF0C\u53EA\u8F93\u51FA [YAMADA_STOP: \u7B80\u77ED\u539F\u56E0] \u5373\u53EF\u81EA\u52A8\u7ED3\u675F\u4EFB\u52A1\u3002";
 function renderPromptTemplate(template, vars) {
@@ -243,6 +305,13 @@ var DEFAULT_CONTEXT_FILTER = {
   regexMode: "group1",
   regexNoMatch: "fallback_original"
 };
+var DEFAULT_AUTO_OPTION = {
+  enabled: false,
+  blockPattern: "<options>([\\s\\S]*?)</options>",
+  itemPattern: "^\\s*\\d+[\\.\u3001\\)]\\s*(.+)$",
+  selectMode: "random",
+  fixedIndex: 1
+};
 var DEFAULT_PROMPT_TEMPLATES = {
   systemTemplate: DEFAULT_SYSTEM_TEMPLATE,
   turnTemplate: DEFAULT_TURN_TEMPLATE,
@@ -286,6 +355,7 @@ var DEFAULT_GLOBAL_SETTINGS = {
   defaultTask: "",
   stopRegex: "",
   contextFilter: { ...DEFAULT_CONTEXT_FILTER },
+  autoOption: { ...DEFAULT_AUTO_OPTION },
   promptTemplates: { ...DEFAULT_PROMPT_TEMPLATES },
   selectedEntries: {},
   savedProfiles: [],
@@ -307,6 +377,7 @@ var VALID_ROLES = /* @__PURE__ */ new Set(["all", "dialog", "assistant_only"]);
 var VALID_REGEX_SCOPES = /* @__PURE__ */ new Set(["assistant_only", "all"]);
 var VALID_REGEX_MODES = /* @__PURE__ */ new Set(["full_match", "group1"]);
 var VALID_NO_MATCH = /* @__PURE__ */ new Set(["fallback_original", "skip_message"]);
+var VALID_AUTO_OPT_MODES = /* @__PURE__ */ new Set(["random", "fixed", "cycle"]);
 function clampInt(value, min, max, fallback) {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
@@ -375,6 +446,16 @@ function normalizeContextFilter(raw) {
     regexNoMatch: VALID_NO_MATCH.has(String(src.regexNoMatch)) ? src.regexNoMatch : DEFAULT_CONTEXT_FILTER.regexNoMatch
   };
 }
+function normalizeAutoOption(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    enabled: Boolean(src.enabled),
+    blockPattern: typeof src.blockPattern === "string" && src.blockPattern.trim() ? src.blockPattern : DEFAULT_AUTO_OPTION.blockPattern,
+    itemPattern: typeof src.itemPattern === "string" && src.itemPattern.trim() ? src.itemPattern : DEFAULT_AUTO_OPTION.itemPattern,
+    selectMode: VALID_AUTO_OPT_MODES.has(String(src.selectMode)) ? src.selectMode : DEFAULT_AUTO_OPTION.selectMode,
+    fixedIndex: clampInt(src.fixedIndex, 1, 50, DEFAULT_AUTO_OPTION.fixedIndex)
+  };
+}
 function normalizePromptTemplates(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   return {
@@ -404,6 +485,7 @@ function normalizeSavedProfiles(raw) {
       stopRegex: typeof p.stopRegex === "string" ? p.stopRegex : "",
       enableAiStop: typeof p.enableAiStop === "boolean" ? p.enableAiStop : true,
       contextFilter: normalizeContextFilter(p.contextFilter),
+      autoOption: normalizeAutoOption(p.autoOption),
       selectedEntries: normalizeSelectedEntries(p.selectedEntries),
       variablePaths: typeof p.variablePaths === "string" ? p.variablePaths : "",
       variableStopExpr: typeof p.variableStopExpr === "string" ? p.variableStopExpr : "",
@@ -452,6 +534,7 @@ function normalizeGlobalSettings(raw) {
     defaultTask: typeof src.defaultTask === "string" ? src.defaultTask : "",
     stopRegex: typeof src.stopRegex === "string" ? src.stopRegex : "",
     contextFilter: normalizeContextFilter(src.contextFilter),
+    autoOption: normalizeAutoOption(src.autoOption),
     promptTemplates: normalizePromptTemplates(src.promptTemplates),
     selectedEntries: normalizeSelectedEntries(src.selectedEntries),
     savedProfiles: normalizeSavedProfiles(src.savedProfiles),
@@ -927,74 +1010,104 @@ var CoopRunner = class {
             statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u624B\u52A8\u884C\u52A8\u2026`
           });
         } else {
-          const plannerMessages = buildPlannerMessages({
-            character: currentChar,
-            filteredMessages: filtered.messages,
-            task: effective.task,
-            loreText: selectedLore.text,
-            variablesText: varsBefore.text,
-            enableAiStop: liveGlobal.enableAiStop,
-            round: roundNum,
-            totalRounds,
-            templates: liveGlobal.promptTemplates
-          });
-          const maxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
-          const retryMs = Math.max(1, liveGlobal.retryDelaySec || 3) * 1e3;
-          let rawPlan = "";
-          let lastErr = null;
-          const planStartAt = Date.now();
-          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-            if (this.stopRequested || signal.aborted) break;
-            this.emit({
-              phase: "planning",
-              currentRound: roundNum,
-              statusText: attempt === 1 ? `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u751F\u6210\u73A9\u5BB6\u56DE\u590D\u2026` : `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u91CD\u8BD5\u751F\u6210\u73A9\u5BB6\u56DE\u590D (${attempt}/${maxAttempts})\u2026`
-            });
-            try {
-              rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
-              const checkStop = liveGlobal.enableAiStop && parseAiStopSignal(rawPlan).shouldStop;
-              if (!checkStop && !sanitizePlannedAction(rawPlan, currentChar.userName)) {
-                throw new Error("AI \u8FD4\u56DE\u4E86\u7A7A\u7684\u73A9\u5BB6\u884C\u52A8");
+          let pickedDirectly = false;
+          if (liveGlobal.autoOption.enabled) {
+            const lastAssistant = [...rawRecent].reverse().find((m) => m.role === "assistant");
+            if (lastAssistant) {
+              const extracted = extractAutoOptions(lastAssistant.message, liveGlobal.autoOption);
+              if (extracted.error) {
+                throw new Error(extracted.error);
               }
-              lastErr = null;
-              break;
-            } catch (err) {
-              lastErr = err;
-              this.pushLog(
-                "warn",
-                roundNum,
-                `\u73A9\u5BB6\u56DE\u590D\u751F\u6210\u5931\u8D25 (${attempt}/${maxAttempts})\uFF1A${err instanceof Error ? err.message : String(err)}${attempt < maxAttempts ? `\uFF0C${liveGlobal.retryDelaySec}s \u540E\u91CD\u8BD5` : ""}`
-              );
-              if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
+              const chosen = pickAutoOption(extracted.options, liveGlobal.autoOption, i);
+              if (chosen) {
+                action = chosen.text;
+                pickedDirectly = true;
+                this.pushLog(
+                  "info",
+                  roundNum,
+                  `[\u76F4\u9009\u9009\u9879 #${chosen.index + 1}/${extracted.options.length}\uFF0C\u8DF3\u8FC7 AI] ${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`
+                );
+                this.emit({
+                  phase: "sending_user",
+                  currentRound: roundNum,
+                  lastPlannedAction: action,
+                  statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u76F4\u9009\u9009\u9879 #${chosen.index + 1}\u2026`
+                });
+              } else {
+                this.pushLog("info", roundNum, "\u672A\u5339\u914D\u5230\u53EF\u9009\u9009\u9879\uFF0C\u56DE\u9000\u81F3\u73A9\u5BB6 AI \u751F\u6210");
+              }
+            }
+          }
+          if (!pickedDirectly) {
+            const plannerMessages = buildPlannerMessages({
+              character: currentChar,
+              filteredMessages: filtered.messages,
+              task: effective.task,
+              loreText: selectedLore.text,
+              variablesText: varsBefore.text,
+              enableAiStop: liveGlobal.enableAiStop,
+              round: roundNum,
+              totalRounds,
+              templates: liveGlobal.promptTemplates
+            });
+            const maxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
+            const retryMs = Math.max(1, liveGlobal.retryDelaySec || 3) * 1e3;
+            let rawPlan = "";
+            let lastErr = null;
+            const planStartAt = Date.now();
+            for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+              if (this.stopRequested || signal.aborted) break;
+              this.emit({
+                phase: "planning",
+                currentRound: roundNum,
+                statusText: attempt === 1 ? `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u751F\u6210\u73A9\u5BB6\u56DE\u590D\u2026` : `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u91CD\u8BD5\u751F\u6210\u73A9\u5BB6\u56DE\u590D (${attempt}/${maxAttempts})\u2026`
+              });
+              try {
+                rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
+                const checkStop = liveGlobal.enableAiStop && parseAiStopSignal(rawPlan).shouldStop;
+                if (!checkStop && !sanitizePlannedAction(rawPlan, currentChar.userName)) {
+                  throw new Error("AI \u8FD4\u56DE\u4E86\u7A7A\u7684\u73A9\u5BB6\u884C\u52A8");
+                }
+                lastErr = null;
+                break;
+              } catch (err) {
+                lastErr = err;
+                this.pushLog(
+                  "warn",
+                  roundNum,
+                  `\u73A9\u5BB6\u56DE\u590D\u751F\u6210\u5931\u8D25 (${attempt}/${maxAttempts})\uFF1A${err instanceof Error ? err.message : String(err)}${attempt < maxAttempts ? `\uFF0C${liveGlobal.retryDelaySec}s \u540E\u91CD\u8BD5` : ""}`
+                );
+                if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
+                  break;
+                }
+                await abortableSleep(retryMs, signal);
+              }
+            }
+            if (this.stopRequested || signal.aborted) break;
+            if (lastErr) throw lastErr;
+            const planMs = Date.now() - planStartAt;
+            if (liveGlobal.enableAiStop) {
+              const aiStop = parseAiStopSignal(rawPlan);
+              if (aiStop.shouldStop) {
+                stoppedByAi = true;
+                matchedStopRegex = true;
+                stopReason = `AI \u5224\u5B9A\u505C\u6B62\uFF1A${aiStop.reason}`;
+                this.pushLog("success", roundNum, stopReason, planMs);
                 break;
               }
-              await abortableSleep(retryMs, signal);
             }
-          }
-          if (this.stopRequested || signal.aborted) break;
-          if (lastErr) throw lastErr;
-          const planMs = Date.now() - planStartAt;
-          if (liveGlobal.enableAiStop) {
-            const aiStop = parseAiStopSignal(rawPlan);
-            if (aiStop.shouldStop) {
-              stoppedByAi = true;
-              matchedStopRegex = true;
-              stopReason = `AI \u5224\u5B9A\u505C\u6B62\uFF1A${aiStop.reason}`;
-              this.pushLog("success", roundNum, stopReason, planMs);
-              break;
+            action = sanitizePlannedAction(rawPlan, currentChar.userName);
+            if (!action) {
+              throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
             }
+            this.pushLog("info", roundNum, `\u73A9\u5BB6\u884C\u52A8\uFF1A${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`, planMs);
+            this.emit({
+              phase: "sending_user",
+              currentRound: roundNum,
+              lastPlannedAction: action,
+              statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u73A9\u5BB6\u884C\u52A8\u2026`
+            });
           }
-          action = sanitizePlannedAction(rawPlan, currentChar.userName);
-          if (!action) {
-            throw new Error("AI \u672A\u751F\u6210\u6709\u6548\u7684\u73A9\u5BB6\u884C\u52A8\uFF0C\u8BF7\u68C0\u67E5 API \u6216 Prompt \u914D\u7F6E\u3002");
-          }
-          this.pushLog("info", roundNum, `\u73A9\u5BB6\u884C\u52A8\uFF1A${action.slice(0, 80)}${action.length > 80 ? "\u2026" : ""}`, planMs);
-          this.emit({
-            phase: "sending_user",
-            currentRound: roundNum,
-            lastPlannedAction: action,
-            statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u53D1\u9001\u73A9\u5BB6\u884C\u52A8\u2026`
-          });
         }
         if (this.stopRequested || signal.aborted) break;
         const replyMaxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
@@ -1859,6 +1972,16 @@ var YamadaCoopUI = class {
   regexStatusHint;
   regexPreviewToggleBtn;
   regexPreviewListEl;
+  // Auto-Option Direct Picker refs
+  autoOptEnabledCheck;
+  autoOptFieldsWrap;
+  autoOptBlockInput;
+  autoOptItemInput;
+  autoOptModeSelect;
+  autoOptFixedWrap;
+  autoOptFixedInput;
+  autoOptPreviewStatus;
+  autoOptPreviewList;
   useChatEntriesCheck;
   bookSelect;
   entrySearchInput;
@@ -1960,7 +2083,10 @@ var YamadaCoopUI = class {
       this.host.onHostEvent("MESSAGE_RECEIVED", () => {
         if (!this.isOpen) return;
         if (this.activeRunnerTab === "task") this.refreshChatView();
-        else this.updateRegexPreview();
+        else if (this.activeRunnerTab === "context") {
+          this.updateRegexPreview();
+          this.updateAutoOptionPreview();
+        }
       })
     );
     this.unsubscribers.push(
@@ -2031,6 +2157,7 @@ var YamadaCoopUI = class {
     this.runnerPaneLogs?.classList.toggle("yc-hidden", tab !== "logs");
     if (tab === "context") {
       this.updateRegexPreview();
+      this.updateAutoOptionPreview();
       void this.refreshWorldbookCatalogAndSelection();
     } else if (tab === "logs") {
       this.renderLogs();
@@ -2077,7 +2204,7 @@ var YamadaCoopUI = class {
     const wrapper = el("div", { id: ST_SETTINGS_ID, class: "inline-drawer" });
     const header = el("div", { class: "inline-drawer-toggle inline-drawer-header" });
     header.append(
-      el("b", void 0, "YamadaCoop v0.7.1 \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
+      el("b", void 0, "YamadaCoop v0.8.0 \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
       el("div", { class: "inline-drawer-icon fa-solid fa-circle-chevron-down down" })
     );
     const drawerContent = el("div", { class: "inline-drawer-content" });
@@ -2615,6 +2742,72 @@ var YamadaCoopUI = class {
     this.regexPreviewListEl = el("div", { class: "yc-regex-preview-list" });
     previewBox.append(previewHead, this.regexPreviewListEl);
     secRegex.append(previewBox);
+    const secAutoOpt = el("section", { class: "yc-section" });
+    secAutoOpt.append(el("h3", { class: "yc-section-title" }, "\u9009\u9879\u76F4\u9009\uFF08\u547D\u4E2D\u5219\u8DF3\u8FC7\u73A9\u5BB6 AI \u76F4\u63A5\u53D1\u9001\uFF09"));
+    const autoOptToggle = el("label", { class: "yc-check" });
+    this.autoOptEnabledCheck = el("input", { type: "checkbox" });
+    this.autoOptEnabledCheck.addEventListener("change", () => {
+      this.saveGlobalFromForm();
+      this.updateAutoOptionPreview();
+    });
+    autoOptToggle.append(this.autoOptEnabledCheck, "\u542F\u7528\u9009\u9879\u76F4\u9009\uFF08\u672A\u547D\u4E2D\u65F6\u81EA\u52A8\u56DE\u9000\u81F3\u73A9\u5BB6 AI\uFF09");
+    secAutoOpt.append(autoOptToggle);
+    this.autoOptFieldsWrap = el("div", { class: "yc-field yc-hidden", style: "gap:8px;" });
+    const onAutoOptDebounced = () => {
+      if (this.regexDebounceTimer) clearTimeout(this.regexDebounceTimer);
+      this.regexDebounceTimer = setTimeout(() => {
+        this.saveGlobalFromForm();
+        this.updateAutoOptionPreview();
+      }, 250);
+    };
+    const blkField = el("label", { class: "yc-field" });
+    blkField.append(el("span", { class: "yc-label" }, "1. \u5B9A\u4F4D\u9009\u9879\u5757\u6B63\u5219\uFF08\u5982\uFF1A<options>([\\s\\S]*?)</options>\uFF09"));
+    this.autoOptBlockInput = el("input", {
+      class: "yc-input",
+      type: "text",
+      placeholder: "<options>([\\s\\S]*?)</options>"
+    });
+    this.autoOptBlockInput.addEventListener("input", onAutoOptDebounced);
+    blkField.append(this.autoOptBlockInput);
+    const itemField = el("label", { class: "yc-field" });
+    itemField.append(el("span", { class: "yc-label" }, "2. \u5B9A\u4F4D\u5355\u6761\u9009\u9879\u6B63\u5219\uFF08\u5982\uFF1A^\\s*\\d+[\\.\u3001\\)]\\s*(.+)$\uFF09"));
+    this.autoOptItemInput = el("input", {
+      class: "yc-input",
+      type: "text",
+      placeholder: "^\\s*\\d+[\\.\u3001\\)]\\s*(.+)$"
+    });
+    this.autoOptItemInput.addEventListener("input", onAutoOptDebounced);
+    itemField.append(this.autoOptItemInput);
+    const optModeGrid = el("div", { class: "yc-grid-2" });
+    const optModeField = el("label", { class: "yc-field" });
+    optModeField.append(el("span", { class: "yc-label" }, "3. \u9009\u62E9\u65B9\u5F0F"));
+    this.autoOptModeSelect = el("select", { class: "yc-select" });
+    this.autoOptModeSelect.append(
+      el("option", { value: "random" }, "\u968F\u673A\u9009\u62E9\u4E00\u4E2A\u9009\u9879"),
+      el("option", { value: "fixed" }, "\u56FA\u5B9A\u9009\u62E9\u7B2C N \u4E2A\u9009\u9879"),
+      el("option", { value: "cycle" }, "\u6309\u8F6E\u6B21\u987A\u5E8F\u8F6E\u9009 (1\u21922\u21923\u2026)")
+    );
+    this.autoOptModeSelect.addEventListener("change", () => {
+      this.saveGlobalFromForm();
+      this.autoOptFixedWrap.classList.toggle("yc-hidden", this.autoOptModeSelect.value !== "fixed");
+    });
+    optModeField.append(this.autoOptModeSelect);
+    this.autoOptFixedWrap = el("label", { class: "yc-field yc-hidden" });
+    this.autoOptFixedWrap.append(el("span", { class: "yc-label" }, "\u56FA\u5B9A\u5E8F\u53F7 (\u4ECE 1 \u5F00\u59CB)"));
+    this.autoOptFixedInput = el("input", { class: "yc-input", type: "number", min: "1", max: "50" });
+    this.autoOptFixedInput.addEventListener("change", () => this.saveGlobalFromForm());
+    this.autoOptFixedWrap.append(this.autoOptFixedInput);
+    optModeGrid.append(optModeField, this.autoOptFixedWrap);
+    const optPrevBox = el("div", { class: "yc-regex-preview-box" });
+    const optPrevHead = el("div", { class: "yc-box-head" });
+    this.autoOptPreviewStatus = el("span", { class: "yc-hint" }, "\u5B9E\u65F6\u9009\u9879\u89E3\u6790\u9884\u89C8");
+    const optRefreshBtn = el("button", { class: "yc-btn yc-btn-sm", type: "button" }, "\u5237\u65B0");
+    optRefreshBtn.addEventListener("click", () => this.updateAutoOptionPreview());
+    optPrevHead.append(this.autoOptPreviewStatus, optRefreshBtn);
+    this.autoOptPreviewList = el("div", { class: "yc-regex-preview-list" });
+    optPrevBox.append(optPrevHead, this.autoOptPreviewList);
+    this.autoOptFieldsWrap.append(blkField, itemField, optModeGrid, optPrevBox);
+    secAutoOpt.append(this.autoOptFieldsWrap);
     const secEntries = el("section", { class: "yc-section" });
     const entryHead = el("div", { class: "yc-section-head" });
     entryHead.append(el("h3", { class: "yc-section-title" }, "\u53EF\u89C1\u4E16\u754C\u4E66\u6761\u76EE\uFF08\u4F18\u5148\u663E\u793A\u5F53\u524D\u7ED1\u5B9A\uFF09"));
@@ -2696,7 +2889,7 @@ var YamadaCoopUI = class {
     stallField.append(this.stallLimitInput);
     varGuardGrid.append(varStopField, stallField);
     secVars.append(varPathField, varGuardGrid);
-    pane.append(secRules, secScope, secRegex, secEntries, secVars);
+    pane.append(secRules, secScope, secRegex, secAutoOpt, secEntries, secVars);
     return pane;
   }
   buildDryRunOverlay() {
@@ -2816,6 +3009,13 @@ var YamadaCoopUI = class {
     this.regexModeSelect.value = g.contextFilter.regexMode;
     this.regexNoMatchSelect.value = g.contextFilter.regexNoMatch;
     this.regexFieldsWrap.classList.toggle("yc-hidden", !g.contextFilter.regexEnabled);
+    this.autoOptEnabledCheck.checked = g.autoOption.enabled;
+    this.autoOptBlockInput.value = g.autoOption.blockPattern;
+    this.autoOptItemInput.value = g.autoOption.itemPattern;
+    this.autoOptModeSelect.value = g.autoOption.selectMode;
+    this.autoOptFixedInput.value = String(g.autoOption.fixedIndex);
+    this.autoOptFieldsWrap.classList.toggle("yc-hidden", !g.autoOption.enabled);
+    this.autoOptFixedWrap.classList.toggle("yc-hidden", g.autoOption.selectMode !== "fixed");
     this.useChatEntriesCheck.checked = c.useCustomEntries;
     this.loreBudgetInput.value = String(g.loreBudgetChars);
     this.variablePathsInput.value = g.variablePaths;
@@ -2878,6 +3078,13 @@ var YamadaCoopUI = class {
         regexMode: this.regexModeSelect.value,
         regexNoMatch: this.regexNoMatchSelect.value
       },
+      autoOption: {
+        enabled: this.autoOptEnabledCheck.checked,
+        blockPattern: this.autoOptBlockInput.value,
+        itemPattern: this.autoOptItemInput.value,
+        selectMode: this.autoOptModeSelect.value,
+        fixedIndex: Number(this.autoOptFixedInput.value) || 1
+      },
       promptTemplates: {
         ...this.globalSettings.promptTemplates,
         globalRules: this.globalRulesInput.value,
@@ -2921,6 +3128,8 @@ var YamadaCoopUI = class {
     }
     this.globalSettings = this.host.writeGlobalSettings(next);
     this.regexFieldsWrap.classList.toggle("yc-hidden", !this.globalSettings.contextFilter.regexEnabled);
+    this.autoOptFieldsWrap.classList.toggle("yc-hidden", !this.globalSettings.autoOption.enabled);
+    this.autoOptFixedWrap.classList.toggle("yc-hidden", this.globalSettings.autoOption.selectMode !== "fixed");
     this.toggleApiModeSections(this.globalSettings.plannerApiMode);
   }
   saveChatFromForm() {
@@ -2961,6 +3170,45 @@ var YamadaCoopUI = class {
       this.regexPreviewListEl.append(card);
     }
     this.regexPreviewListEl.scrollTop = this.regexPreviewListEl.scrollHeight;
+  }
+  updateAutoOptionPreview() {
+    if (!this.autoOptPreviewList || !this.globalSettings.autoOption.enabled) return;
+    const raw = this.host.getRecentMessages(6);
+    const lastAssistant = [...raw].reverse().find((m) => m.role === "assistant");
+    this.autoOptPreviewList.innerHTML = "";
+    if (!lastAssistant) {
+      this.autoOptPreviewStatus.className = "yc-hint";
+      this.autoOptPreviewStatus.textContent = "\u6682\u65E0\u89D2\u8272\u56DE\u590D\u53EF\u4F9B\u9884\u89C8";
+      this.autoOptPreviewList.append(el("div", { class: "yc-empty" }, "\u6682\u65E0\u89D2\u8272\u56DE\u590D"));
+      return;
+    }
+    const res = extractAutoOptions(lastAssistant.message, this.globalSettings.autoOption);
+    if (res.error) {
+      this.autoOptPreviewStatus.className = "yc-hint yc-hint-error";
+      this.autoOptPreviewStatus.textContent = res.error;
+      this.autoOptPreviewList.append(el("div", { class: "yc-empty" }, "\u8BF7\u4FEE\u6B63\u6B63\u5219\u8868\u8FBE\u5F0F"));
+      return;
+    }
+    this.autoOptPreviewStatus.className = "yc-hint";
+    if (!res.matchedBlock) {
+      this.autoOptPreviewStatus.textContent = "\u6700\u65B0\u56DE\u590D\u672A\u547D\u4E2D\u5B9A\u4F4D\u5757\uFF08\u5C06\u56DE\u9000\u73A9\u5BB6 AI\uFF09";
+      this.autoOptPreviewList.append(el("div", { class: "yc-empty" }, "\u672A\u547D\u4E2D\u9009\u9879\u5757"));
+      return;
+    }
+    if (res.options.length === 0) {
+      this.autoOptPreviewStatus.textContent = "\u5DF2\u547D\u4E2D\u9009\u9879\u5757\uFF0C\u4F46\u672A\u63D0\u53D6\u5230\u4EFB\u4F55\u9009\u9879";
+      this.autoOptPreviewList.append(el("div", { class: "yc-empty" }, "\u672A\u63D0\u53D6\u5230\u9009\u9879\uFF0C\u8BF7\u68C0\u67E5\u7B2C 2 \u6761\u6B63\u5219"));
+      return;
+    }
+    this.autoOptPreviewStatus.textContent = `\u5DF2\u89E3\u6790\u51FA ${res.options.length} \u4E2A\u9009\u9879\uFF08\u5C06\u8DF3\u8FC7\u73A9\u5BB6 AI\uFF09`;
+    res.options.forEach((opt, idx) => {
+      const card = el("article", { class: "yc-msg", "data-role": "user" });
+      card.append(
+        el("div", { class: "yc-msg-name" }, `\u9009\u9879 #${idx + 1}`),
+        el("div", { class: "yc-msg-text" }, opt)
+      );
+      this.autoOptPreviewList.append(card);
+    });
   }
   async ensureActiveBookLoaded(force = false) {
     if (!this.entryListEl) return;
@@ -3313,6 +3561,7 @@ ${m.content}`);
       stopRegex: eff.stopRegex,
       enableAiStop: this.globalSettings.enableAiStop,
       contextFilter: { ...this.globalSettings.contextFilter },
+      autoOption: { ...this.globalSettings.autoOption },
       selectedEntries: JSON.parse(JSON.stringify(eff.selectedEntries)),
       variablePaths: this.globalSettings.variablePaths,
       variableStopExpr: this.globalSettings.variableStopExpr,
@@ -3342,6 +3591,7 @@ ${m.content}`);
       activeProfileId: profile.id,
       enableAiStop: profile.enableAiStop,
       contextFilter: { ...profile.contextFilter },
+      autoOption: { ...profile.autoOption },
       selectedEntries: JSON.parse(JSON.stringify(profile.selectedEntries)),
       variablePaths: profile.variablePaths,
       variableStopExpr: profile.variableStopExpr,

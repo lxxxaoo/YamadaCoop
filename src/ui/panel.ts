@@ -164,6 +164,7 @@ export class YamadaCoopUI {
   private waitForMvuCheck!: HTMLInputElement;
   private mvuTimeoutInput!: HTMLInputElement;
   private maxRetriesInput!: HTMLInputElement;
+  private retryDelayInput!: HTMLInputElement;
   private showBallCheck!: HTMLInputElement;
 
   private includeCharCardCheck!: HTMLInputElement;
@@ -381,7 +382,7 @@ export class YamadaCoopUI {
     const wrapper = el('div', { id: ST_SETTINGS_ID, class: 'inline-drawer' });
     const header = el('div', { class: 'inline-drawer-toggle inline-drawer-header' });
     header.append(
-      el('b', undefined, 'YamadaCoop v0.7.0 · AI 自动化测试 / 陪玩'),
+      el('b', undefined, 'YamadaCoop v0.7.1 · AI 自动化测试 / 陪玩'),
       el('div', { class: 'inline-drawer-icon fa-solid fa-circle-chevron-down down' }),
     );
 
@@ -566,12 +567,19 @@ export class YamadaCoopUI {
     mvuTimeoutField.append(this.mvuTimeoutInput);
 
     const retryField = el('label', { class: 'yc-field' });
-    retryField.append(el('span', { class: 'yc-label' }, '单轮失败自动重试 (0-3)'));
-    this.maxRetriesInput = el('input', { class: 'yc-input', type: 'number', min: '0', max: '3' });
+    retryField.append(el('span', { class: 'yc-label' }, '失败自动重试次数 (0-10)'));
+    this.maxRetriesInput = el('input', { class: 'yc-input', type: 'number', min: '0', max: '10' });
     this.maxRetriesInput.addEventListener('change', () => this.saveGlobalFromForm());
     retryField.append(this.maxRetriesInput);
     mvuGrid.append(mvuTimeoutField, retryField);
     secRun.append(mvuGrid);
+
+    const retryDelayField = el('label', { class: 'yc-field' });
+    retryDelayField.append(el('span', { class: 'yc-label' }, '失败重试等待间隔（秒，作用于玩家与角色生成）'));
+    this.retryDelayInput = el('input', { class: 'yc-input', type: 'number', min: '1', max: '60' });
+    this.retryDelayInput.addEventListener('change', () => this.saveGlobalFromForm());
+    retryDelayField.append(this.retryDelayInput);
+    secRun.append(retryDelayField);
 
     const showBallLabel = el('label', { class: 'yc-check' });
     this.showBallCheck = el('input', { type: 'checkbox' });
@@ -1273,6 +1281,7 @@ export class YamadaCoopUI {
       this.waitForMvuCheck.checked = g.waitForMvu;
       this.mvuTimeoutInput.value = String(g.mvuWaitTimeoutSec);
       this.maxRetriesInput.value = String(g.maxRetries);
+      this.retryDelayInput.value = String(g.retryDelaySec);
       this.showBallCheck.checked = g.showFloatingBall;
       this.toggleApiModeSections(g.plannerApiMode);
 
@@ -1345,6 +1354,7 @@ export class YamadaCoopUI {
       next.waitForMvu = this.waitForMvuCheck.checked;
       next.mvuWaitTimeoutSec = Number(this.mvuTimeoutInput.value) || 45;
       next.maxRetries = Number(this.maxRetriesInput.value);
+      next.retryDelaySec = Number(this.retryDelayInput.value) || 3;
       next.showFloatingBall = this.showBallCheck.checked;
       next.promptTemplates = {
         ...next.promptTemplates,

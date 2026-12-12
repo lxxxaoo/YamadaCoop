@@ -95,8 +95,10 @@ export interface GlobalSettings {
   waitForMvu: boolean;
   /** Max seconds to wait for async MVU completion per round */
   mvuWaitTimeoutSec: number;
-  /** Automatic retries per round on transient errors (0-3) */
+  /** Automatic retries per step on transient errors (0-10) */
   maxRetries: number;
+  /** Seconds to wait before retrying a failed step (1-60) */
+  retryDelaySec: number;
   /** Allow the planner AI to stop the task itself by outputting [YAMADA_STOP: reason] */
   enableAiStop: boolean;
   /** Optional dot-paths of MVU variables to inject via {{variables}} (newline/comma separated) */
@@ -271,7 +273,12 @@ export interface CoopHostAdapter {
   sendUserMessageAndWaitReply(
     actionText: string,
     signal: AbortSignal,
-    options?: { waitForMvu?: boolean; mvuWaitTimeoutSec?: number; onWaitingMvu?: () => void },
+    options?: {
+      waitForMvu?: boolean;
+      mvuWaitTimeoutSec?: number;
+      onWaitingMvu?: () => void;
+      retryReplyOnly?: boolean;
+    },
   ): Promise<void>;
 
   stopGeneration(): void;

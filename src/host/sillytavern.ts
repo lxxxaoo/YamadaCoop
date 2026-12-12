@@ -544,7 +544,12 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
   async sendUserMessageAndWaitReply(
     actionText: string,
     signal: AbortSignal,
-    options?: { waitForMvu?: boolean; mvuWaitTimeoutSec?: number; onWaitingMvu?: () => void },
+    options?: {
+      waitForMvu?: boolean;
+      mvuWaitTimeoutSec?: number;
+      onWaitingMvu?: () => void;
+      retryReplyOnly?: boolean;
+    },
   ): Promise<void> {
     if (signal.aborted) return;
     const c = this.ctx();
@@ -594,13 +599,16 @@ export class SillyTavernHostAdapter implements CoopHostAdapter {
     signal.addEventListener('abort', onAbort, { once: true });
 
     try {
-      const sendFn = await resolveSendMessageAsUser();
-      if (sendFn) {
-        await sendFn(actionText, '');
-      } else if (typeof c.executeSlashCommandsWithOptions === 'function') {
-        await c.executeSlashCommandsWithOptions(`/send ${actionText}`, { handleParserErrors: false });
-      } else {
-        throw new Error('无法发送用户消息：未找到 sendMessageAsUser 或 slash command 接口。');
+      // On character-reply retry, skip re-sending the user message so we never duplicate player floors
+      if (!options?.retryReplyOnly) {
+        const sendFn = await resolveSendMessageAsUser();
+        if (sendFn) {
+          await sendFn(actionText, '');
+        } else if (typeof c.executeSlashCommandsWithOptions === 'function') {
+          await c.executeSlashCommandsWithOptions(`/send ${actionText}`, { handleParserErrors: false });
+        } else {
+          throw new Error('无法发送用户消息：未找到 sendMessageAsUser 或 slash command 接口。');
+        }
       }
 
       if (signal.aborted) return;

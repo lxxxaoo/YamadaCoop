@@ -244,6 +244,8 @@ test('variables reader, variableStopExpr, Dry-Run, async MVU wait, and retries w
   assert.equal(evaluateVariableCondition(vars, 'stat_data.事件.雾人新女王.阶段 == 终局'), false);
 
   let planAttempts = 0;
+  let replyAttempts = 0;
+  let sawRetryReplyOnly = false;
   let waitedMvu = false;
   let currentVars = { stat_data: { 事件: { 雾人新女王: { 阶段: '第一幕' } } } };
 
@@ -270,6 +272,9 @@ test('variables reader, variableStopExpr, Dry-Run, async MVU wait, and retries w
       return '继续推进最终幕。';
     },
     sendUserMessageAndWaitReply: async (_action, _signal, opts) => {
+      replyAttempts++;
+      if (replyAttempts === 1) throw new Error('502 bad gateway');
+      if (opts?.retryReplyOnly) sawRetryReplyOnly = true;
       if (opts?.waitForMvu) {
         opts.onWaitingMvu?.();
         waitedMvu = true;
@@ -284,6 +289,7 @@ test('variables reader, variableStopExpr, Dry-Run, async MVU wait, and retries w
     ...DEFAULT_GLOBAL_SETTINGS,
     waitForMvu: true,
     maxRetries: 2,
+    retryDelaySec: 1,
     variablePaths: 'stat_data.事件.雾人新女王',
     variableStopExpr: 'stat_data.事件.雾人新女王.阶段 == 终局',
   });
@@ -296,9 +302,11 @@ test('variables reader, variableStopExpr, Dry-Run, async MVU wait, and retries w
   assert.ok(dry.estimatedTokens > 0);
   assert.match(dry.messages[0].content, /第一幕/);
 
-  // Run should retry once after 429, wait for MVU, and stop on variableStopExpr
+  // Run should retry both planner 429 and reply 502 (with retryReplyOnly=true), wait for MVU, and stop on variableStopExpr
   const res = await runner.run({ globalSettings, chatState });
   assert.equal(planAttempts, 2);
+  assert.equal(replyAttempts, 2);
+  assert.equal(sawRetryReplyOnly, true);
   assert.equal(waitedMvu, true);
   assert.equal(res.completedRounds, 1);
   assert.equal(res.matchedStopRegex, true);

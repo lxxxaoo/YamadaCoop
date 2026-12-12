@@ -364,7 +364,8 @@ export class CoopRunner {
             templates: liveGlobal.promptTemplates,
           });
 
-          const maxAttempts = 1 + Math.max(0, Math.min(3, liveGlobal.maxRetries));
+          const maxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
+          const retryMs = Math.max(1, liveGlobal.retryDelaySec || 3) * 1000;
           let rawPlan = '';
           let lastErr: unknown = null;
           const planStartAt = Date.now();
@@ -377,10 +378,14 @@ export class CoopRunner {
               statusText:
                 attempt === 1
                   ? `第 ${roundNum}/${totalRounds} 轮：生成玩家回复…`
-                  : `第 ${roundNum}/${totalRounds} 轮：重试生成 (${attempt}/${maxAttempts})…`,
+                  : `第 ${roundNum}/${totalRounds} 轮：重试生成玩家回复 (${attempt}/${maxAttempts})…`,
             });
             try {
               rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
+              const checkStop = liveGlobal.enableAiStop && parseAiStopSignal(rawPlan).shouldStop;
+              if (!checkStop && !sanitizePlannedAction(rawPlan, currentChar.userName)) {
+                throw new Error('AI 返回了空的玩家行动');
+              }
               lastErr = null;
               break;
             } catch (err) {
@@ -388,12 +393,12 @@ export class CoopRunner {
               this.pushLog(
                 'warn',
                 roundNum,
-                `玩家回复生成失败 (${attempt}/${maxAttempts})：${err instanceof Error ? err.message : String(err)}`,
+                `玩家回复生成失败 (${attempt}/${maxAttempts})：${err instanceof Error ? err.message : String(err)}${attempt < maxAttempts ? `，${liveGlobal.retryDelaySec}s 后重试` : ''}`,
               );
               if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
                 break;
               }
-              await abortableSleep(1500 * attempt, signal);
+              await abortableSleep(retryMs, signal);
             }
           }
 
@@ -429,26 +434,54 @@ export class CoopRunner {
 
         if (this.stopRequested || signal.aborted) break;
 
-        this.emit({
-          phase: 'waiting_reply',
-          currentRound: roundNum,
-          statusText: `第 ${roundNum}/${totalRounds} 轮：等待角色回复…`,
-        });
-
+        const replyMaxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
+        const replyRetryMs = Math.max(1, liveGlobal.retryDelaySec || 3) * 1000;
         const replyStartAt = Date.now();
         let waitedMvuFlag = false;
-        await this.host.sendUserMessageAndWaitReply(action, signal, {
-          waitForMvu: liveGlobal.waitForMvu,
-          mvuWaitTimeoutSec: liveGlobal.mvuWaitTimeoutSec,
-          onWaitingMvu: () => {
-            waitedMvuFlag = true;
-            this.emit({
-              phase: 'waiting_mvu',
-              currentRound: roundNum,
-              statusText: `第 ${roundNum}/${totalRounds} 轮：等待异步 MVU 变量更新…`,
+        let replyErr: unknown = null;
+
+        for (let attempt = 1; attempt <= replyMaxAttempts; attempt++) {
+          if (this.stopRequested || signal.aborted) break;
+          this.emit({
+            phase: 'waiting_reply',
+            currentRound: roundNum,
+            statusText:
+              attempt === 1
+                ? `第 ${roundNum}/${totalRounds} 轮：等待角色回复…`
+                : `第 ${roundNum}/${totalRounds} 轮：重试角色回复 (${attempt}/${replyMaxAttempts})…`,
+          });
+          try {
+            await this.host.sendUserMessageAndWaitReply(action, signal, {
+              waitForMvu: liveGlobal.waitForMvu,
+              mvuWaitTimeoutSec: liveGlobal.mvuWaitTimeoutSec,
+              retryReplyOnly: attempt > 1,
+              onWaitingMvu: () => {
+                waitedMvuFlag = true;
+                this.emit({
+                  phase: 'waiting_mvu',
+                  currentRound: roundNum,
+                  statusText: `第 ${roundNum}/${totalRounds} 轮：等待异步 MVU 变量更新…`,
+                });
+              },
             });
-          },
-        });
+            replyErr = null;
+            break;
+          } catch (err) {
+            replyErr = err;
+            this.pushLog(
+              'warn',
+              roundNum,
+              `角色回复失败 (${attempt}/${replyMaxAttempts})：${err instanceof Error ? err.message : String(err)}${attempt < replyMaxAttempts ? `，${liveGlobal.retryDelaySec}s 后重试` : ''}`,
+            );
+            if (this.stopRequested || signal.aborted || attempt >= replyMaxAttempts) {
+              break;
+            }
+            await abortableSleep(replyRetryMs, signal);
+          }
+        }
+
+        if (this.stopRequested || signal.aborted) break;
+        if (replyErr) throw replyErr;
 
         completedRounds = roundNum;
         const roundMs = Date.now() - roundStartAt;

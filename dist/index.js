@@ -276,7 +276,8 @@ var DEFAULT_GLOBAL_SETTINGS = {
   roundDelaySec: 0,
   waitForMvu: true,
   mvuWaitTimeoutSec: 45,
-  maxRetries: 1,
+  maxRetries: 2,
+  retryDelaySec: 3,
   enableAiStop: true,
   variablePaths: "",
   variableStopExpr: "",
@@ -441,7 +442,8 @@ function normalizeGlobalSettings(raw) {
     roundDelaySec: clampFloat(src.roundDelaySec, 0, 60, DEFAULT_GLOBAL_SETTINGS.roundDelaySec),
     waitForMvu: typeof src.waitForMvu === "boolean" ? src.waitForMvu : DEFAULT_GLOBAL_SETTINGS.waitForMvu,
     mvuWaitTimeoutSec: clampInt(src.mvuWaitTimeoutSec, 5, 180, DEFAULT_GLOBAL_SETTINGS.mvuWaitTimeoutSec),
-    maxRetries: clampInt(src.maxRetries, 0, 3, DEFAULT_GLOBAL_SETTINGS.maxRetries),
+    maxRetries: clampInt(src.maxRetries, 0, 10, DEFAULT_GLOBAL_SETTINGS.maxRetries),
+    retryDelaySec: clampInt(src.retryDelaySec, 1, 60, DEFAULT_GLOBAL_SETTINGS.retryDelaySec),
     enableAiStop: typeof src.enableAiStop === "boolean" ? src.enableAiStop : DEFAULT_GLOBAL_SETTINGS.enableAiStop,
     variablePaths: typeof src.variablePaths === "string" ? src.variablePaths : "",
     variableStopExpr: typeof src.variableStopExpr === "string" ? src.variableStopExpr : "",
@@ -936,7 +938,8 @@ var CoopRunner = class {
             totalRounds,
             templates: liveGlobal.promptTemplates
           });
-          const maxAttempts = 1 + Math.max(0, Math.min(3, liveGlobal.maxRetries));
+          const maxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
+          const retryMs = Math.max(1, liveGlobal.retryDelaySec || 3) * 1e3;
           let rawPlan = "";
           let lastErr = null;
           const planStartAt = Date.now();
@@ -945,10 +948,14 @@ var CoopRunner = class {
             this.emit({
               phase: "planning",
               currentRound: roundNum,
-              statusText: attempt === 1 ? `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u751F\u6210\u73A9\u5BB6\u56DE\u590D\u2026` : `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u91CD\u8BD5\u751F\u6210 (${attempt}/${maxAttempts})\u2026`
+              statusText: attempt === 1 ? `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u751F\u6210\u73A9\u5BB6\u56DE\u590D\u2026` : `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u91CD\u8BD5\u751F\u6210\u73A9\u5BB6\u56DE\u590D (${attempt}/${maxAttempts})\u2026`
             });
             try {
               rawPlan = await this.host.generatePlan(plannerMessages, liveGlobal, signal);
+              const checkStop = liveGlobal.enableAiStop && parseAiStopSignal(rawPlan).shouldStop;
+              if (!checkStop && !sanitizePlannedAction(rawPlan, currentChar.userName)) {
+                throw new Error("AI \u8FD4\u56DE\u4E86\u7A7A\u7684\u73A9\u5BB6\u884C\u52A8");
+              }
               lastErr = null;
               break;
             } catch (err) {
@@ -956,12 +963,12 @@ var CoopRunner = class {
               this.pushLog(
                 "warn",
                 roundNum,
-                `\u73A9\u5BB6\u56DE\u590D\u751F\u6210\u5931\u8D25 (${attempt}/${maxAttempts})\uFF1A${err instanceof Error ? err.message : String(err)}`
+                `\u73A9\u5BB6\u56DE\u590D\u751F\u6210\u5931\u8D25 (${attempt}/${maxAttempts})\uFF1A${err instanceof Error ? err.message : String(err)}${attempt < maxAttempts ? `\uFF0C${liveGlobal.retryDelaySec}s \u540E\u91CD\u8BD5` : ""}`
               );
               if (this.stopRequested || signal.aborted || attempt >= maxAttempts) {
                 break;
               }
-              await abortableSleep(1500 * attempt, signal);
+              await abortableSleep(retryMs, signal);
             }
           }
           if (this.stopRequested || signal.aborted) break;
@@ -990,25 +997,49 @@ var CoopRunner = class {
           });
         }
         if (this.stopRequested || signal.aborted) break;
-        this.emit({
-          phase: "waiting_reply",
-          currentRound: roundNum,
-          statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u89D2\u8272\u56DE\u590D\u2026`
-        });
+        const replyMaxAttempts = 1 + Math.max(0, Math.min(10, liveGlobal.maxRetries));
+        const replyRetryMs = Math.max(1, liveGlobal.retryDelaySec || 3) * 1e3;
         const replyStartAt = Date.now();
         let waitedMvuFlag = false;
-        await this.host.sendUserMessageAndWaitReply(action, signal, {
-          waitForMvu: liveGlobal.waitForMvu,
-          mvuWaitTimeoutSec: liveGlobal.mvuWaitTimeoutSec,
-          onWaitingMvu: () => {
-            waitedMvuFlag = true;
-            this.emit({
-              phase: "waiting_mvu",
-              currentRound: roundNum,
-              statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u5F02\u6B65 MVU \u53D8\u91CF\u66F4\u65B0\u2026`
+        let replyErr = null;
+        for (let attempt = 1; attempt <= replyMaxAttempts; attempt++) {
+          if (this.stopRequested || signal.aborted) break;
+          this.emit({
+            phase: "waiting_reply",
+            currentRound: roundNum,
+            statusText: attempt === 1 ? `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u89D2\u8272\u56DE\u590D\u2026` : `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u91CD\u8BD5\u89D2\u8272\u56DE\u590D (${attempt}/${replyMaxAttempts})\u2026`
+          });
+          try {
+            await this.host.sendUserMessageAndWaitReply(action, signal, {
+              waitForMvu: liveGlobal.waitForMvu,
+              mvuWaitTimeoutSec: liveGlobal.mvuWaitTimeoutSec,
+              retryReplyOnly: attempt > 1,
+              onWaitingMvu: () => {
+                waitedMvuFlag = true;
+                this.emit({
+                  phase: "waiting_mvu",
+                  currentRound: roundNum,
+                  statusText: `\u7B2C ${roundNum}/${totalRounds} \u8F6E\uFF1A\u7B49\u5F85\u5F02\u6B65 MVU \u53D8\u91CF\u66F4\u65B0\u2026`
+                });
+              }
             });
+            replyErr = null;
+            break;
+          } catch (err) {
+            replyErr = err;
+            this.pushLog(
+              "warn",
+              roundNum,
+              `\u89D2\u8272\u56DE\u590D\u5931\u8D25 (${attempt}/${replyMaxAttempts})\uFF1A${err instanceof Error ? err.message : String(err)}${attempt < replyMaxAttempts ? `\uFF0C${liveGlobal.retryDelaySec}s \u540E\u91CD\u8BD5` : ""}`
+            );
+            if (this.stopRequested || signal.aborted || attempt >= replyMaxAttempts) {
+              break;
+            }
+            await abortableSleep(replyRetryMs, signal);
           }
-        });
+        }
+        if (this.stopRequested || signal.aborted) break;
+        if (replyErr) throw replyErr;
         completedRounds = roundNum;
         const roundMs = Date.now() - roundStartAt;
         const replyMs = Date.now() - replyStartAt;
@@ -1527,13 +1558,15 @@ ${m.content}`).join("\n\n");
     };
     signal.addEventListener("abort", onAbort, { once: true });
     try {
-      const sendFn = await resolveSendMessageAsUser();
-      if (sendFn) {
-        await sendFn(actionText, "");
-      } else if (typeof c.executeSlashCommandsWithOptions === "function") {
-        await c.executeSlashCommandsWithOptions(`/send ${actionText}`, { handleParserErrors: false });
-      } else {
-        throw new Error("\u65E0\u6CD5\u53D1\u9001\u7528\u6237\u6D88\u606F\uFF1A\u672A\u627E\u5230 sendMessageAsUser \u6216 slash command \u63A5\u53E3\u3002");
+      if (!options?.retryReplyOnly) {
+        const sendFn = await resolveSendMessageAsUser();
+        if (sendFn) {
+          await sendFn(actionText, "");
+        } else if (typeof c.executeSlashCommandsWithOptions === "function") {
+          await c.executeSlashCommandsWithOptions(`/send ${actionText}`, { handleParserErrors: false });
+        } else {
+          throw new Error("\u65E0\u6CD5\u53D1\u9001\u7528\u6237\u6D88\u606F\uFF1A\u672A\u627E\u5230 sendMessageAsUser \u6216 slash command \u63A5\u53E3\u3002");
+        }
       }
       if (signal.aborted) return;
       const chatBeforeReply = Array.isArray(c.chat) ? c.chat.length : 0;
@@ -1863,6 +1896,7 @@ var YamadaCoopUI = class {
   waitForMvuCheck;
   mvuTimeoutInput;
   maxRetriesInput;
+  retryDelayInput;
   showBallCheck;
   includeCharCardCheck;
   systemPromptInput;
@@ -2043,7 +2077,7 @@ var YamadaCoopUI = class {
     const wrapper = el("div", { id: ST_SETTINGS_ID, class: "inline-drawer" });
     const header = el("div", { class: "inline-drawer-toggle inline-drawer-header" });
     header.append(
-      el("b", void 0, "YamadaCoop v0.7.0 \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
+      el("b", void 0, "YamadaCoop v0.7.1 \xB7 AI \u81EA\u52A8\u5316\u6D4B\u8BD5 / \u966A\u73A9"),
       el("div", { class: "inline-drawer-icon fa-solid fa-circle-chevron-down down" })
     );
     const drawerContent = el("div", { class: "inline-drawer-content" });
@@ -2198,12 +2232,18 @@ var YamadaCoopUI = class {
     this.mvuTimeoutInput.addEventListener("change", () => this.saveGlobalFromForm());
     mvuTimeoutField.append(this.mvuTimeoutInput);
     const retryField = el("label", { class: "yc-field" });
-    retryField.append(el("span", { class: "yc-label" }, "\u5355\u8F6E\u5931\u8D25\u81EA\u52A8\u91CD\u8BD5 (0-3)"));
-    this.maxRetriesInput = el("input", { class: "yc-input", type: "number", min: "0", max: "3" });
+    retryField.append(el("span", { class: "yc-label" }, "\u5931\u8D25\u81EA\u52A8\u91CD\u8BD5\u6B21\u6570 (0-10)"));
+    this.maxRetriesInput = el("input", { class: "yc-input", type: "number", min: "0", max: "10" });
     this.maxRetriesInput.addEventListener("change", () => this.saveGlobalFromForm());
     retryField.append(this.maxRetriesInput);
     mvuGrid.append(mvuTimeoutField, retryField);
     secRun.append(mvuGrid);
+    const retryDelayField = el("label", { class: "yc-field" });
+    retryDelayField.append(el("span", { class: "yc-label" }, "\u5931\u8D25\u91CD\u8BD5\u7B49\u5F85\u95F4\u9694\uFF08\u79D2\uFF0C\u4F5C\u7528\u4E8E\u73A9\u5BB6\u4E0E\u89D2\u8272\u751F\u6210\uFF09"));
+    this.retryDelayInput = el("input", { class: "yc-input", type: "number", min: "1", max: "60" });
+    this.retryDelayInput.addEventListener("change", () => this.saveGlobalFromForm());
+    retryDelayField.append(this.retryDelayInput);
+    secRun.append(retryDelayField);
     const showBallLabel = el("label", { class: "yc-check" });
     this.showBallCheck = el("input", { type: "checkbox" });
     this.showBallCheck.addEventListener("change", () => {
@@ -2801,6 +2841,7 @@ var YamadaCoopUI = class {
       this.waitForMvuCheck.checked = g.waitForMvu;
       this.mvuTimeoutInput.value = String(g.mvuWaitTimeoutSec);
       this.maxRetriesInput.value = String(g.maxRetries);
+      this.retryDelayInput.value = String(g.retryDelaySec);
       this.showBallCheck.checked = g.showFloatingBall;
       this.toggleApiModeSections(g.plannerApiMode);
       this.includeCharCardCheck.checked = g.promptTemplates.includeCharCard;
@@ -2868,6 +2909,7 @@ var YamadaCoopUI = class {
       next.waitForMvu = this.waitForMvuCheck.checked;
       next.mvuWaitTimeoutSec = Number(this.mvuTimeoutInput.value) || 45;
       next.maxRetries = Number(this.maxRetriesInput.value);
+      next.retryDelaySec = Number(this.retryDelayInput.value) || 3;
       next.showFloatingBall = this.showBallCheck.checked;
       next.promptTemplates = {
         ...next.promptTemplates,
